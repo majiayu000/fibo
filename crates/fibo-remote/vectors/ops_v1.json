@@ -45,6 +45,7 @@
       "approval",
       "branch",
       "column",
+      "continue_after",
       "controls",
       "cwd",
       "doing",
@@ -76,6 +77,10 @@
       "wait_kind",
       "waiting",
       "workflows"
+    ],
+    "ContinueAfter": [
+      "line",
+      "ticked"
     ],
     "HelloReply": [
       "app_version",
@@ -202,7 +207,8 @@
     "openworktree",
     "file",
     "transcribe",
-    "agents"
+    "agents",
+    "continueafter"
   ],
   "phases": [
     "working",
@@ -257,7 +263,8 @@
     "sendnow",
     "file",
     "transcribe",
-    "agents"
+    "agents",
+    "continueafter"
   ],
   "samples": {
     "agent_choices": {
@@ -298,6 +305,10 @@
       "approval": "Allow running cargo test?",
       "branch": "feat/contract",
       "column": "needs",
+      "continue_after": {
+        "line": "约 15:01 接着做",
+        "ticked": true
+      },
       "controls": {
         "busy_input": "steer",
         "effort": true,
@@ -459,7 +470,8 @@
         "openworktree",
         "file",
         "transcribe",
-        "agents"
+        "agents",
+        "continueafter"
       ],
       "os": "macos",
       "relay_migration": "mig-1",
@@ -500,6 +512,10 @@
           "approval": "Allow running cargo test?",
           "branch": "feat/contract",
           "column": "needs",
+          "continue_after": {
+            "line": "约 15:01 接着做",
+            "ticked": true
+          },
           "controls": {
             "busy_input": "steer",
             "effort": true,

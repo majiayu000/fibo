@@ -150,6 +150,7 @@ describe('ops_v1.json cross-language contract', () => {
       ['Todo', typesFile, 'Todo'],
       ['ListReply', typesFile, 'ListReply'],
       ['HelloReply', typesFile, 'HelloReply'],
+      ['ContinueAfter', typesFile, 'ContinueAfter'],
       ['AgentChoices', typesFile, 'AgentChoices'],
       ['AgentChoice', typesFile, 'AgentChoice'],
       ['QuotaReport', typesFile, 'QuotaReport'],
@@ -191,6 +192,7 @@ describe('ops_v1.json cross-language contract', () => {
     expect(todo.outcome_version).toBe('todo-ver-1');
     expect(windowQuota.used).toBe(42);
     expect(hello.version).toBe(2);
+    expect(card.continue_after).toEqual({ ticked: true, line: '约 15:01 接着做' });
     expect(pickAgent(vector.samples.agent_choices)?.id).toBe('codex');
 
     // Feed `list_reply` directly into `readSnapshot` (the real list parser).

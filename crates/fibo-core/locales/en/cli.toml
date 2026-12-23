@@ -409,6 +409,7 @@
 "那台电脑还没有空间" = "That computer has no spaces yet"
 "这段对话的目录已经不在了" = "This conversation's directory no longer exists"
 "图片要和 agent 一起" = "Images require an agent"
+"on 要是 true 或 false" = "on must be true or false"
 "quiet 要是 true 或 false" = "quiet must be true or false"
 "上一级文件夹不存在" = "Parent folder does not exist"
 "文件夹名不对" = "Invalid folder name"

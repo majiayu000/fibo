@@ -83,6 +83,7 @@ fn checks_quiet_target(op: &str) -> bool {
             | "stop"
             | "end"
             | "outcome"
+            | "continueafter"
     )
 }
 

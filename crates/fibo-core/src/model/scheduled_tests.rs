@@ -226,3 +226,41 @@ fn every_state_says_what_happens_next() {
     let done = Step::Done { at: due };
     assert_eq!(say(due + 120, done), "已发「继续」· 2 分钟前");
 }
+
+#[test]
+fn the_card_shows_the_box_and_what_came_of_it() {
+    let mut w = stopped();
+    let at = w.continue_offer("a").unwrap();
+    let before = w.continue_shown("a", at - 60).unwrap();
+    assert_eq!(before.ticked, Some(false));
+    assert!(before.line.unwrap().contains("恢复"));
+    tick(&mut w, "k1", true).unwrap();
+    assert_eq!(w.continue_shown("a", at - 60).unwrap().ticked, Some(true));
+    // Settled: the outcome stays readable, and a turn still standing can be ticked again.
+    let entry = w.scheduled.as_mut().unwrap().get_mut("a").unwrap();
+    entry.step = Step::Dropped {
+        at,
+        why: Dropped::GaveUp,
+    };
+    let after = w.continue_shown("a", at + 60).unwrap();
+    assert_eq!(after.ticked, Some(false));
+    assert!(after.line.unwrap().starts_with("没有自动发"));
+    // Not a limit, or a host that keeps no schedule: nothing to show.
+    let mut other = stopped();
+    change(&mut other, |c| c.error = "API Error: 529".into());
+    assert_eq!(other.continue_shown("a", 0), None);
+    let mut old = stopped();
+    old.scheduled = None;
+    assert_eq!(old.continue_shown("a", 0), None);
+}
+
+/// A phone shows the last card it got: its 取消 must not take back a tick made for a later turn.
+#[test]
+fn a_card_of_an_earlier_turn_cannot_untick_a_later_one() {
+    let mut w = stopped();
+    tick(&mut w, "k1", true).unwrap();
+    assert!(tick(&mut w, "k0", false).is_err());
+    assert!(w.scheduled_for("a").is_some());
+    tick(&mut w, "k1", false).unwrap();
+    assert!(w.scheduled_for("a").is_none());
+}

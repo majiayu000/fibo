@@ -179,6 +179,32 @@ impl Workspace {
         let at = crate::quota_limit::renews_at(self.content.get(session)?)?;
         Some(at + MARGIN)
     }
+    /// The box and its line, for the window and the phone alike.
+    pub fn continue_shown(
+        &self,
+        session: &str,
+        now: u64,
+    ) -> Option<fibo_core_types::ContinueAfter> {
+        let entry = self.scheduled_for(session);
+        let pending = entry.is_some_and(|e| e.waiting() || matches!(e.step, Step::Acting { .. }));
+        let offer = self.continue_offer(session);
+        let ticked = if pending {
+            Some(true)
+        } else {
+            offer.map(|_| false)
+        };
+        let line = match (entry, offer) {
+            (Some(e), _) => Some(e.words(now)),
+            (None, Some(at)) if at > now => Some(t!(
+                "额度预计 {when} 恢复",
+                when = crate::time::upcoming(at, now)
+            )),
+            (None, Some(_)) => Some(t!("恢复时间已过，勾上后先确认额度再发").into()),
+            (None, None) => None,
+        };
+        (ticked.is_some() || line.is_some())
+            .then_some(fibo_core_types::ContinueAfter { ticked, line })
+    }
     fn runs_in(&self, s: &AgentSession, terminal: &str) -> bool {
         s.current
             && s.terminal.as_deref() == Some(terminal)
@@ -228,6 +254,14 @@ impl Workspace {
             return Err(t!("正在发「继续」，来不及改了").into());
         }
         if !on {
+            // A phone can still show the card of an earlier turn. The tick keeps the key it was
+            // made with, which a card read after a recovery no longer has.
+            let other = self.scheduled_for(&session).is_some_and(
+                |e| !matches!(&e.work, Work::Continue { turn: kept, .. } if kept == turn),
+            );
+            if other && self.current_turn(&session) != Some(turn) {
+                return Err(t!("这个对话已经是另一轮了，没有取消；看一眼现在的再定").into());
+            }
             if let Some(all) = &mut self.scheduled {
                 all.remove(&session);
             }

@@ -492,6 +492,20 @@ pub(super) fn outcome(socket: &Path, request: &Value, client: Option<&str>) -> i
     decide_once(socket, request, client, edit)
 }
 
+/// `continueafter`: ticks or unticks 额度恢复后接着做 for the turn the phone's card showed.
+/// Core decides whether it may (`Workspace::continue_after_quota`), as for the window.
+pub(super) fn continue_after(
+    socket: &Path,
+    request: &Value,
+    client: Option<&str>,
+) -> io::Result<Value> {
+    let ControlTarget { session, turn } = super::turn_input::target(request, true)?;
+    let on =
+        (request["on"].as_bool()).ok_or_else(|| io::Error::other(t!("on 要是 true 或 false")))?;
+    let edit = Edit::ContinueAfterQuota { session, turn, on };
+    edit_once(socket, request, client, edit)
+}
+
 pub(super) fn decide_once(
     socket: &Path,
     request: &Value,

@@ -3,7 +3,7 @@
 //! `MOORING_WRITE_VECTORS=1` after a deliberate protocol change to refresh the vector file.
 use fibo_remote::{
     asks::{TrustAsk, UpdateAsk},
-    cards::{AgentControls, Todo, TodoNote, WaitKind},
+    cards::{AgentControls, ContinueAfter, Todo, TodoNote, WaitKind},
     ops::{is_capability, is_rpc_op, CAPABILITIES, OPS},
     protocol::{AgentChoice, AgentChoices, Card, Hello, List, Machine, Phase, Space, VERSION},
     role::Role,
@@ -137,6 +137,10 @@ fn sample_card() -> Card {
             stopped: false,
             workflow: Some(workflow),
         }],
+        continue_after: Some(ContinueAfter {
+            ticked: Some(true),
+            line: Some("约 15:01 接着做".into()),
+        }),
     }
 }
 
@@ -281,6 +285,7 @@ fn build_contract() -> Value {
         "QuotaWindow": keys_of(&quota_val["agents"][0]["windows"][0]),
         "ListReply": keys_of(&list_val),
         "HelloReply": keys_of(&hello_val),
+        "ContinueAfter": keys_of(&card_val["continue_after"]),
         "AgentChoices": keys_of(&choices_val),
         "AgentChoice": keys_of(&choices_val["agents"][0]),
     });
