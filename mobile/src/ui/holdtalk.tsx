@@ -1,6 +1,9 @@
 // Hold to talk, as Doubao does it (user, 2026-11-28: 「学习一下豆包的那个输入的设计」, 「松手，直接发送」):
-// hold the empty box and a glow rises from the bottom of the screen, with what is heard so far and a
+// hold the 「按住 说话」 bar and a glow rises from the bottom of the screen, with what is heard so far and a
 // wave that follows the voice; slide up and it turns red to drop it; let go to hand the words over.
+// The microphone goes on the moment the finger lands, with a tick (haptic.ts): the bar does nothing
+// else, so there is no tap to wait out, and the 220 ms once spent telling a tap from a hold (when the
+// empty text box was what one held) cost the first syllable (user, 2026-12-23: 「按下立刻开始录」).
 // Unlike Doubao the words show while talking: an Agent acts on them, so a misheard one is better
 // seen before letting go (and the user asked for words as they talk: 「绿的时候，说话是直接出字的」).
 import { useFocusEffect } from 'expo-router';
@@ -8,10 +11,11 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { Animated, Easing, type GestureResponderEvent, type StyleProp, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import type { Dictation } from './dictation';
+import { tick } from './haptic';
 import { tr } from '../i18n';
 
-/** A press shorter than this is a tap: it types instead. */
-const HOLD_MS = 220;
+/** Let go sooner than anyone says a word: nothing is read or sent, only said to hold. */
+export const TOO_SHORT_MS = 300;
 /** The finger this far above where it went down drops what was said. */
 const AWAY_PX = 80;
 /** The glow and the wave read the loudness this often. */
@@ -36,11 +40,12 @@ export type Hold = {
 
 type Press = { owner: object; focus: object };
 
-export function useHold(d: Dictation, on: { owner: () => object | null; said: (text: string) => void; tap?: () => void; nothing?: () => void }): Hold {
+export function useHold(d: Dictation, on: { owner: () => object | null; said: (text: string) => void; nothing?: () => void }): Hold {
   const [holding, setHolding] = useState(false);
   const [away, setAway] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const y0 = useRef(0);
+  const downAt = useRef(0);
+  // The finger is down.
   const held = useRef(false);
   const awayNow = useRef(false);
   const focus = useRef<object | null>(null);
@@ -49,7 +54,6 @@ export function useHold(d: Dictation, on: { owner: () => object | null; said: (t
   latest.current = { on, d };
 
   const cancel = useCallback(() => {
-    clearTimeout(timer.current);
     if (!press.current) return;
     press.current = null;
     held.current = false;
@@ -73,17 +77,16 @@ export function useHold(d: Dictation, on: { owner: () => object | null; said: (t
   });
 
   function end(dropped: boolean) {
-    clearTimeout(timer.current);
     const started = press.current;
-    if (!held.current) {
-      if (started && !dropped && current(started)) latest.current.on.tap?.();
-      press.current = null;
-      return;
-    }
+    if (!held.current) return;
     held.current = false;
     setHolding(false);
     setAway(false);
     if (!started || dropped || awayNow.current || !current(started)) return cancel();
+    if (Date.now() - downAt.current < TOO_SHORT_MS) {
+      cancel();
+      return latest.current.on.nothing?.();
+    }
     void d.finish().then((text) => {
       if (!current(started)) return;
       press.current = null;
@@ -100,21 +103,18 @@ export function useHold(d: Dictation, on: { owner: () => object | null; said: (t
       // A list scrolling under the finger must not take it away mid-sentence.
       onResponderTerminationRequest: () => false,
       onResponderGrant: (e) => {
-        clearTimeout(timer.current);
         press.current = null;
         y0.current = e.nativeEvent.pageY;
         held.current = false;
         awayNow.current = false;
         const owner = latest.current.on.owner();
         if (!owner || !focus.current) return;
-        const started = { owner, focus: focus.current };
-        press.current = started;
-        timer.current = setTimeout(() => {
-          if (!current(started)) return;
-          held.current = true;
-          setHolding(true);
-          d.begin();
-        }, HOLD_MS);
+        press.current = { owner, focus: focus.current };
+        downAt.current = Date.now();
+        held.current = true;
+        setHolding(true);
+        tick();
+        d.begin();
       },
       onResponderMove: (e) => {
         if (!held.current) return;

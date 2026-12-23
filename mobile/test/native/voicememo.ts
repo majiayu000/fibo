@@ -60,9 +60,13 @@ let stopShouldThrowSync = false;
 const recorder = {
   uri: 'file:///voice.m4a',
   isRecording: false,
+  // As Android's recorder has it: prepared from the call on, until stop gives it back.
+  prepared: false,
   recordCalls: 0,
   stopCalls: 0,
   async prepareToRecordAsync() {
+    if (this.prepared) throw new Error('AudioRecorderAlreadyPreparedException');
+    this.prepared = true;
     await prepareGate.promise;
   },
   record() {
@@ -72,6 +76,7 @@ const recorder = {
   async stop() {
     this.stopCalls++;
     this.isRecording = false;
+    this.prepared = false;
     if (stopShouldThrowSync) throw new Error('recorder already disposed');
   },
   getStatus() {
@@ -179,6 +184,37 @@ const { useVoiceMemo } = await import('../../src/ui/voicememo');
   await starting;
   assert.doesNotThrow(() => unmountAll());
   assert.equal(recorder.stopCalls, 1);
+}
+
+// Case 4: the bar tapped and let go while the recorder is being prepared, then held at once:
+// the tap gives the recorder back and the hold records, with nothing said about it.
+{
+  resetHarness();
+  recorder.isRecording = false;
+  recorder.prepared = false;
+  recorder.recordCalls = 0;
+  recorder.stopCalls = 0;
+  stopShouldThrowSync = false;
+  permissionGate = Promise.withResolvers();
+  permissionGate.resolve({ granted: true });
+  prepareGate = Promise.withResolvers();
+  const errors: string[] = [];
+
+  const memo = useVoiceMemo(async () => 'ok', () => undefined, (why) => errors.push(why));
+  const tap = memo.start();
+  await Bun.sleep(0);
+  assert.equal(recorder.prepared, true, 'the tap got as far as preparing');
+  memo.cancel();
+  const hold = memo.start();
+  await Bun.sleep(0);
+  prepareGate.resolve();
+  await tap;
+  await hold;
+  assert.deepEqual(errors, []);
+  assert.equal(recorder.stopCalls, 1, 'the tap gave the prepared recorder back');
+  assert.equal(recorder.recordCalls, 1, 'only the hold records');
+  assert.equal(recorder.isRecording, true);
+  unmountAll();
 }
 
 console.log('ok');

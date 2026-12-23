@@ -57,6 +57,16 @@ decision-makers: 用户
 - 用哪种记在手机上（`composer.mode`），对话页和新任务页共用。先打了字再切去说，松手时打的字和说的话接在一起发。
 - 两种状态的键位一模一样：麦克风/键盘键在同一格，发送/停下始终在最右。第一版说话状态里没有发送键，Agent 在跑时停下键才出现，把键盘键挤到左边一格；真机上点键盘键的位置点中了停下，停掉了一段正在跑的对话。
 
+### 12-23 追加：按下就开始录，震一下
+
+用户拿它和豆包比，觉得输入「有点奇怪」；查下来按下后要等 220 ms 才升起蓝光、才开始准备录音，也没有震动。这 220 ms 是 11-28「按住空输入框」时用来区分点一下（打字）和按住（说话）的，11-29 改成专门的「按住 说话」条之后已经没有要区分的东西。用户：「先把按下立刻开始录、加震动做了」。
+
+- 手指落在说话条上的那一下就开麦克风、升蓝光，同时震一下（`mobile/src/ui/haptic.ts`，`expo-haptics`；安卓走 `Vibrator`，不受系统「触感反馈」开关影响）。
+- 300 ms 以内就松手算点了一下：不读、不发，只提示「没听清，按住再说一次」。以前点一下什么都不发生。
+- 点一下紧接着按住：录音器只有一个，上一次还在准备时再准备会报错（「录不了音」）。现在一次只准备一个，松手时还没录上的那次把录音器还回去，后一次等它还完再开始。
+- 没做：进说话状态时提前把录音器准备好。准备要多久没在真机上量过，量了再定。
+- 多了一个原生模块，要重新打包 App。
+
 ## Consequences
 
 - 安卓多了 `RECORD_AUDIO`。以前 `expo-image-picker` 的 `microphonePermission: false` 会把它列进屏蔽权限，`expo-camera` 的同一项会删掉 iOS 的 `NSMicrophoneUsageDescription`；两处都改成了同一句说明，相机仍不录音（`recordAudioAndroid: false`）。
@@ -67,6 +77,7 @@ decision-makers: 用户
 
 - `mobile/src/ui/dictation.tsx`：`useDictation`；整台手机一个识别器，只有开始它的那个输入框收事件。
 - `mobile/src/ui/holdtalk.tsx`：按住、上滑、松手（`useHold`）和底部的光（`VoiceGlow`）。
+- `mobile/src/ui/haptic.ts`：按下那一下的震动。
 - `mobile/src/ui/composer.tsx`：打字和说话两种状态，键位不变。
 - `mobile/src/ui/voicememo.ts`、`adts.ts`：交给电脑时按段读。
 - `mobile/src/ui/spoken.ts`：把听到的字接到原文后面（中文不加空格，英文单词之间加）。
@@ -74,7 +85,7 @@ decision-makers: 用户
 ## Verification
 
 ```sh
-cd mobile && bun test test/spoken.test.ts test/adts.test.ts && bun run typecheck && bun run lint
+cd mobile && bun test test/spoken.test.ts test/adts.test.ts test/holdtalk.test.ts test/voicememo.test.ts && bun run typecheck && bun run lint
 bunx expo config --type introspect --json | grep -E 'NSMicrophoneUsageDescription|RECORD_AUDIO'
 ```
 
