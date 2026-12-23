@@ -12,12 +12,13 @@ fn a_failed_handoff_keeps_the_previous_hosts_database_state() {
          DROP TABLE seen_turns; DROP TABLE agent_starts;";
     db.execute_batch(schema).unwrap();
     // The old host has no copy of this terminal. The new host will encounter
-    // its damaged card after reading the workspace and before sending ACK.
+    // cards the database will not give it after reading the workspace and before sending ACK.
     db.execute_batch(
         "INSERT INTO terminals VALUES ('unhanded','s','[\"/bin/sh\"]','/tmp',NULL,'Running',NULL,NULL);
          INSERT INTO agent_sessions VALUES ('agent','Codex','cli','unhanded',1,NULL,'Open',NULL,NULL,1,'/tmp','log');
          INSERT INTO log_files VALUES ('log','codex',0,0,0,x'',0,'cli','/tmp',1);
-         INSERT INTO session_content VALUES ('log','Probe','Idle',1,'not-json','{}');",
+         INSERT INTO session_content VALUES ('log','Probe','Idle',1,'{}','{}');
+         ALTER TABLE session_content RENAME COLUMN projection TO lost;",
     )
     .unwrap();
     let database_state = || {
@@ -46,10 +47,7 @@ fn a_failed_handoff_keeps_the_previous_hosts_database_state() {
         .unwrap();
     assert!(!replacement.status.success());
     let stderr = String::from_utf8_lossy(&replacement.stderr);
-    assert!(
-        stderr.contains("expected ident") || stderr.contains("expected value"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("no such column"), "{stderr}");
     assert!(host.child.try_wait().unwrap().is_none());
     assert_eq!(database_state(), before);
     assert_eq!(extra_tables(&db), 0, "no schema written by the replacement");
