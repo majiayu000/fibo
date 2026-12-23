@@ -361,7 +361,8 @@ class PhoneTarget(unittest.TestCase):
 
     def test_tap_still_requires_test_marker_for_normal_guarded_buttons(self):
         self.active_run(device_serial="phone-a")
-        for label in ("发送", "提交答案", "Submit answer", "返回上一步", "Go back one step"):
+        for label in ("发送", "提交答案", "Submit answer", "返回上一步", "Go back one step",
+                      "标记完成", "Mark done", "撤销", "Undo"):
             with self.subTest(label=label):
                 self.calls.clear()
                 self.ui_label = label

@@ -1,5 +1,5 @@
 // Finding a conversation: words in its title, space or directory, and the spaces to narrow to,
-// the same filter the home screen has. 稍后提醒 and 已处理 are found too.
+// the same filter the home screen has. 稍后提醒 and 已标记完成 are found too.
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';

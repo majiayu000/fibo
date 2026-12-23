@@ -1,4 +1,7 @@
 import { beforeEach, expect, mock, test } from 'bun:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { PressableProps } from 'react-native';
 import { rn } from '../rn';
 import type { Card, Machine } from '../../src/remote/hub';
 import { askFrom } from '../../src/ui/parse';
@@ -6,7 +9,13 @@ import { setLanguage } from '../../src/i18n';
 import { chatDraft, forgetChatDraft, keepChatDraft } from '../../src/store/chatDraft';
 
 setLanguage('zh');
-mock.module('react-native', () => rn());
+const buttons: PressableProps[] = [];
+mock.module('react-native', () => rn({
+  View: 'div', Text: 'span',
+  Pressable: (p: PressableProps) => { buttons.push(p); return null; },
+}));
+mock.module('../../src/ui/icons', () => ({ Icon: () => null }));
+mock.module('../../src/ui/theme', () => ({ useTheme: () => ({}) }));
 let settings: () => Promise<{ confirmDanger: boolean }>;
 mock.module('../../src/store/settings', () => ({ readSettings: () => settings() }));
 const target = { machine: 'm', device: 'pair', terminal: 't', session: 's' };
@@ -23,14 +32,16 @@ mock.module('../../src/remote/hub', () => ({
   write: async (_machine: string, op: string, fields: unknown, options: unknown) => {
     sent.push({ op, fields, options });
     if (op === 'answer') await answer?.();
+    if (op === 'outcome') return { version: 'receipt' };
   },
   refresh() {},
   supports: (m: Machine, op: string) => m.status === 'online' && m.ops.includes(op),
   remote: () => null,
   getMachine: () => machine,
 }));
-const { approve, answerFirst, canAnswer, deny, pressWaitKey, saveExplanation } = await import('../../src/actions');
+const { approve, answerFirst, canAnswer, deny, pressWaitKey, saveExplanation, settle } = await import('../../src/actions');
 
+const { ChatCompletion } = await import('../../src/ui/completion');
 const { stopTurn } = await import('../../src/remote/agentControl');
 
 beforeEach(() => {
@@ -39,6 +50,47 @@ beforeEach(() => {
   answer = undefined;
   machine = { status: 'online', link: { device: 'pair' }, cards: [{ ...card }], ops: ['answer', 'approvalscope', 'keys', 'send'] } as Machine;
   forgetChatDraft('m');
+});
+
+function completion(m: Machine, c: Card) {
+  buttons.length = 0;
+  renderToStaticMarkup(createElement(ChatCompletion, { m, c }));
+  return buttons[0];
+}
+
+test('the visible completion action belongs to a writable review, never a live prompt or cached card', async () => {
+  machine.ops = ['outcome'];
+  const review: Card = { ...terminal, phase: 'idle', status: 'review', session: 's', turn: 'one', outcome_seen: 'Open', outcome_version: 'v1' };
+  const button = completion(machine, review);
+  expect(button.accessibilityLabel).toBe('标记完成');
+  expect(button.accessibilityRole).toBe('button');
+  const event = {} as Parameters<NonNullable<PressableProps['onPress']>>[0];
+  await Promise.all([button.onPress!(event), button.onPress!(event)]);
+  expect(sent).toHaveLength(1);
+  expect(sent[0].fields).toMatchObject({ session: 's', turn: 'one', next_outcome: 'Completed' });
+  for (const change of [
+    { status: 'running' }, { status: 'paused' }, { phase: 'working' }, { phase: 'waiting' },
+    { approval: 'allow?' }, { status: 'closed', outcome_seen: 'Completed' },
+    { session: null }, { outcome_seen: undefined }, { outcome_version: null },
+  ] satisfies Partial<Card>[]) expect(completion(machine, { ...review, ...change })).toBeUndefined();
+  expect(completion({ ...machine, status: 'offline' }, review)).toBeUndefined();
+  expect(completion({ ...machine, role: 'view', ops: [] }, review)).toBeUndefined();
+});
+
+test('mark done and undo target the displayed pairing and restore the exact reminder from this turn', async () => {
+  const m = { ...machine, id: 'm', ops: ['outcome'] };
+  const reminder = { Deferred: { reason: 'later', until: 800 } };
+  const c: Card = { ...terminal, phase: 'idle', status: 'deferred', session: 's', turn: 'one', outcome_seen: reminder, outcome_version: 'v1' };
+  expect(completion(m, c).accessibilityLabel).toBe('标记完成');
+  const receipt = await settle(m, c, 'Completed');
+  expect(receipt).toEqual({ before: reminder, after: 'Completed', version: 'receipt' });
+  machine = { ...machine, link: { ...machine.link, device: 'replaced' } };
+  await settle(m, { ...c, outcome_seen: receipt!.after, outcome_version: receipt!.version }, receipt!.before);
+  const target = { op: 'outcome', options: { device: 'pair', capability: 'outcome' } };
+  expect(sent).toEqual([
+    { ...target, fields: { session: 's', turn: 'one', seen: reminder, version: 'v1', next_outcome: 'Completed' } },
+    { ...target, fields: { session: 's', turn: 'one', seen: 'Completed', version: 'receipt', next_outcome: reminder } },
+  ]);
 });
 
 test('a stop names the original execution without a legacy turn field, even if the card refreshes', async () => {
