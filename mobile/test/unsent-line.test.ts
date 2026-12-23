@@ -9,6 +9,10 @@ test('chat offers a failed send retry only for the current pairing', () => {
   const pairingNote = "Not sent (hold to delete): The pairing for this message changed or couldn't be confirmed. Check the original conversation before sending it manually.";
   const stopped = { ...row, action: false, hint: pairingNote, note: pairingNote };
   expect(JSON.parse(output)).toEqual({
+    held: {
+      note: "Not sent: the computer's input box has unsent words, “half a sentence”. Deal with them there and tap to retry, or hold to delete",
+      button: 'Send both together', actions: [['join', 'held'], ['retry', 'held']], otherPairing: false,
+    },
     spent: [['asked'], ['delete', 'spent'], ['asked'], ['retry', 'spent'], ['delete', 'spent']],
     same: { ...row, action: true, hint: 'Tap to retry, hold to delete', note: 'Not sent (tap to retry, hold to delete): Reason from the outbox' },
     changed: stopped,

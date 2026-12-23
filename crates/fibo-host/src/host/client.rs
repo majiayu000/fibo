@@ -569,6 +569,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             submit,
             session,
         } => send_text(shared, &id, &text, submit, session.as_deref()).map(|()| Reply::Ok),
+        Request::UnlessDraft(message) => typing::draft::send(shared, *message),
         Request::SendTurn(input) => send_turn(
             shared,
             &input.id,
@@ -577,7 +578,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             input.session.as_deref(),
         )
         .map(|()| Reply::Ok),
-        Request::SendPictures(input) => pictures::send(shared, &input).map(|()| Reply::Ok),
+        Request::SendPictures(input) => pictures::send(shared, &input, false).map(|()| Reply::Ok),
         Request::ReportToSession {
             child,
             parent,

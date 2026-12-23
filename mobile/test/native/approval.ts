@@ -278,6 +278,14 @@ test('text answers name the displayed question and cannot become a key or follow
     machine.cards = [{ ...shown, ...change }];
     await expect(pressWaitKey('m', 'pair', shown, { answer: '2' })).rejects.toThrow();
   }
+  // Claude's menu takes them once the computer says it has a row for them, and not otherwise.
+  const menu: Card = { ...shown, wait_kind: 'choices' };
+  machine.cards = [menu];
+  await expect(pressWaitKey('m', 'pair', menu, { answer: 'Green' })).rejects.toThrow();
+  const own = { ...menu, own_answer: true };
+  machine.cards = [own];
+  await pressWaitKey('m', 'pair', own, { answer: 'Green' });
+  expect(sent.pop()!.fields).toEqual({ terminal: 't', keys: { session: 's', turn: 'u', instance: 'q1', answer: 'Green' } });
   machine.cards = [shown];
   await expect(pressWaitKey('m', 'wrong', shown, { answer: 'Both' })).rejects.toThrow();
   expect(sent).toHaveLength(1);

@@ -91,7 +91,7 @@ const DANGER = [
 
 export const dangerous = (cmd: string) => DANGER.some((r) => r.test(cmd));
 
-export type Choice = { key: string; label: string };
+export type Choice = { key: string; label: string; note?: string };
 
 /** Numbered options a question shows ("❯ 1. Yes"), for one-tap answers. */
 export function choices(text: string | null | undefined, minimum = 2): Choice[] {

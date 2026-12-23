@@ -1,8 +1,9 @@
 // Sends what waits in the outbox as soon as its computer is online again; nothing to draw.
 import { useEffect, useRef } from 'react';
-import { claim, drop, mark, useOutbox } from '../store/outbox';
+import { claim, drop, hold, mark, useOutbox } from '../store/outbox';
 import { Refused } from './client';
-import { supports, useHub, write } from './hub';
+import { supports, useHub } from './hub';
+import { heldBack, sendMessage } from './sendMessage';
 import { oops } from '../actions';
 import { tr } from '../i18n';
 import { steerable } from '../ui/busy';
@@ -62,16 +63,18 @@ export function Pump() {
       }
       blockedLanes.add(lane);
       flying.current.add(u.id);
-      // As the box sends it while the Agent works: after this turn, not into the step at hand.
-      const how = card?.phase === 'working' && supports(m, 'steer') && steerable(card.controls) ? 'queue' : undefined;
+      // As the box sends it while the Agent works: after this turn, not into the step at hand
+      // unless that was picked.
+      const how = card?.phase === 'working' && supports(m, 'steer') && steerable(card.controls) ? (u.steer ? 'steer' : 'queue') : undefined;
       void claim(u.id, how).then((sending) => {
         if (!sending) return;
         const fields: Record<string, unknown> = {
           terminal: u.terminal, text: u.text, enter: true, request: u.id,
           ...(u.session ? { session: u.session } : {}), ...(sending.how ? { how: sending.how } : {}),
+          ...(sending.images?.length ? { images: sending.images } : {}),
         };
-        return write(u.machine, 'send', fields, { device })
-          .then(() => drop(u.id), (e) => mark(u.id, (e as Error).message, e instanceof Refused));
+        return sendMessage(m, u.machine, fields, device, sending.draft)
+          .then((held) => (held === undefined ? drop(u.id) : hold(u.id, held, heldBack())), (e) => mark(u.id, (e as Error).message, e instanceof Refused));
       })
         .catch(failed)
         .finally(() => flying.current.delete(u.id));

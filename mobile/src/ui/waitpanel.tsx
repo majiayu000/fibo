@@ -50,7 +50,15 @@ export function WaitPanel({
         <Text style={{ color: t.dim, fontSize: 12, lineHeight: 17 }}>{tr('先点「看终端」看清楚，再用 ↑ ↓ 移到要的那项、按回车')}</Text>
       )}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {canKey && view.options.map((o) => <Btn key={o.key} label={o.label} disabled={!settled.ready} onPress={() => press(o.key)} />)}
+        {canKey && view.options.map((o) => (o.note
+          // Its own line, so what the Agent wrote under it stays with it.
+          ? (
+            <View key={o.key} style={{ width: '100%', alignItems: 'flex-start', gap: 3 }}>
+              <Btn label={o.label} disabled={!settled.ready} onPress={() => press(o.key)} />
+              <Text style={{ color: t.dim, fontSize: 12, lineHeight: 17, paddingHorizontal: 4 }}>{o.note}</Text>
+            </View>
+          )
+          : <Btn key={o.key} label={o.label} disabled={!settled.ready} onPress={() => press(o.key)} />))}
         {long && <Btn label={whole ? tr('收起') : tr('看全文')} onPress={() => setWhole(!whole)} />}
         <Btn label={tr('看终端')} onPress={onTerminal} />
         {canKey && view.keys && (
@@ -65,7 +73,7 @@ export function WaitPanel({
       </View>
       {canKey && !view.queued && !view.question && !!view.options.length && (
         <Text style={{ color: t.dim, fontSize: 12, lineHeight: 17 }}>
-          {view.plan ? tr('要修改计划，请在电脑上输入') : tr('要填写其他答案，请在电脑上输入')}
+          {view.own ? tr('点选一项，或在下方填写其他答案。') : view.plan ? tr('要修改计划，请在电脑上输入') : tr('要填写其他答案，请在电脑上输入')}
         </Text>
       )}
     </ScrollView>

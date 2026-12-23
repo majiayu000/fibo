@@ -139,6 +139,8 @@ export async function deny(machine: string, card: Card, ask: Ask, feedback?: str
   }).then((done) => done === true);
 }
 
+const takesWords = (c: Card) => c.wait_kind === 'question' || (c.wait_kind === 'choices' && !!c.own_answer);
+
 /** An answer belongs only to the exact wait that supplied the prompt. */
 export async function pressWaitKey(machine: string, device: string | undefined, card: Card, input: string | { answer: string }) {
   const m = getMachine(machine);
@@ -150,7 +152,7 @@ export async function pressWaitKey(machine: string, device: string | undefined, 
     || liveSession !== session || liveTurn !== turn || current.phase !== card.phase
     || current.trust || current.update || current.approval || liveWait !== instance
     || !session || !instance || card.phase !== 'waiting'
-    || (typeof input !== 'string' && (card.wait_kind !== 'question' || current.wait_kind !== 'question'))) {
+    || (typeof input !== 'string' && !(takesWords(card) && takesWords(current)))) {
     throw new Error(tr('问题已变化，未按键，请重新查看'));
   }
   const keys = { session, turn, instance, ...(typeof input === 'string' ? { key: input } : input) };
@@ -192,11 +194,6 @@ export async function switchMode(machine: string, terminal: string, target: Cont
   await writeAgentControl(machine, 'setmode', { terminal, ...target, kind, choice: option.key, ...(option.full ? { allow_full: true } : {}) });
   setTimeout(() => refresh(machine), 200);
   return true;
-}
-
-/** Feedback belongs to the conversation shown when the action started, even after a reconnect. */
-export function sendToConversation(machine: string, card: Pick<Card, 'id' | 'session'>, text: string) {
-  return write(machine, 'send', { terminal: card.id, session: card.session ?? '', text, enter: true });
 }
 
 export function canSettle(m: Machine, c: Card) {

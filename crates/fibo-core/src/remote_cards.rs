@@ -207,6 +207,9 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
             .flat_map(|s| w.pass_on_to(&s.id))
             .map(|a| a.key().to_lowercase())
             .collect(),
+        choice_notes: content.map_or_else(Vec::new, |c| c.notes_for_choices().to_vec()),
+        own_answer: content
+            .is_some_and(|c| c.own_answer && wait_kind(c) == Some(rp::WaitKind::Choices)),
     }
 }
 

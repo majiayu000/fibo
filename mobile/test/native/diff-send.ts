@@ -47,13 +47,15 @@ mock.module('../../src/remote/hub', () => ({
 mock.module('../../src/store/reviewed', () => ({ useReviewed: () => ({ has: () => false, toggle: () => {} }) }));
 const writes: unknown[][] = [];
 const errors: string[] = [];
-let finish!: (fail: boolean) => void;
+let finish!: (fail: boolean, held?: boolean) => void;
 mock.module('../../src/actions', () => ({
   oops: (message: string) => errors.push(message),
+}));
+mock.module('../../src/remote/sendMessage', () => ({
   sendToConversation: (...args: unknown[]) => {
     writes.push(args);
-    return new Promise<void>((resolve, reject) => {
-      finish = fail => fail ? reject(Error('declined')) : resolve();
+    return new Promise<boolean>((resolve, reject) => {
+      finish = (fail, held = false) => fail ? reject(Error('declined')) : resolve(held);
     });
   },
 }));
@@ -116,4 +118,10 @@ draw().dialog.onClose();
 draw()['让它提交'].onPress();
 finish(false);
 await flush();
-console.log(JSON.stringify({ writes, errors, commitPending, retry, changePending, ready, end: disabled() }));
+const before = errors.length;
+draw()['让它提交'].onPress();
+finish(false, true);
+await flush();
+const held = errors.splice(before);
+writes.pop();
+console.log(JSON.stringify({ held, writes, errors, commitPending, retry, changePending, ready, end: disabled() }));

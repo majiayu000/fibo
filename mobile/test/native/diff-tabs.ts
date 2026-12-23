@@ -58,7 +58,8 @@ mock.module('../../src/remote/hub', () => ({
   }),
 }));
 mock.module('../../src/store/reviewed', () => ({ useReviewed: () => ({ has: () => false, toggle: () => {} }) }));
-mock.module('../../src/actions', () => ({ oops: () => {}, sendToConversation: async () => {} }));
+mock.module('../../src/actions', () => ({ oops: () => {} }));
+mock.module('../../src/remote/sendMessage', () => ({ sendToConversation: async () => {} }));
 mock.module('../../src/ui/kit', () => ({ Btn: 'btn', Nav: 'nav', Notice: 'notice', useBottom: () => 0, TITLE_WEIGHT: '600', mono: 'mono' }));
 mock.module('../../src/ui/parttabs', () => ({ PartTabs: 'tabs' }));
 mock.module('../../src/ui/icons', () => ({ Icon: 'icon' }));

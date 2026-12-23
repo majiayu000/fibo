@@ -1,6 +1,6 @@
 //! Codex: `~/.codex/sessions` rollouts, one `session_meta` header per thread.
 use super::{home_dir, temporary, Adapter, Hint, OfficialAnswer, Pending, UsageState};
-use crate::content::{input, question_choices, question_summary, re, text, Parser};
+use crate::content::{input, re, show_question, text, Parser};
 use fibo_core::content::{short, Source, Turn};
 use fibo_core::model::AgentSession;
 use fibo_core::protocol::TerminalNote;
@@ -273,8 +273,7 @@ impl Adapter for Codex {
                 | "request_user_input_async" => {
                     parser.child_wait_from = None;
                     parser.async_question = p["type"] == "request_user_input_async";
-                    parser.card.waiting = question_summary(p);
-                    parser.card.choices = question_choices(p);
+                    show_question(&mut parser.card, p);
                     parser.phase(Turn::Waiting, "", at, source);
                 }
                 "error" | "turn_failed" => {

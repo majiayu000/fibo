@@ -23,6 +23,9 @@ pub struct HookFacts {
     /// `tool_input`: Claude Code writes the call to its log only once it is answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<(String, Vec<String>)>,
+    /// What the tool wrote under each of `question`'s options, in their order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choice_notes: Vec<String>,
     /// A SessionStart's `source` (`startup`, `resume`, `clear`, `compact`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
@@ -411,6 +414,10 @@ pub enum Request {
         text: String,
         submit: bool,
     },
+    /// `SendText`, `SendTurn` or `SendPictures` for someone who cannot see the input box: when
+    /// it holds words nobody sent, nothing is typed and the reply is [`super::Reply::DraftHeld`].
+    /// Hosts before 12-24 refuse it.
+    UnlessDraft(Box<Request>),
     /// A guarded chat message using the Agent's queue or steer key.
     SendTurn(TurnInput),
     /// Pastes pictures, verifies the attachments and sends the message as one write.

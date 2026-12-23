@@ -18,6 +18,7 @@
 //! finished turns; a phone promises that ring only when this is listed.
 //! `passon` and `passonstart` hand a card with `pass_on` to another Agent; `search` finds words
 //! in the messages the machine has saved.
+//! `senddraft` says `send` takes `draft`.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub mod push;
@@ -85,6 +86,7 @@ pub const OPS: &[&str] = &[
     "passon",
     "passonstart",
     "search",
+    "senddraft",
 ];
 
 /// Capability markers advertised inside `hello.ops` for older-client feature detection;
@@ -102,6 +104,7 @@ pub const CAPABILITIES: &[&str] = &[
     "pushreminder",
     "turndiff",
     "filemedia",
+    "senddraft",
 ];
 
 /// Returns true when `name` is a feature-detection capability flag rather than an RPC op.
@@ -222,6 +225,11 @@ pub enum Op {
         /// Paths `image` answered, each pasted on its own before `text`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<String>,
+        /// `ask`: words left unsent in the terminal's input box hold the message back, and
+        /// the reply is [`crate::protocol::Sent`] with them. `join`, or a client before
+        /// `senddraft`: it goes in after them and both are sent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        draft: Option<String>,
     },
     /// Paired phones may name a replayable write only for an observed menu key.
     /// Manual keys are immediate terminal input: `enter` `esc` `tab` `shift-tab` `backspace`

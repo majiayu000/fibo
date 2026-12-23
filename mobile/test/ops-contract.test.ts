@@ -22,6 +22,7 @@ import type {
   Phase,
   QuotaReport,
   QuotaWindow,
+  SendReply,
   Subagent,
   Todo,
   WaitKind,
@@ -52,6 +53,7 @@ type OpsVector = {
     chat: HistoryPage<HistoryMessage>;
     handover: Handover;
     found: Found;
+    send_held: SendReply;
   };
 };
 
@@ -172,6 +174,7 @@ describe('ops_v1.json cross-language contract', () => {
       ['HandoverAgent', typesFile, 'HandoverAgent'],
       ['Found', typesFile, 'Found'],
       ['Match', typesFile, 'Match'],
+      ['SendReply', typesFile, 'SendReply'],
       ['QuotaReport', typesFile, 'QuotaReport'],
       ['AgentQuota', typesFile, 'AgentQuota'],
       ['QuotaWindow', typesFile, 'QuotaWindow'],
@@ -218,6 +221,8 @@ describe('ops_v1.json cross-language contract', () => {
     expect(card.pass_on).toEqual(['codex']);
     expect(vector.samples.handover.agents[0].id).toBe('codex');
     expect(vector.samples.found.matches[0].role).toBe('agent');
+    expect(card.choice_notes).toEqual(['Straight into main', '']);
+    expect(vector.samples.send_held.draft).toBe('half a sentence');
     expect(pickAgent(vector.samples.agent_choices)?.id).toBe('codex');
     expect(controls?.tools).toBe(true);
     expect(pageLines(vector.samples.chat).map((l) => l.role)).toEqual(['agent', 'stop']);

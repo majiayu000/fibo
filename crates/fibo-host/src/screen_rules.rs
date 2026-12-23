@@ -389,7 +389,9 @@ impl Explained {
             && matches!(self.action(), Some(Action::Choices(_)))
     }
     pub(crate) fn display_only(&self) -> bool {
-        self.rule().is_some_and(|r| r.id == "form") || self.action() == Some(&Action::ViewOnly)
+        self.rule()
+            .is_some_and(|r| matches!(r.id.as_str(), "form" | "own_answer"))
+            || self.action() == Some(&Action::ViewOnly)
     }
     pub fn question(&self) -> Option<&str> {
         self.found.as_ref().ok().map(|h| h.question.as_str())

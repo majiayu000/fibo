@@ -211,7 +211,11 @@ pub fn serve(
                     });
                 if devices::acts(op) && !reading_open {
                     access.record(op, &request, &result);
-                    if result.is_ok() {
+                    // A message held over somebody's draft reached no terminal.
+                    if result
+                        .as_ref()
+                        .is_ok_and(|reply| op != "send" || reply["draft"].is_null())
+                    {
                         access.tell(Activity::Acted {
                             op: op.to_owned(),
                             terminal: request["terminal"].as_str().map(str::to_owned),

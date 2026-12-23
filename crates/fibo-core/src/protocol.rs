@@ -248,6 +248,10 @@ pub enum Reply {
         session: Option<String>,
         text: Option<String>,
     },
+    /// [`Request::UnlessDraft`] typed nothing: the input box holds `words` (redacted, cut short).
+    DraftHeld {
+        words: String,
+    },
     /// [`AgentControl::AwaitInterrupt`]: the turn ended; whether a command it left was closed too.
     Interrupted {
         closed_background: bool,

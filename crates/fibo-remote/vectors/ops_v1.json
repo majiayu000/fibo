@@ -11,7 +11,8 @@
     "openworktree",
     "pushreminder",
     "turndiff",
-    "filemedia"
+    "filemedia",
+    "senddraft"
   ],
   "fields": {
     "AgentChoice": [
@@ -48,6 +49,7 @@
       "agent_name",
       "approval",
       "branch",
+      "choice_notes",
       "column",
       "continue_after",
       "controls",
@@ -64,6 +66,7 @@
       "outcome",
       "outcome_seen",
       "outcome_version",
+      "own_answer",
       "pass_on",
       "permission",
       "permission_full",
@@ -219,6 +222,9 @@
       "resets_at",
       "used"
     ],
+    "SendReply": [
+      "draft"
+    ],
     "Space": [
       "cwd",
       "id",
@@ -348,7 +354,8 @@
     "pushreminder",
     "passon",
     "passonstart",
-    "search"
+    "search",
+    "senddraft"
   ],
   "phases": [
     "working",
@@ -447,6 +454,10 @@
       "agent_name": "Claude Code",
       "approval": "Allow running cargo test?",
       "branch": "feat/contract",
+      "choice_notes": [
+        "Straight into main",
+        ""
+      ],
       "column": "needs",
       "continue_after": {
         "line": "约 15:01 接着做",
@@ -481,6 +492,7 @@
       "outcome": "open",
       "outcome_seen": "Open",
       "outcome_version": "ver-42",
+      "own_answer": true,
       "pass_on": [
         "codex"
       ],
@@ -708,7 +720,8 @@
         "pushreminder",
         "passon",
         "passonstart",
-        "search"
+        "search",
+        "senddraft"
       ],
       "os": "macos",
       "relay_migration": "mig-1",
@@ -772,6 +785,10 @@
           "agent_name": "Claude Code",
           "approval": "Allow running cargo test?",
           "branch": "feat/contract",
+          "choice_notes": [
+            "Straight into main",
+            ""
+          ],
           "column": "needs",
           "continue_after": {
             "line": "约 15:01 接着做",
@@ -806,6 +823,7 @@
           "outcome": "open",
           "outcome_seen": "Open",
           "outcome_version": "ver-42",
+          "own_answer": true,
           "pass_on": [
             "codex"
           ],
@@ -928,6 +946,9 @@
           ]
         }
       ]
+    },
+    "send_held": {
+      "draft": "half a sentence"
     },
     "todo": {
       "acceptance": [

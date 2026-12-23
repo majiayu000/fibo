@@ -118,6 +118,11 @@ export type Card = {
   /** The Agents it can be handed to (交给另一个 Agent 接着做), as `agent` spells them; absent
    *  when it is not offered, and from hosts before 12-24. */
   pass_on?: string[];
+  /** What the Agent wrote under each numbered option of `waiting`, in order, '' for none;
+   *  absent from hosts before 12-24. */
+  choice_notes?: string[];
+  /** Beside its options, the question takes your own words (`keys` with `answer`). */
+  own_answer?: boolean;
 };
 
 /** Why a conversation has no running terminal: it ended, its CLI runs it in the background, or
@@ -160,6 +165,11 @@ export type Launch = {
   prompt?: string | null;
   /** The conversation it was to pick back up. */
   session?: string | null;
+};
+
+/** What `send` answers: `draft`, the words that held the message back, only when it was. */
+export type SendReply = {
+  draft?: string;
 };
 
 /** The computer decides whether it may be ticked and says every word of it. */

@@ -48,7 +48,7 @@ impl Role {
             "file" => self == Self::Full,
             // Words `hello` lists to say what an op also takes: each goes with its op.
             "turndiff" | "filemedia" | "steer" | "effort" | "agentcontrol" | "openimages"
-            | "openworktree" | "transcribe" => self == Self::Full,
+            | "openworktree" | "senddraft" | "transcribe" => self == Self::Full,
             "toolslast" => true,
             "answer" | "approvalscope" | "pushanswer" => self != Self::View,
             "push" | "pushopen" | "pushdisable" | "pushreminder" => true,
@@ -141,6 +141,7 @@ mod tests {
             "image",
             "sendnow",
             "steer",
+            "senddraft",
             "effort",
             "openimages",
             "openworktree",

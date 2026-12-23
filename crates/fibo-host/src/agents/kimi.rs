@@ -159,8 +159,7 @@ impl Adapter for Kimi {
                     .as_array()
                     .is_some_and(|q| !q.is_empty())
                 {
-                    p.card.waiting = crate::content::question_summary(request);
-                    p.card.choices = crate::content::question_choices(request);
+                    crate::content::show_question(&mut p.card, request);
                 } else {
                     p.card.waiting = request["action"]
                         .as_str()

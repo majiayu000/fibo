@@ -154,8 +154,7 @@ impl Adapter for Gemini {
                         p.child_wait_from = None;
                         let args = &call["args"];
                         if call["name"] == "ask_user" && args["questions"].is_array() {
-                            p.card.waiting = crate::content::question_summary(args);
-                            p.card.choices = crate::content::question_choices(args);
+                            crate::content::show_question(&mut p.card, args);
                         } else {
                             p.card.waiting = call["description"]
                                 .as_str()

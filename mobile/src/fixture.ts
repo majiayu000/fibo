@@ -59,7 +59,7 @@ const PROMO_SPACES: Record<string, { id: string; name: string; cwd: string }[]> 
   ],
 };
 
-const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'approvalscope', 'agentcontrol', 'ask', 'trust', 'update', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome', 'spacequiet', 'continueafter', 'passon', 'passonstart', 'search', 'turndiff', 'file', 'filemedia', 'toolcalls'];
+const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'approvalscope', 'agentcontrol', 'ask', 'trust', 'update', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome', 'spacequiet', 'continueafter', 'passon', 'passonstart', 'search', 'turndiff', 'file', 'filemedia', 'toolcalls', 'senddraft'];
 
 const card = (o: Record<string, unknown>) => ({
   space: 's-mooring',
@@ -83,7 +83,7 @@ function cards(machine: string) {
   }
   return [
     card({ id: 'a1', column: 'needs', title: '把 main 推到远端', phase: 'waiting', approval: 'Do you want to proceed?', status: 'waiting', status_label: '等你回答', needs_you: true, updated: t - 120 }),
-    card({ id: 'a2', column: 'needs', title: '侧栏额度条换成竖条纹', agent: 'codex', cwd: '/Users/demo/code/mooring-quota', phase: 'waiting', waiting: '用竖条纹还是保持平滑？\n❯ 1. 竖条纹\n  2. 保持平滑', status: 'waiting', status_label: '等你回答', needs_you: true, updated: t - 300 }),
+    card({ id: 'a2', column: 'needs', title: '侧栏额度条换成竖条纹', agent: 'codex', cwd: '/Users/demo/code/mooring-quota', phase: 'waiting', waiting: '用竖条纹还是保持平滑？\n❯ 1. 竖条纹\n  2. 保持平滑', wait_kind: 'choices', choice_notes: ['一眼看出用了几格，和参考图一致', '不改现在的画法，数字更醒目'], own_answer: true, status: 'waiting', status_label: '等你回答', needs_you: true, updated: t - 300 }),
     card({ id: 'a3', column: 'needs', title: 'cargo test 失败 3 个用例', cwd: '/Users/demo/code/mooring-pty', status: 'error', status_label: '出错了', needs_you: true, updated: t - 500, error: 'API Error: 529 {"type":"overloaded_error","message":"Overloaded"}\n' + Array.from({ length: 12 }, (_, i) => `    at retry (client.ts:${i + 40})`).join('\n') }),
     card({ id: 'a3b', column: 'needs', title: '给侧栏加一个按空间筛选的开关', cwd: '/Users/demo/code/mooring-sidebar', branch: 'feat/sidebar-scope-filter', status: 'error', status_label: '出错了', doing: '额度用完 · 今天 22:20 恢复', needs_you: true, updated: t - 9000, continue_after: { ticked: false, line: '额度预计 22:20 恢复' }, pass_on: ['codex'] }),
     card({ id: 'a4', column: 'running', title: '手机端键盘挡住输入框', phase: 'working', status: 'running', status_label: '在跑', doing: '等 2 个子代理', subagents_line: '子代理 2 在跑 · 1 中断 · 1 完成', subagents: [['查键盘事件', 300, null], ['读 RN 源码', 90, null], ['跑真机', 400, 60, true], ['看截图', 500, 45]].map(([name, ago, took, stopped], i) => ({ id: `sub-${i}`, name, started: t - Number(ago), ended: took === null ? null : t - Number(ago) + Number(took), foreground: true, stopped: !!stopped })), updated: t - 12 * 60 }),
@@ -338,6 +338,9 @@ function remote(machine: string) {
         return { text: SCREEN };
       case 'ask':
         return { session: f.session, turn: f.turn, instance: `wait-${f.terminal}`, question: 'Do you want to proceed?', kind: 'Bash command', subject: 'git push origin main', note: '推送 main 到远端', always: '允许，git push 命令以后不再询问' };
+      case 'send':
+        // Starting with 「草稿」 it meets words somebody left in the computer's input box.
+        return f.draft === 'ask' && String(f.text).startsWith('草稿') ? { draft: '把侧栏的额度条换成' } : {};
       case 'suggestion':
         return { session: `sess-${f.terminal}`, text: '跑一下测试再提交' };
       case 'chat':

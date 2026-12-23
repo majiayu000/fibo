@@ -256,6 +256,14 @@ pub enum Speaker {
     Agent,
 }
 
+/// The reply to `send`. `draft` is there only when nothing was typed: the words found unsent
+/// in the terminal's input box, redacted and cut short. Its request id is still unused.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<String>,
+}
+
 /// The reply to `events` and `watch`: the stream is open.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Opened {

@@ -138,6 +138,13 @@ pub struct Card {
     /// spells them); none when it is not offered, and from hosts before 12-24.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pass_on: Vec<String>,
+    /// What the Agent wrote under each numbered option of `waiting`, in their order; an empty
+    /// one has none. None from hosts before 12-24.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choice_notes: Vec<String>,
+    /// Besides its options the question takes the user's own words, as `keys` with `answer`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_answer: bool,
 }
 
 /// 额度恢复后接着做 as a card shows it: the box, and what will happen, what holds it back or

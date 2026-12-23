@@ -8,8 +8,8 @@ use fibo_remote::{
     pass_on::{Handover, HandoverAgent},
     protocol::{
         AgentChoice, AgentChoices, Card, Chat, Diff, DiffFile, FileLines, FileRead, Hello, Launch,
-        LaunchState, List, Machine, Message, Other, OtherKind, Phase, Space, Speaker, Stop, Tools,
-        VERSION,
+        LaunchState, List, Machine, Message, Other, OtherKind, Phase, Sent, Space, Speaker, Stop,
+        Tools, VERSION,
     },
     role::Role,
     search::{Found, Match},
@@ -162,6 +162,8 @@ fn sample_card() -> Card {
             session: Some("sess-0".into()),
         }),
         pass_on: vec!["codex".into()],
+        choice_notes: vec!["Straight into main".into(), String::new()],
+        own_answer: true,
     }
 }
 
@@ -383,6 +385,12 @@ fn sample_file_read() -> FileRead {
     }
 }
 
+fn sample_held_reply() -> Sent {
+    Sent {
+        draft: Some("half a sentence".into()),
+    }
+}
+
 fn build_contract() -> Value {
     let rpc_ops: Vec<&str> = OPS.iter().copied().filter(|op| is_rpc_op(op)).collect();
     let card = sample_card();
@@ -410,6 +418,7 @@ fn build_contract() -> Value {
     let found_val = serde_json::to_value(sample_found()).unwrap();
     let diff_val = serde_json::to_value(sample_diff()).unwrap();
     let file_val = serde_json::to_value(sample_file_read()).unwrap();
+    let held_val = serde_json::to_value(sample_held_reply()).unwrap();
 
     let wait_kinds = [
         WaitKind::Browser,
@@ -454,6 +463,7 @@ fn build_contract() -> Value {
         "Diff": keys_of(&diff_val),
         "DiffFile": keys_of(&diff_val["files"][0]),
         "FileRead": keys_of(&file_val),
+        "SendReply": keys_of(&held_val),
     });
 
     json!({
@@ -476,6 +486,7 @@ fn build_contract() -> Value {
             "chat": chat_val,
             "handover": handover_val,
             "found": found_val,
+            "send_held": held_val,
         }
     })
 }
