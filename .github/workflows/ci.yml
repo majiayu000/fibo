@@ -356,6 +356,13 @@ jobs:
       - name: up.sh brings up a relay behind HTTPS, and keeps its key when run again
         run: |
           docker rm -f relay
+          # Some GitHub runners have GitHub's own proxy on 127.0.0.2:443, so 443 on every
+          # address is taken there. Compose reads this file beside compose.yaml by itself.
+          cat > packaging/relay/compose.override.yaml <<'YAML'
+          services:
+            caddy:
+              ports: !override ["127.0.0.1:80:80", "127.0.0.1:443:443"]
+          YAML
           sh packaging/relay/up.sh localhost
           key="$(sed -n 's/^RELAY_REGISTRATION_KEY=//p' packaging/relay/relay.env)"
           test "${#key}" = 48

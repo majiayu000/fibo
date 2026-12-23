@@ -242,6 +242,17 @@ esac
             text = (ROOT / ".github/workflows" / name).read_text()
             self.assertEqual(text.count("timeout-minutes:"), expected_jobs, f"{name} must bound every job")
 
+    def test_relay_job_leaves_other_loopback_addresses_alone(self):
+        # GitHub's proxy holds 127.0.0.2:443 on some runners; a port published on every
+        # address fails there (2026-12-23).
+        step = (ROOT / ".github/workflows/ci.yml").read_text()
+        step = step.split("- name: up.sh brings up a relay", 1)[1].split("- name:", 1)[0]
+        before_start = step.split("sh packaging/relay/up.sh localhost", 1)[0]
+        published = re.search(r"ports: !override \[(.*)\]", before_start).group(1)
+        compose = (ROOT / "packaging/relay/compose.yaml").read_text()
+        wanted = re.findall(r'"(\d+:\d+)"', re.search(r"ports: \[(.*)\]", compose).group(1))
+        self.assertEqual(re.findall(r'"([^"]+)"', published), [f"127.0.0.1:{p}" for p in wanted])
+
     def test_ci_gates_on_all_four_cargo_deny_checks(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertIn("run: cargo deny check advisories sources licenses bans", workflow)
