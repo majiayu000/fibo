@@ -7,6 +7,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+mod backup;
 mod events_text;
 mod explain;
 mod inspect;
@@ -239,6 +240,14 @@ fibo setup remove                          拿掉这些，以后启动也不再�
 fibo setup install                         放回来，以后每次启动照常检查"),
     },
     Command {
+        name: "backup",
+        valued: &[],
+        switches: &[],
+        usage: tk!("\
+fibo backup                                列出备份：空间、待办、标签、结果和名字，每天一份，换新版本之前一份
+fibo backup restore <名字>                 用这份备份换掉打不开的库：先退出后台；原来的库改名留着，备份之后的改动不在里面"),
+    },
+    Command {
         name: "hooks",
         valued: &["agent"],
         switches: &["json", "outdated-only"],
@@ -324,6 +333,7 @@ const SUMMARIES: &[(&str, &str)] = &[
         "setup",
         tk!("PATH 上的 fibo 链接和写给 CLI 的 skill：看、拿掉、放回来"),
     ),
+    ("backup", tk!("空间、待办、标签的备份：列出、换回来")),
     ("hooks", tk!("Agent CLI 里 Fibo 的 hook：装、卸、看状态")),
     ("--skill", tk!("写给 Agent 看的用法说明")),
     ("--version", tk!("版本和协议版本")),
@@ -730,7 +740,7 @@ fn expect_ok(reply: Reply) -> io::Result<()> {
 /// The commands this module carries out; `main` sends each of them here.
 pub(crate) const DRIVES: &[&str] = &[
     "list", "read", "send", "prompt", "key", "wait", "explain", "events", "split", "run", "close",
-    "todo",
+    "todo", "backup",
 ];
 pub fn run(cmd: &Command, args: impl Iterator<Item = String>) -> io::Result<()> {
     let a = Args::parse(args, cmd)?;
@@ -747,6 +757,7 @@ pub fn run(cmd: &Command, args: impl Iterator<Item = String>) -> io::Result<()> 
         "run" => run_agent(a),
         "close" => close(a),
         "todo" => todo(a),
+        "backup" => backup::backup(a),
         _ => Err(io::Error::other(usage())),
     }
 }

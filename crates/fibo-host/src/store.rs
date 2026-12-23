@@ -2,6 +2,7 @@ use fibo_core::model::*;
 use rusqlite::{params, Connection, TransactionBehavior};
 use std::io;
 mod archive;
+pub mod backup;
 mod keep_awake;
 mod outcome_turns;
 pub(crate) mod reclaim;
@@ -17,6 +18,11 @@ mod schema_tests;
 pub(crate) use requests::{
     AppliedRequest, NamedWrite, PendingClose, StopTarget, UNSURE as REQUEST_UNSURE,
 };
+/// What runs beside the host on connections of its own, never under the host lock.
+pub(crate) fn start_upkeep(root: &std::path::Path) {
+    reclaim::start(root);
+    backup::start(root);
+}
 pub struct Store(Connection);
 const SCHEMA_VERSION: i32 = 1;
 fn db_error(error: impl std::error::Error + Send + Sync + 'static) -> io::Error {

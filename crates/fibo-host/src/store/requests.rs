@@ -81,7 +81,7 @@ pub(crate) struct AppliedRequest<'a> {
 
 /// Stands in the error column while a named act runs: found later, the host stopped in
 /// the middle and cannot tell whether the act happened.
-const STARTED: &str = "\u{0}started";
+pub(super) const STARTED: &str = "\u{0}started";
 const WORKTREE_RETAINED: &str = "\u{0}worktree retained:";
 pub const UNSURE: &str =
     "电脑上的 Fibo 在执行这一步时停了，不确定执行了没有；看一眼屏幕再决定要不要重发";

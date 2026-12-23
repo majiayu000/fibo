@@ -29,6 +29,13 @@ impl Store {
             OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
         .map_err(db_error)?;
+        Self::read_existing(root, db, kept)
+    }
+    pub(super) fn read_existing(
+        root: &Path,
+        db: Connection,
+        kept: &HashSet<String>,
+    ) -> io::Result<(Self, Workspace)> {
         db.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(db_error)?;
         let store = Self(db);
@@ -175,7 +182,7 @@ fn retention_cutoff() -> io::Result<i64> {
     i64::try_from(cutoff).map_err(db_error)
 }
 
-fn supported_version(db: &Connection) -> io::Result<i32> {
+pub(super) fn supported_version(db: &Connection) -> io::Result<i32> {
     let version: i32 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(db_error)?;
