@@ -481,6 +481,34 @@
       ]
     },
     {
+      "id": "notify-ntfy",
+      "name": "ntfy 提醒",
+      "version": "0.1.0",
+      "description": "会话等你时，经你选的 ntfy 服务器往手机发一条提醒；App 没开也会发。手机上要另装 ntfy 应用并订阅同一个主题。默认只发「有会话在等你」和空间名。点提醒不会打开对应会话，Fibo 手机 App 里的免打扰也管不到它。只支持 macOS 和 Linux",
+      "provides": [
+        "hooks"
+      ],
+      "mooring": 3,
+      "network": true,
+      "files": [
+        {
+          "path": "hooks.json",
+          "sha256": "703cca505d1064654b0d7fe00ea25125d562beefd9832f5b5ab6a59320dcb8b0",
+          "size": 202
+        },
+        {
+          "path": "notify.sh",
+          "sha256": "37a112a7cc01e1e2917873f30e817fc3504915c9b46cb3028f301ef41b2acc31",
+          "size": 2612
+        },
+        {
+          "path": "plugin.json",
+          "sha256": "60146960911ba112b11b43dbdda1febb9644a7424ff7f4ca274014d3a42c114e",
+          "size": 1918
+        }
+      ]
+    },
+    {
       "id": "opencode",
       "name": "OpenCode",
       "version": "0.2.5",
