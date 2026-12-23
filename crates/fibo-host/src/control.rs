@@ -198,8 +198,9 @@ fibo remote pair --relay <中继地址> --computer --name <那台电脑的名字
                                              配对另一台电脑：它的窗口经中继连到这台，等于完全控制这台（和 ssh 进来一样）；
                                              打印的链接在那台电脑上用 fibo remote join 加进去。只是那台能看这台；
                                              要这台也看那台，在那台上再 pair --computer、在这台上 join
-fibo remote join <配对链接> [--name <这台在那边叫什么>]
-                                             把经中继配对的电脑加进这台窗口的电脑列表，不用 ssh
+fibo remote join - [--name <这台在那边叫什么>]
+                                             把经中继配对的电脑加进这台窗口的电脑列表，不用 ssh；配对链接从标准输入读，
+                                             不进命令历史。旧写法 fibo remote join <配对链接> 照样能用
 fibo remote dial --machine <名字> (--listen <socket> [--expect-machine-id <机器 ID>] [--prefer-relay <端点标识>] | --about)
                                              窗口自己用：把那台电脑的后台经中继接到本地 socket，或打印那台的信息
 fibo remote enable --relay <中继地址> [--relay-key <密钥>] [--also <另一台中继> [--also-key <密钥>]]

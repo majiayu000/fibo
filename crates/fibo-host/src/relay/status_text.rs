@@ -104,6 +104,12 @@ pub(super) fn render(s: &RemoteStatus, now: u64) -> String {
         let mark = if phone.is_some() { "●" } else { "○" };
         out.push_str(&format!("{mark} {name}  {role}  {when}  {}\n", d.id));
         if let Some(p) = phone {
+            if p.twice {
+                out.push_str(&format!(
+                    "    {}\n",
+                    t!("同一份配对正从两处同时在用。另一处不是你的话，取消配对再重新配对")
+                ));
+            }
             if !p.watching.is_empty() {
                 let sep = t!("、");
                 out.push_str(&format!(

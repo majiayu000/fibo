@@ -7,7 +7,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc as std_mpsc, Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// How long two sessions of one phone must both keep talking before they count as two
+/// places. The app keeps one connection and asks `ping` on it every 15 s; the ones a dial or
+/// a relay move opens beside it close within seconds, and one the network cut says nothing
+/// more: the relay drops it after 75 s of silence, so this is longer.
+const TWO_PLACES: Duration = Duration::from_secs(90);
 
 /// Each relay's state and why it is not connected, and the phones on by relay and session.
 #[derive(Default)]
@@ -15,6 +21,25 @@ struct Now {
     /// In the order [`Live::scoped`] first named them: the setting's order.
     relays: Vec<(String, RemoteState, String)>,
     phones: BTreeMap<(String, String), RemotePhone>,
+    /// Phones' sessions only: when each opened and last sent something. A computer holds
+    /// several sessions on purpose, so it has none here.
+    talk: BTreeMap<(String, String), (Instant, Instant)>,
+}
+
+impl Now {
+    /// Whether two sessions of `device` both sent something [`TWO_PLACES`] after both were
+    /// open. Open alone proves nothing: a phone that changed networks leaves a dead one.
+    fn twice(&self, device: &str) -> bool {
+        let talk: Vec<_> = (self.phones.iter())
+            .filter(|(_, p)| p.device == device)
+            .filter_map(|(key, _)| self.talk.get(key))
+            .collect();
+        talk.iter().enumerate().any(|(i, a)| {
+            talk[..i]
+                .iter()
+                .any(|b| a.1.min(b.1).saturating_duration_since(a.0.max(b.0)) >= TWO_PLACES)
+        })
+    }
 }
 
 /// Who is on now. With `--report` every change goes to the host, a burst at a time,
@@ -78,6 +103,14 @@ impl Live {
     pub(super) fn online_count(&self) -> usize {
         snapshot(&self.inner).online.len()
     }
+    #[cfg(test)]
+    pub(super) fn heard_from(&self) -> Vec<String> {
+        let now = self.inner.lock().unwrap();
+        now.talk
+            .keys()
+            .map(|(_, session)| session.clone())
+            .collect()
+    }
     fn change(&self, f: impl FnOnce(&mut Now)) {
         if let Ok(mut i) = self.inner.lock() {
             f(&mut i);
@@ -91,6 +124,7 @@ impl Live {
         self.change(|i| {
             if state != RemoteState::Connected {
                 i.phones.retain(|(relay, _), _| *relay != scope);
+                i.talk.retain(|(relay, _), _| *relay != scope);
             }
             match i.relays.iter_mut().find(|(r, ..)| *r == scope) {
                 Some(r) => (r.1, r.2) = (state, detail),
@@ -110,16 +144,39 @@ impl Live {
             since: devices::now_ms(),
             watching: vec![],
             last: None,
+            twice: false,
         };
         let key = (self.scope.clone(), session.to_owned());
         self.change(|i| {
+            i.talk.remove(&key);
             i.phones.insert(key, phone);
         });
+    }
+    /// A phone's session sent something. Told to the host only when it shows the pairing
+    /// is in use from two places: this runs for every message.
+    pub(super) fn heard(&self, session: &str) {
+        self.heard_at(session, Instant::now());
+    }
+    fn heard_at(&self, session: &str, now: Instant) {
+        let key = (self.scope.clone(), session.to_owned());
+        let news = self.inner.lock().is_ok_and(|mut i| {
+            let Some(device) = i.phones.get(&key).map(|p| p.device.clone()) else {
+                return false;
+            };
+            let before = i.twice(&device);
+            i.talk.entry(key).or_insert((now, now)).1 = now;
+            !before && i.twice(&device)
+        });
+        if news {
+            log::warn!("一台手机的配对正从两处同时使用");
+            self.change(|_| ());
+        }
     }
     pub(super) fn left(&self, session: &str) {
         let key = (self.scope.clone(), session.to_owned());
         self.change(|i| {
             i.phones.remove(&key);
+            i.talk.remove(&key);
         });
     }
     pub(super) fn observer(&self, session: &str) -> Observer {
@@ -175,6 +232,9 @@ fn snapshot(inner: &Mutex<Now>) -> RemoteLive {
             .or_insert_with(|| phone.clone());
     }
     let mut online: Vec<_> = devices.into_values().collect();
+    for phone in &mut online {
+        phone.twice = i.twice(&phone.device);
+    }
     online.sort_by_key(|p| p.since);
     let states = || i.relays.iter().map(|(_, s, _)| *s);
     let state = [RemoteState::Connected, RemoteState::Connecting]
@@ -299,6 +359,64 @@ mod tests {
         let alone = snapshot(&live.inner);
         assert_eq!(alone.online.len(), 1);
         assert_eq!(alone.online[0].device, "independent");
+    }
+
+    #[test]
+    fn one_pairing_talking_from_two_places_is_told_and_a_reconnect_is_not() {
+        let live = Live::new(None).scoped("wss://a");
+        let other = live.scoped("wss://b");
+        live.state(RemoteState::Connected, String::new());
+        other.state(RemoteState::Connected, String::new());
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let twice = || snapshot(&live.inner).online.iter().any(|p| p.twice);
+
+        // A phone that changed networks: the old session falls silent, the relay has not
+        // noticed yet, and the new one goes on.
+        live.joined("old", "phone");
+        for s in (0..=300).step_by(15) {
+            live.heard_at("old", at(s));
+        }
+        other.joined("new", "phone");
+        for s in (301..=600).step_by(15) {
+            other.heard_at("new", at(s));
+        }
+        assert!(!twice(), "a dead session is not a second place");
+        // What the network held back may still arrive, within the relay's 75 s.
+        live.heard_at("old", at(301 + 75));
+        assert!(!twice(), "held back bytes are not a second place");
+        live.left("old");
+
+        // Dials beside the live connection come and go.
+        for (n, s) in (601..=900).step_by(30).enumerate() {
+            let probe = format!("probe{n}");
+            live.joined(&probe, "phone");
+            live.heard_at(&probe, at(s));
+            live.heard_at(&probe, at(s + 20));
+            other.heard_at("new", at(s + 20));
+            live.left(&probe);
+        }
+        assert!(!twice(), "short dials are not a second place");
+
+        // Computers keep several sessions; nothing is heard for them.
+        live.joined("w1", "computer");
+        live.joined("w2", "computer");
+
+        // A copy of the link, in use while the phone is.
+        live.joined("copy", "phone");
+        let mut told = None;
+        for s in (1000..=1200).step_by(15) {
+            live.heard_at("copy", at(s));
+            other.heard_at("new", at(s));
+            if twice() && told.is_none() {
+                told = Some(s - 1000);
+            }
+        }
+        assert_eq!(told, Some(90));
+        let now = snapshot(&live.inner);
+        assert!(!now.online.iter().any(|p| p.device == "computer" && p.twice));
+        live.left("copy");
+        assert!(!twice(), "one place again");
     }
 
     #[test]

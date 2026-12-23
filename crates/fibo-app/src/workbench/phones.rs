@@ -39,6 +39,8 @@ struct Pairing {
     role: &'static str,
     /// The link and its code, once the host paired the phone.
     link: Option<(String, Qr)>,
+    /// The phone that link is for.
+    device: String,
     busy: bool,
 }
 
@@ -117,6 +119,22 @@ pub(super) fn state_line(r: &RemoteStatus) -> (gpui::Hsla, String) {
             t!("没连上：{detail}", detail = r.live.detail),
         ),
         RemoteState::Off => (T::color(T::muted()), t!("已关闭").into()),
+    }
+}
+
+/// Under a pairing code: how long it works and what to do once someone else saw it, before
+/// its phone first connects and after.
+fn code_words(r: &RemoteStatus, device: &str) -> &'static str {
+    let connected = r.live.online.iter().any(|p| p.device == device)
+        || (r.devices.iter()).any(|d| d.id == device && d.last_seen.is_some());
+    if connected {
+        t!(
+            "已配对。这个码仍然有效，直到取消这台手机的配对。被别人看到过，就点「完成」，在这台手机右边的 … 里取消配对，再重新配对。"
+        )
+    } else {
+        t!(
+            "请在 10 分钟内首次扫码，过期后重新配对。扫过以后这个码仍然有效，直到取消配对。只给这一台手机，别发给别人；被别人看到过，就取消配对再重新配对。"
+        )
     }
 }
 
@@ -237,6 +255,7 @@ impl Workbench {
             name,
             role: "full",
             link: None,
+            device: String::new(),
             busy: false,
         });
         self.phones.more = None;
@@ -258,6 +277,8 @@ impl Workbench {
             };
             p.busy = false;
             if let Reply::Text(link) = reply {
+                p.device =
+                    fibo_remote::link::Link::parse(&link).map_or(String::new(), |l| l.device);
                 match qrcode::QrCode::new(link.as_bytes()) {
                     Ok(code) => {
                         let dark = code
@@ -382,6 +403,15 @@ impl Workbench {
                     }))
             });
         let mut block = div().flex().flex_col().gap(px(T::S4)).child(row);
+        if phone.is_some_and(|p| p.twice) {
+            block = block.child(
+                label(t!(
+                    "同一份配对正从两处同时在用。另一处不是你的话，取消配对再重新配对"
+                ))
+                .px(px(T::S8))
+                .text_color(Tone::Warn.ink()),
+            );
+        }
         if unfolded {
             let mut roles = div().flex().items_center().gap(px(T::S4));
             // A computer has full control or nothing: less would only get it refused.
@@ -406,6 +436,12 @@ impl Workbench {
                         }),
                 );
             }
+            block = block.child(
+                label(t!(
+                    "配对用的码在取消配对前一直有效。被别人看到过，就取消配对再重新配对"
+                ))
+                .px(px(T::S8)),
+            );
             block = block.child(
                 div()
                     .flex()
@@ -472,8 +508,9 @@ impl Workbench {
                             name = p.name.read(cx).text.trim(),
                             role = role_label(p.role)
                         ))
-                        .child(label(t!(
-                            "请在 10 分钟内首次扫码，过期后重新配对。这个码只给这一台手机，别发给别人。"
+                        .child(label(code_words(
+                            &self.store.recognition().remote,
+                            &p.device,
                         ))),
                 )
                 .child(
@@ -707,11 +744,9 @@ impl Workbench {
         }
         self.pair(cx);
     }
-    pub(crate) fn visual_phones_paired(&self) -> bool {
-        self.phones
-            .pairing
-            .as_ref()
-            .is_some_and(|p| p.link.is_some())
+    pub(crate) fn visual_phones_link(&self) -> Option<String> {
+        let link = self.phones.pairing.as_ref()?.link.as_ref()?;
+        Some(link.0.clone())
     }
     pub(crate) fn visual_phones_kick(&mut self, device: &str, cx: &mut Context<Self>) {
         self.change_device(device.into(), RemoteChange::Kick, cx);
@@ -719,5 +754,31 @@ impl Workbench {
     pub(crate) fn visual_phones_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_phones(cx);
         self.show_settings_page(settings::Page::Phones, window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pairing_code_is_said_to_keep_working_before_and_after_its_phone_connects() {
+        let mut r: RemoteStatus = serde_json::from_value(serde_json::json!({
+            "enabled": true, "relay": "https://relay.example", "state": "Connected",
+            "devices": [{"id": "new", "name": "a", "role": "full", "paired": 1, "last_seen": null},
+                        {"id": "other", "name": "b", "role": "full", "paired": 1, "last_seen": 2}],
+        }))
+        .unwrap();
+        let before = code_words(&r, "new");
+        assert!(
+            before.contains("10 分钟") && before.contains("仍然有效，直到取消配对"),
+            "{before}"
+        );
+        r.devices[0].last_seen = Some(3);
+        let after = code_words(&r, "new");
+        assert!(
+            after.starts_with("已配对") && after.contains("直到取消这台手机的配对"),
+            "{after}"
+        );
     }
 }

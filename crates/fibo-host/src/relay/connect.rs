@@ -558,6 +558,9 @@ async fn connect_with_cache(
                             json!({ "event": "connected", "device": device.id, "name": device.name, "role": device.role, "kind": device.kind }),
                         );
                         live.joined(&id, &device.id);
+                        if bridge.is_phone() {
+                            live.heard(&id);
+                        }
                         Some(Session::Open {
                             bridge,
                             device: device.id,
@@ -572,12 +575,17 @@ async fn connect_with_cache(
                     role,
                     since,
                 }) => match bridge.receive(payload) {
-                    Ok(()) => Some(Session::Open {
-                        bridge,
-                        device,
-                        role,
-                        since,
-                    }),
+                    Ok(()) => {
+                        if bridge.is_phone() {
+                            live.heard(&id);
+                        }
+                        Some(Session::Open {
+                            bridge,
+                            device,
+                            role,
+                            since,
+                        })
+                    }
                     Err(e) => {
                         log::info!("手机 {id:?} 断开：{e:?}");
                         live.left(&id);
