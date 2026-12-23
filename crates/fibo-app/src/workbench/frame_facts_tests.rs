@@ -161,6 +161,14 @@ fn assert_same_as_walking(w: &Workspace, resumed: &HashMap<String, String>, now:
                 )
             });
             assert_eq!(facts.quiet_space_sessions(w, &space.id), rows);
+            // A phone's count beside the space is this one; only this window knows `resumed`.
+            if resumed.is_empty() {
+                let waiting = rows.iter().filter(|s| status::asks_for_you(w, s, now));
+                assert_eq!(
+                    status::quiet_space_waiting(w, &space.id, now),
+                    waiting.count()
+                );
+            }
         }
     }
 }
@@ -429,4 +437,22 @@ fn facts_notice_each_input() {
     assert_ne!(base, inputs(&changed, &none, 10), "the sessions");
     let resumed = HashMap::from([("s".to_owned(), "t".to_owned())]);
     assert_ne!(base, inputs(&w, &resumed, 10), "a resume");
+}
+
+#[test]
+fn a_phone_counts_what_waits_in_a_quiet_space_as_the_window_does() {
+    let mut w = fibo_core::sample::every_state();
+    let now = fibo_core::content::now();
+    w.quiet_spaces.insert("space".into());
+    // Cut off with the host: the window's line still lists it, open nowhere.
+    let t = (w.terminals.iter_mut())
+        .find(|t| t.id == "pty-waiting")
+        .unwrap();
+    t.state = fibo_core::model::ProcessState::Exited;
+    let open = status::quiet_space_waiting(&w, "space", now);
+    assert!(open > 0);
+    assert_same_as_walking(&w, &HashMap::new(), now);
+    w.lost_agents
+        .insert("pty-waiting".into(), Some("waiting".into()));
+    assert_same_as_walking(&w, &HashMap::new(), now);
 }

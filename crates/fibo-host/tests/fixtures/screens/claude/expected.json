@@ -36,6 +36,42 @@
     "question": "要部署到哪个环境？",
     "note": "recognition.rs 单测里的 AskUserQuestion 选择题"
   },
+  "choice-own-first-real.txt": {
+    "state": "waiting",
+    "rule": "choice",
+    "question": "Which color should the button be?",
+    "note": "Claude Code 2.1.357 真实单选题，光标在第一项"
+  },
+  "choice-own-first-narrow-real.txt": {
+    "state": "waiting",
+    "rule": "choice",
+    "question": "Which color should the button be?",
+    "note": "同上，50 列"
+  },
+  "choice-own-focused-real.txt": {
+    "state": "waiting",
+    "rule": "own_answer",
+    "question": "Which color should the button be?",
+    "note": "光标移到「Type something else」，还没打字"
+  },
+  "choice-own-focused-narrow-real.txt": {
+    "state": "waiting",
+    "rule": "own_answer",
+    "question": "Which color should the button be?",
+    "note": "同上，50 列，页脚折行"
+  },
+  "choice-own-typed-real.txt": {
+    "state": "waiting",
+    "rule": "own_answer",
+    "question": "Which color should the button be?",
+    "note": "写了自己的答案，还没回车"
+  },
+  "choice-own-typed-narrow-real.txt": {
+    "state": "waiting",
+    "rule": "own_answer",
+    "question": "Which color should the button be?",
+    "note": "50 列，答案两行并折行"
+  },
   "neg-answered-no-menu.txt": {
     "state": "idle",
     "note": "问句还在，菜单已经没了"

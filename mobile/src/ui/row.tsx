@@ -3,23 +3,24 @@
 // what it is doing (else its Agent) in mono.
 import type { ReactNode } from 'react';
 import { Pressable, type StyleProp, StyleSheet, Text, type TextStyle, View } from 'react-native';
-import type { Card, Machine } from '../remote/hub';
+import type { Machine } from '../remote/hub';
 import { tr } from '../i18n';
 import { cardTitle } from './format';
+import type { Shown } from './others';
 import { rowSaysFull } from './modes';
 import { SpaceMark } from './icons';
 import { TITLE_WEIGHT, mono } from './kit';
 import { useNow } from './now';
 import { questionText, runningFor } from './parse';
-import { rowDetail, spaceName, statusColor, statusWord, tilde } from './status';
+import { rowDetail, spaceName, stateLine, statusColor, statusWord, tilde } from './status';
 import { ago, useTheme } from './theme';
 
 export { spaceName };
 
 /** 「在跑 · 12 分钟」. Its own component: the clock redraws this word, not the row. */
-export function RunningWord({ c, color, style }: { c: Card; color: string; style?: StyleProp<TextStyle> }) {
+export function RunningWord({ c, color, style }: { c: Shown; color: string; style?: StyleProp<TextStyle> }) {
   const time = runningFor(c.running_since, useNow());
-  return <Text style={[style, { color }]}>{time ? `${statusWord(c)} · ${time}` : statusWord(c)}</Text>;
+  return <Text style={[style, { color }]}>{time ? `${stateLine(c)} · ${time}` : stateLine(c)}</Text>;
 }
 
 export function Row({
@@ -35,7 +36,7 @@ export function Row({
   boxed,
 }: {
   m: Machine;
-  c: Card;
+  c: Shown;
   onPress?: () => void;
   /** Under the title instead of the mono line: a command and buttons. */
   children?: ReactNode;
@@ -52,8 +53,9 @@ export function Row({
 }) {
   const t = useTheme();
   const stale = m.status !== 'online';
-  // A stopped row says when it stopped, as the computer's sidebar does.
-  const word = right?.text ?? (stale ? (m.status === 'syncing' ? tr('上次：{state}', { state: statusWord(c) }) : tr('断开前：{state}', { state: statusWord(c) })) : c.updated ? `${statusWord(c)} · ${ago(c.updated)}` : statusWord(c));
+  // A stopped row says when it stopped, as the computer's sidebar does; one that says what it
+  // stopped on has no room for that beside the space's name.
+  const word = right?.text ?? (stale ? (m.status === 'syncing' ? tr('上次：{state}', { state: stateLine(c) }) : tr('断开前：{state}', { state: stateLine(c) })) : c.updated && stateLine(c) === statusWord(c) ? `${stateLine(c)} · ${ago(c.updated)}` : stateLine(c));
   const color = right ? (right.color ?? t.dim) : stale ? t.dim : statusColor(c, t);
   const space = spaceName(m, c);
   // 等你回答 says nothing on its own: what it asks, so the row is worth opening from here.

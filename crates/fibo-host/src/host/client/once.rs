@@ -65,7 +65,13 @@ pub(super) fn confirm_input(
 }
 
 pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::Result<Reply> {
-    let terminal = match &inner {
+    // The check for a draft does not make it another message: a resend that sends both goes
+    // under the same id, and so does one from before the check existed.
+    let message = match &inner {
+        Request::UnlessDraft(message) => message,
+        other => other,
+    };
+    let terminal = match message {
         Request::SendText { id, .. }
         | Request::SendKeys { id, .. }
         | Request::WaitKey { id, .. }
@@ -97,7 +103,7 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
             )))
         }
     };
-    let write = input(&request, &inner)?;
+    let write = input(&request, message)?;
     let _turn = NamedInput::take(&request, terminal);
     {
         let mut host = lock(shared)?;
@@ -106,7 +112,7 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
         }
         // The older bridge named each attachment separately. A handoff in the middle
         // of such a send leaves an attachment receipt without the message's receipt.
-        if matches!(inner, Request::SendPictures(_)) {
+        if matches!(message, Request::SendPictures(_)) {
             let first_image = RequestId {
                 client: request.client.clone(),
                 id: format!("{}#image0", request.id),
@@ -120,6 +126,8 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
     let result = dispatch(shared, inner);
     let mut host = lock(shared)?;
     match &result {
+        // Words found in the input box: this message was not typed, and may be yet.
+        Ok(Reply::DraftHeld { .. }) => host.store.forgotten(&request)?,
         Ok(_) => host.store.finished(&request, None)?,
         // An approval or trust prompt was up and nothing was typed: the phone resends
         // under the same id once it is answered, and that resend has to act.

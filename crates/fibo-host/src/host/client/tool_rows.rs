@@ -69,12 +69,19 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                     };
                     let (messages, more) =
                         index.chat(&transcript, floor, after, before, limit, tools)?;
+                    let stops = match tools {
+                        true => {
+                            index.chat_stops(&transcript, floor, after, before, more, &messages)?
+                        }
+                        false => Vec::new(),
+                    };
                     let partial = floor > 0 || (partial_history && from_offset == 0);
                     Ok(Reply::Chat {
                         messages,
                         generation: index.chat_generation(&transcript)?,
                         more,
                         partial,
+                        stops,
                     })
                 })?;
             Ok(page.unwrap_or_else(|| Reply::Chat {
@@ -82,6 +89,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 generation: String::new(),
                 more: false,
                 partial: false,
+                stops: Vec::new(),
             }))
         }
         Request::ToolCalls {

@@ -11,10 +11,15 @@ pub const MAX_LINE: usize = 1 << 20;
 pub use crate::asks::*;
 pub use crate::cards::*;
 pub use crate::chat::*;
+pub use crate::files::*;
 pub use crate::ops::{is_capability, is_rpc_op, Op, Request, CAPABILITIES, OPS};
+pub use crate::pass_on::*;
+pub use crate::search::*;
 pub use crate::tools::*;
 pub use crate::usage::*;
-pub use fibo_core_types::{Card, Check, Diff, DiffFile, Phase, Space};
+pub use fibo_core_types::{
+    Card, Check, Diff, DiffFile, Launch, LaunchState, Other, OtherKind, Phase, Space,
+};
 
 /// A line from the machine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -160,6 +165,17 @@ pub struct List {
     /// What the board's 待办 holds; absent from hosts before 11-05.
     #[serde(default)]
     pub todos: Vec<Todo>,
+    /// Conversations with no running terminal: ended, in the background, in another terminal
+    /// program. Absent from hosts before 12-24.
+    #[serde(default)]
+    pub others: Vec<Other>,
+    /// How many more ended ones there are, older than `others` goes back.
+    #[serde(default)]
+    pub others_more: usize,
+    /// What the window's warning strips say of this machine's background program, a line
+    /// each: with one, the states here may be old. Absent from hosts before 12-24.
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -238,6 +254,14 @@ pub struct LastSession {
 pub enum Speaker {
     User,
     Agent,
+}
+
+/// The reply to `send`. `draft` is there only when nothing was typed: the words found unsent
+/// in the terminal's input box, redacted and cut short. Its request id is still unused.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<String>,
 }
 
 /// The reply to `events` and `watch`: the stream is open.

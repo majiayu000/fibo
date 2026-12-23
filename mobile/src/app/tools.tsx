@@ -61,7 +61,7 @@ export default function ToolsScreen() {
   );
 }
 
-function ToolCalls({ machine, terminal, session, seq, stopped }: ToolsRoute) {
+function ToolCalls({ machine, session, seq, stopped }: ToolsRoute) {
   const t = useTheme();
   const bottom = useBottom();
   const { machines } = useHub();
@@ -123,15 +123,18 @@ function ToolCalls({ machine, terminal, session, seq, stopped }: ToolsRoute) {
   );
   const renderItem = useCallback(({ item }: { item: ToolCall }) => <Row call={item} onOpen={open} />, [open]);
   const files = tools?.files ?? [];
+  // The computer reads a turn's changes by the terminal its conversation runs in, now.
+  const pane = m?.cards.find((c) => c.session === session)?.id;
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Nav rule title={seq || stopped ? tr('这段做了什么') : tr('它到现在做了什么')} sub={summaryWords(tools, calls.length, next.current !== undefined)} />
       {files.length > 0 && (
         <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={tr('看改动')}
-          onPress={() => router.push({ pathname: '/diff', params: { machine, terminal } })}
+          disabled={!pane}
+          accessibilityRole={pane ? 'button' : 'text'}
+          accessibilityLabel={pane ? tr('看改动') : undefined}
+          onPress={() => pane && router.push({ pathname: '/diff', params: { machine, terminal: pane, turn: '1', session, ...(calls[0]?.at ? { at: String(calls[0].at) } : {}) } })}
           style={({ pressed }) => [s.files, { borderColor: t.sep }, pressed && { backgroundColor: t.well }]}
         >
           <Icon name="diff" size={18} width={1.8} color={t.ok} />
@@ -141,8 +144,8 @@ function ToolCalls({ machine, terminal, session, seq, stopped }: ToolsRoute) {
               {files.length === 1 ? files[0].path.split('/').pop() : tr('{n} 个文件', { n: files.length })} +{files.reduce((n, f) => n + f.added, 0)} −{files.reduce((n, f) => n + f.removed, 0)}
             </Text>
           </Text>
-          <Text style={{ fontSize: 13, color: t.dim }}>{tr('看改动')}</Text>
-          <Icon name="right" size={14} width={2} color={t.dim} />
+          {!!pane && <Text style={{ fontSize: 13, color: t.dim }}>{tr('看改动')}</Text>}
+          {!!pane && <Icon name="right" size={14} width={2} color={t.dim} />}
         </Pressable>
       )}
       {gone && <Notice text={tr('原始记录已不在：只剩下这份清单，看不到每条的内容')} />}

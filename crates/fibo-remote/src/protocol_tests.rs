@@ -122,6 +122,7 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
             how: Some("steer".into()),
             request: Some("r".into()),
             images: vec!["/tmp/a.png".into()],
+            draft: Some("ask".into()),
         },
         Op::Keys {
             terminal: "t".into(),
@@ -216,6 +217,7 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
         Op::Diff {
             terminal: Some("t".into()),
             cwd: None,
+            turn: true,
         },
         Op::Dirs {
             path: Some("~".into()),
@@ -321,6 +323,22 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
             turn: "1".into(),
             on: true,
             request: None,
+        },
+        Op::PassOn {
+            session: "s".into(),
+            turn: "1".into(),
+        },
+        Op::PassOnStart {
+            session: "s".into(),
+            turn: "1".into(),
+            to: "codex".into(),
+            text: "go on".into(),
+            request: "r".into(),
+        },
+        Op::Search {
+            query: "parser".into(),
+            before: None,
+            limit: Some(20),
         },
     ];
     let mut typed_names = BTreeSet::new();

@@ -47,13 +47,15 @@ mock.module('../../src/remote/hub', () => ({
 mock.module('../../src/store/reviewed', () => ({ useReviewed: () => ({ has: () => false, toggle: () => {} }) }));
 const writes: unknown[][] = [];
 const errors: string[] = [];
-let finish!: (fail: boolean) => void;
+let finish!: (fail: boolean, held?: boolean) => void;
 mock.module('../../src/actions', () => ({
   oops: (message: string) => errors.push(message),
+}));
+mock.module('../../src/remote/sendMessage', () => ({
   sendToConversation: (...args: unknown[]) => {
     writes.push(args);
-    return new Promise<void>((resolve, reject) => {
-      finish = fail => fail ? reject(Error('declined')) : resolve();
+    return new Promise<boolean>((resolve, reject) => {
+      finish = (fail, held = false) => fail ? reject(Error('declined')) : resolve(held);
     });
   },
 }));
@@ -62,7 +64,7 @@ mock.module('../../src/ui/kit', () => ({
 }));
 mock.module('../../src/ui/icons', () => ({ Icon: 'icon' }));
 mock.module('../../src/ui/sheets', () => ({ SayDialog: 'dialog' }));
-mock.module('../../src/ui/theme', () => ({ useTheme: () => ({}) }));
+mock.module('../../src/ui/theme', () => ({ useTheme: () => ({}), clock: String }));
 mock.module('../../src/ui/status', () => ({ tilde: (s: string) => s }));
 mock.module('../../src/i18n', () => ({ tr: (s: string) => s, notUi: (s: string) => s, tk: (s: string) => s }));
 const { default: DiffScreen } = await import('../../src/app/diff');
@@ -86,7 +88,7 @@ function draw() {
   see((screen.type as (p: unknown) => unknown)(screen.props));
   return controls;
 }
-const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
+const flush = () => new Promise((done) => setTimeout(done, 0));
 const disabled = () => {
   const ui = draw();
   return [!!ui['要求修改'].disabled, !!ui['让它提交'].disabled];
@@ -116,4 +118,10 @@ draw().dialog.onClose();
 draw()['让它提交'].onPress();
 finish(false);
 await flush();
-console.log(JSON.stringify({ writes, errors, commitPending, retry, changePending, ready, end: disabled() }));
+const before = errors.length;
+draw()['让它提交'].onPress();
+finish(false, true);
+await flush();
+const held = errors.splice(before);
+writes.pop();
+console.log(JSON.stringify({ held, writes, errors, commitPending, retry, changePending, ready, end: disabled() }));

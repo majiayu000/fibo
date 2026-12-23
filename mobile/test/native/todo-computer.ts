@@ -35,14 +35,16 @@ mock.module('../../src/remote/hub', () => ({
 }));
 mock.module('../../src/remote/selectors', () => ({ useHubSelector: () => machines }));
 mock.module('../../src/actions', () => ({ oops: () => {} }));
-mock.module('../../src/i18n', () => ({ tr: (s: string) => s, hostWords: (s: string) => s }));
+mock.module('../../src/i18n', () => ({ tk: (s: string) => s, tr: (s: string) => s, hostWords: (s: string) => s }));
 mock.module('../../src/ui/kit', () => ({
   Group: 'group', Nav: 'nav', Notice: 'notice', Round: 'round', Wide: 'wide', useBottom: () => 0,
 }));
 mock.module('../../src/ui/tabs', () => ({ TabBar: 'tabs' }));
 mock.module('../../src/ui/icons', () => ({ SpaceDot: 'dot' }));
 mock.module('../../src/ui/theme', () => ({ useTheme: () => ({}), ago: () => '' }));
-mock.module('../../src/ui/todoWord', () => ({ StateWord: 'state' }));
+mock.module('../../src/ui/agentsheet', () => ({ AgentSheet: 'sheet' }));
+mock.module('../../src/remote/useAgentChoices', () => ({ useAgentChoices: () => ({ failed: false }) }));
+mock.module('../../src/ui/todoWord', () => ({ StateWord: 'state', DueWord: 'due' }));
 const { default: Todos } = await import('../../src/app/todos');
 const { default: TodoScreen } = await import('../../src/app/todo');
 

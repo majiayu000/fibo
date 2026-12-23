@@ -5,8 +5,14 @@ use fibo_remote::{
     asks::{TrustAsk, UpdateAsk},
     cards::{AgentControls, ContinueAfter, Todo, TodoNote, WaitKind},
     ops::{is_capability, is_rpc_op, CAPABILITIES, OPS},
-    protocol::{AgentChoice, AgentChoices, Card, Hello, List, Machine, Phase, Space, VERSION},
+    pass_on::{Handover, HandoverAgent},
+    protocol::{
+        AgentChoice, AgentChoices, Card, Chat, Diff, DiffFile, FileLines, FileRead, Hello, Launch,
+        LaunchState, List, Machine, Message, Other, OtherKind, Phase, Sent, Space, Speaker, Stop,
+        Tools, VERSION,
+    },
     role::Role,
+    search::{Found, Match},
     subagent::{Subagent, Workflow, WorkflowStep},
     usage::{AgentQuota, QuotaWindow, Quotas},
 };
@@ -89,6 +95,7 @@ fn sample_card() -> Card {
             effort: true,
             suggestion: true,
             busy_input: Some("steer".into()),
+            tools: Some(true),
         }),
         id: "term-1".into(),
         space: "sp-1".into(),
@@ -115,6 +122,7 @@ fn sample_card() -> Card {
         }),
         column: Some("needs".into()),
         note: Some("Shared daemon".into()),
+        note_why: Some("Send the first message to link it".into()),
         turn: Some("turn-7".into()),
         outcome: Some("open".into()),
         reminder_due: true,
@@ -124,6 +132,7 @@ fn sample_card() -> Card {
         branch: Some("feat/contract".into()),
         running_since: Some(1_764_999_900),
         doing: Some("cargo test".into()),
+        error: Some("API Error: 529 Overloaded".into()),
         workflows: vec!["review 1/2".into()],
         model: Some("claude-opus-4".into()),
         permission: Some("default".into()),
@@ -137,10 +146,47 @@ fn sample_card() -> Card {
             stopped: false,
             workflow: Some(workflow),
         }],
+        subagents_line: Some("子代理 1 完成".into()),
         continue_after: Some(ContinueAfter {
             ticked: Some(true),
             line: Some("约 15:01 接着做".into()),
         }),
+        home: Some("sp-2".into()),
+        launch: Some(Launch {
+            state: LaunchState::Failed,
+            agent: "claude".into(),
+            agent_name: "Claude Code".into(),
+            label: "没启动起来".into(),
+            line: "Claude Code 没启动起来 · 退出码 1".into(),
+            prompt: Some("Add contract tests".into()),
+            session: Some("sess-0".into()),
+        }),
+        pass_on: vec!["codex".into()],
+        choice_notes: vec!["Straight into main".into(), String::new()],
+        own_answer: true,
+    }
+}
+
+fn sample_other() -> Other {
+    Other {
+        session: "sess-9".into(),
+        kind: OtherKind::Background,
+        title: "Nightly checks".into(),
+        agent: "claude".into(),
+        agent_name: "Claude Code".into(),
+        space: "sp-1".into(),
+        cwd: "/Users/dev/project".into(),
+        phase: Phase::Waiting,
+        status: "waiting".into(),
+        status_label: "等你回答".into(),
+        needs_you: true,
+        detail: "Which one?".into(),
+        updated: 1_765_000_000,
+        resumable: true,
+        turn: Some("turn-2".into()),
+        outcome: Some("open".into()),
+        outcome_seen: Some(json!("Open")),
+        outcome_version: Some("ver-9".into()),
     }
 }
 
@@ -163,6 +209,13 @@ fn sample_todo() -> Todo {
         }],
         created: Some(1_765_000_000),
         terminal: Some("term-1".into()),
+        session: Some("sess-9".into()),
+        due: Some("2025-12-04".into()),
+        due_label: Some("已到期 2 天".into()),
+        overdue: true,
+        due_today: false,
+        waiting: Some(1),
+        waiting_label: Some("1 个要你处理".into()),
     }
 }
 
@@ -191,14 +244,19 @@ fn sample_list_reply() -> List {
             id: "sp-1".into(),
             name: "fibo".into(),
             cwd: "/Users/dev/project".into(),
+            waiting: None,
         }],
         quiet: vec![Space {
             id: "sp-2".into(),
             name: "archive".into(),
             cwd: "/Users/dev/archive".into(),
+            waiting: Some(2),
         }],
         terminals: vec![sample_card()],
         todos: vec![sample_todo()],
+        others: vec![sample_other()],
+        others_more: 3,
+        warnings: vec!["工作区保存失败：disk full".into()],
     }
 }
 
@@ -222,6 +280,66 @@ fn sample_agent_choices() -> AgentChoices {
     }
 }
 
+fn sample_chat() -> Chat {
+    let tools = Tools {
+        commands: 1,
+        files: vec![FileLines {
+            path: "src/lib.rs".into(),
+            added: 3,
+            removed: 1,
+        }],
+        took: 42,
+        calls: 2,
+    };
+    Chat {
+        session: "sess-1".into(),
+        generation: "gen-1".into(),
+        messages: vec![Message {
+            seq: 4097,
+            at: 1_765_000_000,
+            role: Speaker::Agent,
+            text: "Starting".into(),
+            tools: Some(tools.clone()),
+        }],
+        more: true,
+        partial: true,
+        stops: vec![Stop {
+            seq: 12_289,
+            at: 1_765_000_060,
+            label: "停下了".into(),
+            tools,
+        }],
+    }
+}
+
+fn sample_handover() -> Handover {
+    Handover {
+        agents: vec![HandoverAgent {
+            id: "codex".into(),
+            name: "Codex".into(),
+        }],
+        text: "接手一段对话".into(),
+    }
+}
+
+fn sample_found() -> Found {
+    Found {
+        matches: vec![Match {
+            session: "sess-1".into(),
+            title: "Add contract tests".into(),
+            terminal: Some("term-1".into()),
+            space: "sp-1".into(),
+            cwd: "/Users/dev/project".into(),
+            agent: "claude".into(),
+            agent_name: "Claude Code".into(),
+            at: 1_765_000_000,
+            role: Speaker::Agent,
+            text: "…the contract tests pass…".into(),
+        }],
+        next: Some("cursor".into()),
+    }
+}
+
 fn sample_hello_reply() -> Hello {
     Hello {
         version: VERSION,
@@ -233,6 +351,44 @@ fn sample_hello_reply() -> Hello {
         app_version: Some("0.1.6".into()),
         relays: vec!["https://relay.example.com".into()],
         relay_migration: Some("mig-1".into()),
+    }
+}
+
+fn sample_diff() -> Diff {
+    Diff {
+        cwd: "/Users/dev/project".into(),
+        branch: "main".into(),
+        files: vec![DiffFile {
+            path: "src/main.rs".into(),
+            added: 1,
+            removed: 1,
+            status: "M".into(),
+            patch: "@@ -1,1 +1,1 @@\n-old\n+new\n".into(),
+            truncated: false,
+            note: Some("Changed since".into()),
+        }],
+        added: 1,
+        removed: 1,
+        truncated: false,
+        checks: vec![],
+        summary: true,
+        turn_began: Some(1_765_000_000),
+    }
+}
+
+fn sample_file_read() -> FileRead {
+    FileRead {
+        path: "/Users/dev/project/shot.png".into(),
+        image: Some("iVBORw0KGgo=".into()),
+        mime: Some("image/png".into()),
+        shrunk: true,
+        ..Default::default()
+    }
+}
+
+fn sample_held_reply() -> Sent {
+    Sent {
+        draft: Some("half a sentence".into()),
     }
 }
 
@@ -257,7 +413,13 @@ fn build_contract() -> Value {
     let list_val = serde_json::to_value(&list).unwrap();
     let hello = sample_hello_reply();
     let hello_val = serde_json::to_value(&hello).unwrap();
+    let chat_val = serde_json::to_value(sample_chat()).unwrap();
     let choices_val = serde_json::to_value(sample_agent_choices()).unwrap();
+    let handover_val = serde_json::to_value(sample_handover()).unwrap();
+    let found_val = serde_json::to_value(sample_found()).unwrap();
+    let diff_val = serde_json::to_value(sample_diff()).unwrap();
+    let file_val = serde_json::to_value(sample_file_read()).unwrap();
+    let held_val = serde_json::to_value(sample_held_reply()).unwrap();
 
     let wait_kinds = [
         WaitKind::Browser,
@@ -284,10 +446,25 @@ fn build_contract() -> Value {
         "AgentQuota": keys_of(&quota_val["agents"][0]),
         "QuotaWindow": keys_of(&quota_val["agents"][0]["windows"][0]),
         "ListReply": keys_of(&list_val),
+        "Other": keys_of(&list_val["others"][0]),
+        "Launch": keys_of(&card_val["launch"]),
+        "Space": keys_of(&list_val["quiet"][0]),
         "HelloReply": keys_of(&hello_val),
         "ContinueAfter": keys_of(&card_val["continue_after"]),
+        "Chat": keys_of(&chat_val),
+        "Message": keys_of(&chat_val["messages"][0]),
+        "Stop": keys_of(&chat_val["stops"][0]),
+        "Tools": keys_of(&chat_val["stops"][0]["tools"]),
         "AgentChoices": keys_of(&choices_val),
         "AgentChoice": keys_of(&choices_val["agents"][0]),
+        "Handover": keys_of(&handover_val),
+        "HandoverAgent": keys_of(&handover_val["agents"][0]),
+        "Found": keys_of(&found_val),
+        "Match": keys_of(&found_val["matches"][0]),
+        "Diff": keys_of(&diff_val),
+        "DiffFile": keys_of(&diff_val["files"][0]),
+        "FileRead": keys_of(&file_val),
+        "SendReply": keys_of(&held_val),
     });
 
     json!({
@@ -307,6 +484,10 @@ fn build_contract() -> Value {
             "list_reply": list_val,
             "hello_reply": hello_val,
             "agent_choices": choices_val,
+            "chat": chat_val,
+            "handover": handover_val,
+            "found": found_val,
+            "send_held": held_val,
         }
     })
 }
@@ -405,6 +586,9 @@ fn dto_top_level_fields_and_samples_match_contract() {
         &card_value["subagents"][0]["workflow"]["steps"][0],
     );
 
+    assert_field_set("Launch", &card_value["launch"]);
+    assert_field_set("Other", &serde_json::to_value(sample_other()).unwrap());
+
     let todo_value = serde_json::to_value(sample_todo()).unwrap();
     assert_field_set("Todo", &todo_value);
     assert_field_set("TodoNote", &todo_value["notes"][0]);
@@ -439,6 +623,10 @@ fn dto_top_level_fields_and_samples_match_contract() {
     let parsed_choices: AgentChoices =
         serde_json::from_value(vector["samples"]["agent_choices"].clone()).unwrap();
     assert_eq!(parsed_choices, sample_agent_choices());
+    let handover: Handover = serde_json::from_value(vector["samples"]["handover"].clone()).unwrap();
+    assert_eq!(handover, sample_handover());
+    let found: Found = serde_json::from_value(vector["samples"]["found"].clone()).unwrap();
+    assert_eq!(found, sample_found());
 
     for kind in vector["wait_kinds"].as_array().unwrap() {
         let decoded: WaitKind = serde_json::from_value(kind.clone()).unwrap();

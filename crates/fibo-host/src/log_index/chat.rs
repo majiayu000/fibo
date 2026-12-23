@@ -12,6 +12,7 @@ mod backfill;
 mod history;
 #[cfg(test)]
 mod queued_tests;
+mod stops;
 
 /// A record's `seq`: where it is in its log, so reading older lines later (`backfill`) keeps
 /// the order and every seq already handed out. Past zero, and under 2^53 for a log under
@@ -124,14 +125,7 @@ impl Index {
         let from = self.stretch_start(path, place(first))?;
         let (from, until) = (place(from), place(last));
         // Where the first message's stretch began, when that is before this page.
-        let mut began: i64 = self
-            .db
-            .prepare_cached(&format!("SELECT at FROM session_records WHERE path=?1 AND inode={LOG_INODE} AND kind IN ('user','tool_call') AND (offset,ordinal)>(?2,?3) AND (offset,ordinal)<(?4,?5) ORDER BY offset,ordinal LIMIT 1"))
-            .map_err(err)?
-            .query_row(rusqlite::params![path, from.0, from.1, place(first).0, place(first).1], |r| r.get(0))
-            .optional()
-            .map_err(err)?
-            .unwrap_or_default();
+        let mut began = self.stretch_began(path, from, place(first))?;
         let calls = self
             .db
             .prepare_cached(&format!("SELECT {SEQ},text,{FAILED},at FROM session_records AS call WHERE path=?1 AND kind='tool_call' AND (offset,ordinal)>(?2,?3) AND (offset,ordinal)<(?4,?5) ORDER BY offset,ordinal"))

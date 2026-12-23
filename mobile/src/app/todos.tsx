@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { tr } from '@/i18n';
-import { type Card, type HubState, type Machine, supports } from '@/remote/hub';
+import { type Card, type HubState, type Machine, getMachine, supports } from '@/remote/hub';
 import { useHubSelector } from '@/remote/selectors';
 import { cardTitle } from '@/ui/format';
 import { foldLabel } from '@/ui/inbox';
@@ -13,17 +13,22 @@ import { Group, Nav, Notice, Round } from '@/ui/kit';
 import { agentName } from '@/ui/status';
 import { TabBar } from '@/ui/tabs';
 import { type Theme, ago, useTheme } from '@/ui/theme';
-import { StateWord } from '@/ui/todoWord';
-import { type TodoItem, lastNote, shelveTodos, todoKey, touched } from '@/ui/todos';
+import { DueWord, StateWord } from '@/ui/todoWord';
+import { type TodoItem, lastNote, shelveTodos, todoKey, touched, waitingTerminal } from '@/ui/todos';
 
 function Row({ item, t, named }: { item: TodoItem; t: Theme; named: boolean }) {
   const { m, todo } = item;
   const note = lastNote(todo);
   const at = touched(todo);
+  const show = () => router.push({ pathname: '/todo', params: { machine: m.id, id: todo.id } });
+  // Offline, how many waited is no longer known.
+  const waiting = m.status === 'online' ? todo.waiting_label : '';
   return (
     <Pressable
+      // With a button inside, the row must not swallow it for screen readers.
+      accessible={!waiting}
       accessibilityRole="button"
-      onPress={() => router.push({ pathname: '/todo', params: { machine: m.id, id: todo.id } })}
+      onPress={show}
       style={({ pressed }) => [s.row, { borderColor: t.sep }, pressed && { backgroundColor: t.well }]}
     >
       <View style={s.top}>
@@ -40,9 +45,28 @@ function Row({ item, t, named }: { item: TodoItem; t: Theme; named: boolean }) {
           {note}
         </Text>
       )}
-      <Text numberOfLines={1} style={{ fontSize: 13, color: t.dim }}>
-        {[agentName(todo), at ? ago(at) : ''].filter(Boolean).join(' · ')}
-      </Text>
+      <View style={s.foot}>
+        <DueWord todo={todo} t={t} />
+        <Text numberOfLines={1} style={{ fontSize: 13, color: t.dim, flexShrink: 1 }}>
+          {[agentName(todo), at ? ago(at) : ''].filter(Boolean).join(' · ')}
+        </Text>
+        {!!waiting && (
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={12}
+            onPress={() => {
+              // As it is now: the list does not redraw for each conversation's change.
+              const terminal = waitingTerminal(getMachine(m.id), todo);
+              if (terminal) router.push({ pathname: '/chat', params: { machine: m.id, terminal } });
+              else if (todo.waiting && !todo.terminal && todo.session) router.push({ pathname: '/chat', params: { machine: m.id, session: todo.session } });
+              else show();
+            }}
+            style={{ marginLeft: 'auto' }}
+          >
+            <Text style={{ fontSize: 13, fontWeight: '600', color: t.wait }}>{waiting}</Text>
+          </Pressable>
+        )}
+      </View>
     </Pressable>
   );
 }
@@ -170,5 +194,6 @@ const s = StyleSheet.create({
   chip: { height: 36, borderRadius: 18, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 14 },
   grp: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 18, paddingTop: 14, paddingBottom: 6 },
   row: { gap: 4, paddingVertical: 12, paddingHorizontal: 18, borderBottomWidth: 1 },
+  foot: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   top: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
 });

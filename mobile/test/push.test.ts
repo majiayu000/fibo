@@ -1,9 +1,11 @@
 // All IDs and keys below are deterministic test vectors. No SDK or network in this file.
+import './lang';
 import { expect, test } from 'bun:test';
 import { createHmac } from 'node:crypto';
 import { join } from 'node:path';
 import { type Peer, type Token, beforeDetach, choice, pairing, registrationAllowed, sync } from '../src/push/registration';
 import { type ShownReview, type Tap, closeReview, openNotice, parseTap } from '../src/push/response';
+import { deferredWords, reminderRings } from '../src/push/reminder';
 import type { Card, Machine } from '../src/remote/types';
 import type { Settings } from '../src/store/settings';
 
@@ -230,6 +232,37 @@ test('default taps can only open the matching live conversation for each support
       result: { chat: { machine: 'mac', terminal: 'pty' } }, calls: [['pushopen', { notice, action: 'open' }]],
     });
   }
+});
+
+test('a reminder opens with its kind off, as long as any alert of yours is on', async () => {
+  const results = [];
+  for (const [reminder, waiting] of [[true, true], [false, true], [true, false]]) {
+    const { state, open } = fixture();
+    state.settings = { ...settings, notify: { ...notify, waiting, error: false, done: false } };
+    state.machine = { ...machine, role: 'view', ops: ['push', 'pushopen'], cards: [{ ...card, status: 'paused', approval: null }] };
+    state.replies = [{ ...event, kind: 'done', approval: undefined, ...(reminder && { reminder }) }];
+    results.push(await open({ ...tap, action: 'open' }));
+  }
+  expect(results).toEqual([{ chat: { machine: 'mac', terminal: 'pty' } }, null, null]);
+});
+
+test('a swipe to 稍后提醒 promises a ring only when one will come', () => {
+  const m = { ...machine, ops: [...machine.ops, 'pushreminder'] };
+  const on = { approval: true, waiting: true, error: false, done: false, quiet: false };
+  const noon = 12 * 60;
+  expect(reminderRings(m, 'registered', on, noon)).toBe(true);
+  // An older computer, a phone not enrolled, only approvals wanted, and the quiet hours' edges.
+  expect(reminderRings(machine, 'registered', on, noon)).toBe(false);
+  for (const status of ['off', 'offline', 'revoking', 'syncing'] as const) expect(reminderRings(m, status, on, noon)).toBe(false);
+  expect(reminderRings(m, 'registered', { ...on, waiting: false }, noon)).toBe(false);
+  const quiet = { ...on, quiet: true };
+  expect([7 * 60 + 59, 8 * 60, 22 * 60 + 59, 23 * 60].map((at) => reminderRings(m, 'registered', quiet, at))).toEqual([false, true, true, false]);
+  // Quiet hours count from when it comes back, an hour on, not from the swipe.
+  const evening = new Date(2026, 11, 24, 22, 30).getTime();
+  expect(deferredWords(m, 'registered', quiet, true, evening)).toBe('先放一边，一小时后回到首页，不会响');
+  expect(deferredWords(m, 'registered', on, true, evening)).toBe('一小时后再提醒你');
+  // One in no terminal: the computer has nothing to ring for.
+  expect(deferredWords(m, 'registered', on, false, evening)).toBe('先放一边，一小时后回到首页，不会响');
 });
 
 test('an unauthenticated proof, disabled pairing or insufficient permission never resolves a notice', async () => {

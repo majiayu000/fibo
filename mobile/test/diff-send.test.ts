@@ -7,6 +7,7 @@ test('Changes sends one instruction while pending and unlocks after rejection, s
   });
   const send = (text: string) => ['m', { id: 't', session: 's' }, text];
   expect(JSON.parse(output)).toEqual({
+    held: ['没发出去：电脑的输入框里有没发的字。这条在对话的「未发送」里，可以在那里选择一起发'],
     writes: [send('提交吧'), send('fix title'), send('提交吧')],
     errors: ['declined'],
     commitPending: [true, true], retry: [false, false],

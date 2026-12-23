@@ -137,7 +137,8 @@ jobs:
           ignored_baseline=23
           # Includes the POSIX permission-denied log-index case.
           # And publishing a staged Unix socket by rename (runtime.rs), a path named pipes do not have.
-          unix_only_baseline=10
+          # And a stand-in for a host from before `UnlessDraft`, on a Unix socket (turn_input.rs).
+          unix_only_baseline=11
           read -r ignored unix_only < <(find crates/fibo-host/src -name '*.rs' -print0 | xargs -0 perl -0777 -ne '
             $win = qr/(?:windows|target_os\s*=\s*"windows")/;
             $off = qr/cfg\(\s*(?:unix|not\(\s*$win\s*\))\s*\)/;

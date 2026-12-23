@@ -8,6 +8,7 @@ import type { Card, Machine } from '../remote/types';
 import type { Settings } from '../store/settings';
 import { type Ask, askFrom } from '../ui/parse';
 import { type Peer, pairing, supported } from './registration';
+import { wantsReminder } from './reminder';
 
 export const CATEGORY = 'fiboApproval';
 export const ALLOW = 'fiboAllowOnce';
@@ -33,7 +34,7 @@ type Current = { machine: Machine; peer: Peer; settings: Settings };
 export type ReadCurrent = () => Current | null;
 type Target = { terminal: string; session: string; turn: string };
 type Approval = { claim: string; question: string; kind: 'read'; subject: string; detail: string; path: string };
-type Event = Target & { kind: Kind; expires: number };
+type Event = Target & { kind: Kind; expires: number; reminder: boolean };
 
 export type Review = {
   name: string;
@@ -65,7 +66,8 @@ function eventFrom(value: unknown, notice: string, device: string): Event | null
   if (kind !== 'approval' && kind !== 'waiting' && kind !== 'error' && kind !== 'done') return null;
   if (typeof expires !== 'number' || !Number.isSafeInteger(expires)
     || !words(terminal) || !words(session) || typeof turn !== 'string') return null;
-  return { kind, expires, terminal, session, turn };
+  // A 稍后提醒 that ran out, rung whatever this kind's own switch says; hosts since 12-24.
+  return { kind, expires, terminal, session, turn, reminder: value.reminder === true };
 }
 
 function approvalFrom(value: unknown): Approval | null {
@@ -113,12 +115,13 @@ export async function openNotice(tap: Tap, read: ReadCurrent, now: () => number)
   const value = await peer.request('pushopen', { notice: tap.notice, action: tap.action });
   const event = eventFrom(value, tap.notice, machine.link.device);
   if (!event || (once && event.kind !== 'approval')) return null;
-  const { kind, expires, terminal, session, turn } = event;
+  const { kind, expires, terminal, session, turn, reminder } = event;
   const target = { terminal, session, turn };
   const currentCard = () => {
     const state = here();
     const seconds = now();
-    if (!state || state.settings.notify?.[kind] !== true || expires <= seconds || expires > seconds + 300) return null;
+    const wanted = state?.settings.notify?.[kind] === true || (reminder && kind !== 'approval' && wantsReminder(state?.settings.notify));
+    if (!state || !wanted || expires <= seconds || expires > seconds + 300) return null;
     const card = state.machine.cards.find(c => c.id === terminal);
     if (!card || !sameScope(target, { turn: '', ...card }) || card.trust || card.update) return null;
     if (kind === 'approval' ? !card.approval : !!card.approval) return null;

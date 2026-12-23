@@ -31,11 +31,15 @@ pub(crate) mod held;
 mod images;
 mod list;
 mod modes;
+mod pass_on;
 mod quota;
 mod resume;
+mod search;
+mod shrink;
 mod todos;
 mod tools;
 mod transcribe;
+mod turn_diff;
 mod turn_input;
 mod usage;
 mod writes;
@@ -207,7 +211,11 @@ pub fn serve(
                     });
                 if devices::acts(op) && !reading_open {
                     access.record(op, &request, &result);
-                    if result.is_ok() {
+                    // A message held over somebody's draft reached no terminal.
+                    if result
+                        .as_ref()
+                        .is_ok_and(|reply| op != "send" || reply["draft"].is_null())
+                    {
                         access.tell(Activity::Acted {
                             op: op.to_owned(),
                             terminal: request["terminal"].as_str().map(str::to_owned),
@@ -500,6 +508,7 @@ fn unary(
         "addspace" => writes::add_space(socket, request, client),
         "spacequiet" => writes::space_quiet(socket, request, client),
         "continueafter" => writes::continue_after(socket, request, client),
+        "passonstart" => pass_on::start(socket, request, client),
         "mkdir" => writes::mkdir(request),
         "stop" => writes::stop(socket, request, client),
         "open" => writes::open(socket, request, client, access),

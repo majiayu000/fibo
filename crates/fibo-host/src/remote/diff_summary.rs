@@ -43,6 +43,7 @@ pub(super) fn diff(socket: &Path, request: &Value) -> io::Result<Value> {
             status: if f.created { "A" } else { "M" }.into(),
             patch: String::new(),
             truncated: false,
+            note: None,
         })
         .collect();
     Ok(json!(rp::Diff {
@@ -54,11 +55,12 @@ pub(super) fn diff(socket: &Path, request: &Value) -> io::Result<Value> {
         truncated: false,
         checks: super::diff::checks(&w, terminal),
         summary: true,
+        turn_began: None,
     }))
 }
 
 /// A path inside the terminal's folder as the full role's diff would name it.
-fn within(cwd: &str, path: &str) -> String {
+pub(super) fn within(cwd: &str, path: &str) -> String {
     Path::new(path)
         .strip_prefix(cwd)
         .ok()

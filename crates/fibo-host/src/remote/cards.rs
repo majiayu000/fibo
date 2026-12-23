@@ -11,8 +11,51 @@ pub(super) struct Listed {
     spaces: Value,
     quiet: Value,
     todos: Value,
+    others_more: Value,
+    warnings: Value,
+    cards: Rows,
+    others: Rows,
+}
+
+/// Rows that each have a name, as last sent.
+#[derive(Default)]
+struct Rows {
     order: Vec<String>,
-    cards: HashMap<String, Value>,
+    rows: HashMap<String, Value>,
+}
+
+impl Rows {
+    /// The rows that differ, and all their names when the set or its order does.
+    fn reply(
+        &mut self,
+        now: Value,
+        key: &str,
+        [order_name, changed_name]: [&str; 2],
+        fresh: bool,
+        out: &mut Map<String, Value>,
+    ) {
+        if fresh {
+            *self = Self::default();
+        }
+        let rows = match now {
+            Value::Array(all) => all,
+            _ => vec![],
+        };
+        let id = |c: &Value| c[key].as_str().unwrap_or_default().to_owned();
+        let order: Vec<String> = rows.iter().map(id).collect();
+        if fresh || order != self.order {
+            out.insert(order_name.into(), json!(order));
+            self.order = order;
+        }
+        let changed: Vec<Value> = (rows.iter())
+            .filter(|c| self.rows.get(&id(c)) != Some(*c))
+            .cloned()
+            .collect();
+        self.rows = rows.into_iter().map(|c| (id(&c), c)).collect();
+        if !changed.is_empty() {
+            out.insert(changed_name.into(), Value::Array(changed));
+        }
+    }
 }
 
 impl Listed {
@@ -23,10 +66,6 @@ impl Listed {
         let mut out = Map::new();
         out.insert("rev".into(), json!(self.rev));
         let fresh = since != Some(self.rev - 1) || self.rev == 1;
-        if fresh {
-            self.order.clear();
-            self.cards.clear();
-        }
         let same = |name: &str, kept: &mut Value, now: Value, out: &mut Map<String, Value>| {
             if fresh || *kept != now {
                 out.insert(name.to_owned(), now.clone());
@@ -42,24 +81,19 @@ impl Listed {
         same("spaces", &mut self.spaces, full["spaces"].take(), &mut out);
         same("quiet", &mut self.quiet, full["quiet"].take(), &mut out);
         same("todos", &mut self.todos, full["todos"].take(), &mut out);
-        let terminals = match full["terminals"].take() {
-            Value::Array(all) => all,
-            _ => vec![],
-        };
-        let id = |c: &Value| c["id"].as_str().unwrap_or_default().to_owned();
-        let order: Vec<String> = terminals.iter().map(id).collect();
-        if fresh || order != self.order {
-            out.insert("order".into(), json!(order));
-            self.order = order;
-        }
-        let changed: Vec<Value> = (terminals.iter())
-            .filter(|c| self.cards.get(&id(c)) != Some(*c))
-            .cloned()
-            .collect();
-        self.cards = terminals.into_iter().map(|c| (id(&c), c)).collect();
-        if !changed.is_empty() {
-            out.insert("changed".into(), Value::Array(changed));
-        }
+        same(
+            "others_more",
+            &mut self.others_more,
+            full["others_more"].take(),
+            &mut out,
+        );
+        let warnings = full["warnings"].take();
+        same("warnings", &mut self.warnings, warnings, &mut out);
+        let cards = std::mem::take(&mut full["terminals"]);
+        (self.cards).reply(cards, "id", ["order", "changed"], fresh, &mut out);
+        let others = std::mem::take(&mut full["others"]);
+        let names = ["others_order", "others_changed"];
+        (self.others).reply(others, "session", names, fresh, &mut out);
         Value::Object(out)
     }
 }
@@ -74,7 +108,45 @@ mod tests {
         json!({ "id": id, "doing": doing })
     }
     fn full(cards: Vec<Value>) -> Value {
-        json!({ "machine": { "name": "m" }, "spaces": [{ "id": "s" }], "todos": [], "terminals": cards })
+        json!({ "machine": { "name": "m" }, "spaces": [{ "id": "s" }], "todos": [], "warnings": [], "terminals": cards, "others": [], "others_more": 0 })
+    }
+    fn other(id: &str, detail: &str) -> Value {
+        json!({ "session": id, "detail": detail })
+    }
+
+    /// One comes, changes and goes, each said alone; the cards beside it are not sent again.
+    #[test]
+    fn a_conversation_without_a_terminal_comes_changes_and_goes() {
+        let mut l = Listed::default();
+        let with = |others: Vec<Value>, more: usize| {
+            let mut f = full(vec![card("a", "")]);
+            f["others"] = json!(others);
+            f["others_more"] = json!(more);
+            f
+        };
+        let first = l.reply(with(vec![], 0), None);
+        assert_eq!(
+            (&first["others_order"], &first["others_more"]),
+            (&json!([]), &json!(0))
+        );
+        let came = l.reply(with(vec![other("x", "1"), other("y", "1")], 3), Some(1));
+        let both = json!([other("x", "1"), other("y", "1")]);
+        assert_eq!(
+            came,
+            json!({ "rev": 2, "others_order": ["x", "y"], "others_changed": both, "others_more": 3 })
+        );
+        let changed = l.reply(with(vec![other("x", "1"), other("y", "2")], 3), Some(2));
+        assert_eq!(
+            changed,
+            json!({ "rev": 3, "others_changed": [other("y", "2")] })
+        );
+        let went = l.reply(with(vec![other("y", "2")], 3), Some(3));
+        assert_eq!(went, json!({ "rev": 4, "others_order": ["y"] }));
+        let same = l.reply(with(vec![other("y", "2")], 3), Some(4));
+        assert_eq!(same, json!({ "rev": 5 }));
+        let lost = l.reply(with(vec![other("y", "2")], 3), Some(1));
+        assert_eq!(lost["others_order"], json!(["y"]));
+        assert_eq!(lost["others_changed"], json!([other("y", "2")]));
     }
 
     /// Replays replies the way the phone does (`mobile/src/remote/cards.ts`).
@@ -129,6 +201,22 @@ mod tests {
         assert_eq!(aside, json!({ "rev": 2, "quiet": [{ "id": "q" }] }));
         let back = l.reply(with(json!([])), Some(2));
         assert_eq!(back, json!({ "rev": 3, "quiet": [] }));
+    }
+
+    #[test]
+    fn a_warning_comes_once_and_is_taken_back() {
+        let mut l = Listed::default();
+        let with = |warnings: Value| {
+            let mut f = full(vec![card("a", "")]);
+            f["warnings"] = warnings;
+            f
+        };
+        assert_eq!(l.reply(with(json!([])), None)["warnings"], json!([]));
+        let broken = l.reply(with(json!(["w"])), Some(1));
+        assert_eq!(broken, json!({ "rev": 2, "warnings": ["w"] }));
+        assert_eq!(l.reply(with(json!(["w"])), Some(2)), json!({ "rev": 3 }));
+        let over = l.reply(with(json!([])), Some(3));
+        assert_eq!(over, json!({ "rev": 4, "warnings": [] }));
     }
 
     #[test]

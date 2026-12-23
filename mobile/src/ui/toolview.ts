@@ -51,7 +51,8 @@ export const stepCut = (c: ToolCall): 'tail' | 'middle' => (c.about ? 'tail' : '
 
 /** A turn stopped before it answered: your word is the last one, nothing runs and nothing is
  *  asked. What it did folds above an answer, and there is none, so after 停下 its calls showed
- *  nowhere (2026-11-26 walk); the chat shows them where the running block stood. */
+ *  nowhere (2026-11-26 walk); the chat shows them where the running block stood. A computer
+ *  that says where turns were stopped (12-24) puts that line last instead, and this is false. */
 export function cutShort(messages: readonly { role: string }[], running: boolean, asking: boolean): boolean {
   return !running && !asking && messages.at(-1)?.role === 'user';
 }

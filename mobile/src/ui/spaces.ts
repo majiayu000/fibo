@@ -3,7 +3,7 @@
 // phone never said so. Now the phone shows where it goes and sends the space it shows.
 import { tr } from '../i18n';
 
-export type Space = { id: string; name: string; cwd: string };
+export type Space = { id: string; name: string; cwd: string; waiting?: number };
 
 /** `/a/b` holds `/a/b/c` but not `/a/bc`: by whole folder names, as the computer compares. */
 export function holds(folder: string, path: string): boolean {
@@ -90,14 +90,21 @@ export function ignoredPick(spaces: Space[], sent: string | undefined, cwd: stri
 }
 
 /** A space put aside on a computer (先不管), with the computer it is on. */
-export type Aside<M> = { m: M; id: string; name: string };
+export type Aside<M> = { m: M; id: string; name: string; waiting: number };
 
 /** Every online computer's spaces put aside, by name; a computer that says none lists none. */
 export function asideSpaces<M extends { status: string; quietSpaces?: Space[] }>(machines: M[]): Aside<M>[] {
   return machines
     .filter((m) => m.status === 'online')
-    .flatMap((m) => (m.quietSpaces ?? []).map((s) => ({ m, id: s.id, name: s.name })))
+    .flatMap((m) => (m.quietSpaces ?? []).map((s) => ({ m, id: s.id, name: s.name, waiting: s.waiting ?? 0 })))
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** 「先不管的空间 · 2 · 3 个在等」: folded, how many wait in all of them. */
+export function asideLabel(aside: Aside<unknown>[]): string {
+  const waiting = aside.reduce((n, a) => n + a.waiting, 0);
+  const label = tr('先不管的空间 · {n}', { n: aside.length });
+  return waiting ? `${label} · ${tr('{n} 个在等', { n: waiting })}` : label;
 }
 
 /**

@@ -1,17 +1,22 @@
 // One todo: your words, what done means, the progress written back, newest first. 接着做 goes
-// to the conversation working on it, or starts its Agent for it; 标记完成 is yours, with an undo.
+// to the conversation working on it; with none open, 开始 asks which Agent and starts it, as on
+// the computer. 标记完成 is yours, with an undo.
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { oops } from '@/actions';
 import { tr } from '@/i18n';
 import { type Machine, type Todo, getMachine, refresh, supports, useHub, write } from '@/remote/hub';
+import { openKey, openOnce } from '@/remote/openRequests';
 import { type TodoUndo, currentTodoUndo, outcomeUndo, todoOutcome } from '@/remote/outcome';
+import { useAgentChoices } from '@/remote/useAgentChoices';
+import { AgentSheet } from '@/ui/agentsheet';
+import { pickAgent } from '@/ui/agentPick';
 import { Nav, Notice, Wide, useBottom } from '@/ui/kit';
 import { agentName } from '@/ui/status';
 import { ago, useTheme } from '@/ui/theme';
 import { todoSpace } from '@/ui/todos';
-import { StateWord } from '@/ui/todoWord';
+import { DueWord, StateWord } from '@/ui/todoWord';
 
 export default function TodoScreen() {
   const { machine, id } = useLocalSearchParams<{ machine: string; id: string }>();
@@ -42,6 +47,12 @@ function TodoDetail({ m, machine, id, named }: { m?: Machine; machine: string; i
   }, []));
   const bottom = useBottom();
   const device = m?.link.device;
+  // A computer that knows `todoadd` also starts a todo when asked to open one.
+  const starts = !!live && !live.terminal && !live.session && supports(m, 'open') && supports(m, 'todoadd');
+  // An older computer cannot say which Agents it has.
+  const asks = starts && supports(m, 'agents');
+  const { choices, failed: unread } = useAgentChoices(asks ? m : undefined);
+  const [choosing, setChoosing] = useState(false);
   const currentPairing = () => !!device && getMachine(machine)?.link.device === device;
 
   if (!m || !todo) {
@@ -53,8 +64,8 @@ function TodoDetail({ m, machine, id, named }: { m?: Machine; machine: string; i
     );
   }
   const canClose = !!live && supports(m, 'todooutcome');
-  // A computer that knows `todoadd` also starts a todo when asked to open one.
-  const canStart = !!live && (!!live.terminal || (supports(m, 'open') && supports(m, 'todoadd')));
+  const goesOn = !!live && !!(live.terminal || live.session);
+  const canStart = starts || goesOn;
   const notes = [...(todo.notes ?? [])].reverse();
 
   async function settle() {
@@ -78,16 +89,23 @@ function TodoDetail({ m, machine, id, named }: { m?: Machine; machine: string; i
     }
   }
 
-  async function work() {
+  function work() {
+    if (!live || !visit.current || !currentPairing()) return;
+    if (live.terminal) router.push({ pathname: '/chat', params: { machine, terminal: live.terminal } });
+    else if (live.session) router.push({ pathname: '/chat', params: { machine, session: live.session } });
+    // With no list to choose from it is the todo's own Agent, which the button names.
+    else if (asks && !unread) setChoosing(true);
+    else start();
+  }
+
+  async function start(agent?: string) {
     const started = visit.current;
-    if (!live || !started || !currentPairing()) return;
-    if (live.terminal) {
-      router.push({ pathname: '/chat', params: { machine, terminal: live.terminal } });
-      return;
-    }
+    setChoosing(false);
+    if (!live || !started || busy || !currentPairing()) return;
     setBusy(true);
     try {
-      const ok = await write<{ terminal?: string }>(machine, 'open', { task: live.id }, { device });
+      const ok = await openOnce<{ terminal?: string }>(machine, openKey(machine, device, 'task', live.id, agent),
+        { task: live.id, ...(agent ? { agent } : {}) }, [], { device });
       if (currentPairing()) await refresh(machine);
       if (currentPairing() && visit.current === started && ok?.terminal) {
         router.push({ pathname: '/chat', params: { machine, terminal: ok.terminal, newConversation: '1' } });
@@ -113,6 +131,10 @@ function TodoDetail({ m, machine, id, named }: { m?: Machine; machine: string; i
           <Text style={{ fontSize: 13, color: t.dim }}>
             {[todoSpace(m, todo), agentName(todo), todo.created ? tr('记于 {when}', { when: ago(todo.created) }) : ''].filter(Boolean).join(' · ')}
           </Text>
+          <DueWord todo={todo} t={t} />
+          {m.status === 'online' && !!live?.waiting_label && (
+            <Text style={{ fontSize: 13, fontWeight: '600', color: t.wait }}>{live.waiting_label}</Text>
+          )}
         </View>
         {!!todo.said && (
           <>
@@ -160,11 +182,14 @@ function TodoDetail({ m, machine, id, named }: { m?: Machine; machine: string; i
             )}
             {canStart && (
               <View style={{ flex: 1 }}>
-                <Wide label={tr('接着做')} disabled={busy} onPress={work} />
+                <Wide label={goesOn ? tr('接着做') : !asks || unread ? tr('用 {agent} 开始', { agent: agentName(todo) }) : tr('开始')} disabled={busy || (choosing && !choices)} onPress={work} />
               </View>
             )}
           </View>
         )
+      )}
+      {choosing && asks && !unread && !!choices && (
+        <AgentSheet choices={choices} picked={pickAgent(choices, todo.agent)?.id} onPick={start} onClose={() => setChoosing(false)} />
       )}
     </View>
   );

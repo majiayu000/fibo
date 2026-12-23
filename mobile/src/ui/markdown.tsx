@@ -7,8 +7,8 @@ import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'reac
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { tryCopy } from './copy';
 import { mono } from './mono';
-import { tapOf } from './md/filelink';
-import { definitions, openable, parsed } from './md/parse';
+import { type FileOpener, type LinkTap, codeTap, tapOf } from './md/filelink';
+import { definitions, parsed } from './md/parse';
 import { columnWidths, monoWidth } from './md/table';
 import type { Theme } from './theme';
 import { tr } from '../i18n';
@@ -30,17 +30,17 @@ type Ctx = {
   width: number;
   fold: boolean;
   onNote?: (note: string) => void;
-  onFile?: (path: string) => void;
+  files?: FileOpener;
   defs: Map<string, string>;
 };
 
-function follow(url: string, ctx: Ctx) {
-  const tap = tapOf(url, !!ctx.onFile);
+function follow(tap: LinkTap, ctx: Ctx, written: 'link' | 'code' = 'link') {
   if (tap.kind === 'open') Linking.openURL(tap.url).catch(() => undefined);
-  else if (tap.kind === 'preview') ctx.onFile?.(tap.path);
+  else if (tap.kind === 'preview') ctx.files?.open(tap.path, written);
   else {
-    Clipboard.setStringAsync(tap.path).catch(() => undefined);
-    ctx.onNote?.(tr('已复制路径 {path}', { path: tap.path }));
+    const text = tap.kind === 'computer' ? tap.url : tap.path;
+    Clipboard.setStringAsync(text).catch(() => undefined);
+    ctx.onNote?.(tap.kind === 'computer' ? tr('这个地址只能在电脑上打开，已复制 {url}', { url: text }) : tr('已复制路径 {path}', { path: text }));
   }
 }
 
@@ -57,9 +57,11 @@ function caption(alt: string | null | undefined, url: string): string {
 
 function picture(alt: string | null | undefined, url: string, key: number, ctx: Ctx): ReactNode {
   const name = caption(alt, url);
-  if (openable(url))
+  const tap = tapOf(url, ctx.files);
+  // A file no preview takes was plain words before a computer showed any picture.
+  if (url && (tap.kind === 'open' || tap.kind === 'computer' || ctx.files?.media))
     return (
-      <Text key={key} style={{ color: ctx.t.link }} onPress={() => follow(url, ctx)}>
+      <Text key={key} style={{ color: ctx.t.link }} onPress={() => follow(tap, ctx)}>
         {name}
       </Text>
     );
@@ -69,6 +71,9 @@ function picture(alt: string | null | undefined, url: string, key: number, ctx: 
     </Text>
   );
 }
+
+/** Inside a link everything goes where the link goes: a path in backticks there is its words. */
+const inLink = (ctx: Ctx): Ctx => ({ ...ctx, files: undefined });
 
 function phrasing(nodes: PhrasingContent[], ctx: Ctx): ReactNode[] {
   return nodes.map((n, k) => {
@@ -93,24 +98,26 @@ function phrasing(nodes: PhrasingContent[], ctx: Ctx): ReactNode[] {
             {phrasing(n.children, ctx)}
           </Text>
         );
-      case 'inlineCode':
+      case 'inlineCode': {
+        const tap = codeTap(n.value, ctx.files);
         return (
-          <Text key={k} style={[s.code, { backgroundColor: ctx.t.well }]}>
+          <Text key={k} style={[s.code, { backgroundColor: ctx.t.well }, tap && { color: ctx.t.link }]} onPress={tap ? () => follow(tap, ctx, 'code') : undefined}>
             {n.value}
           </Text>
         );
+      }
       case 'link':
         return (
-          <Text key={k} style={{ color: ctx.t.link }} onPress={() => follow(n.url, ctx)}>
-            {phrasing(n.children, ctx)}
+          <Text key={k} style={{ color: ctx.t.link }} onPress={() => follow(tapOf(n.url, ctx.files), ctx)}>
+            {phrasing(n.children, inLink(ctx))}
           </Text>
         );
       case 'linkReference': {
         const url = ctx.defs.get(n.identifier);
         if (!url) return `[${n.children.map(flat).join('')}]`;
         return (
-          <Text key={k} style={{ color: ctx.t.link }} onPress={() => follow(url, ctx)}>
-            {phrasing(n.children, ctx)}
+          <Text key={k} style={{ color: ctx.t.link }} onPress={() => follow(tapOf(url, ctx.files), ctx)}>
+            {phrasing(n.children, inLink(ctx))}
           </Text>
         );
       }
@@ -312,7 +319,7 @@ export const Markdown = memo(function Markdown({
   t,
   color,
   onNote,
-  onFile,
+  files,
   fold = true,
 }: {
   text: string;
@@ -320,14 +327,15 @@ export const Markdown = memo(function Markdown({
   color: string;
   /** Says what a tap on a file link just did. */
   onNote?: (note: string) => void;
-  /** Opens a Markdown or plain-text file a link names; without it such a link copies its path. */
-  onFile?: (path: string) => void;
+  /** Opens a file a link names, and one in backticks; without it a link copies its path. Keep
+   *  the same object from one draw to the next: every message holds it. */
+  files?: FileOpener;
   /** Long code blocks start folded. */
   fold?: boolean;
 }) {
   const { width } = useWindowDimensions();
   const root = parsed(text);
-  const ctx: Ctx = { t, color, width: width - SIDE_PADDING, fold, onNote, onFile, defs: hasDefinition(root) ? definitions(root) : NO_DEFS };
+  const ctx: Ctx = { t, color, width: width - SIDE_PADDING, fold, onNote, files, defs: hasDefinition(root) ? definitions(root) : NO_DEFS };
   return <View style={s.stack}>{flow(root.children, ctx)}</View>;
 });
 

@@ -72,6 +72,63 @@ impl WorkflowRun for Subagent {
     }
 }
 
+/// Running only while its session runs: one that stopped leaves its unfinished
+/// subagents on disk, and those read as ended.
+pub fn runs(s: &Subagent, live: bool) -> bool {
+    live && s.running()
+}
+/// The counts a list reads as.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub running: usize,
+    pub stopped: usize,
+    pub ended: usize,
+}
+impl Counts {
+    pub fn of<'a>(subs: impl IntoIterator<Item = &'a Subagent>, live: bool) -> Self {
+        let mut n = Self::default();
+        for s in subs {
+            match (runs(s, live), s.stopped) {
+                (true, _) => n.running += 1,
+                (false, true) => n.stopped += 1,
+                (false, false) => n.ended += 1,
+            }
+        }
+        n
+    }
+    pub fn any(self) -> bool {
+        self != Self::default()
+    }
+    /// "3 在跑 · 1 中断 · 1 完成", or with `each` (个 before each word) and `done` = "已完成"
+    /// for the fold line.
+    pub fn tally(self, each: bool, done: &str) -> String {
+        [
+            (self.running, crate::status::Status::Running.label()),
+            (self.stopped, crate::t!("中断")),
+            (self.ended, done),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, word)| {
+            if each {
+                crate::t!("{count} 个{word}", count, word)
+            } else {
+                format!("{count} {word}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+    }
+}
+/// `子代理 3 在跑 · 1 完成`: the sidebar's line as one text, for a phone.
+pub fn line(subs: &[Subagent], live: bool) -> Option<String> {
+    let counts = Counts::of(subs, live);
+    (counts.any()).then(|| {
+        let tally = counts.tally(false, crate::t!("完成"));
+        format!("{} {tally}", crate::t!("子代理"))
+    })
+}
+
 /// What a `<task-notification>` says: the tasks it names (one can name several, when a
 /// resumed session reports what the last one left behind) and whether they did not finish.
 /// Anything else, a prompt that merely quotes such a tag included, says nothing.
@@ -89,6 +146,19 @@ fn notification(text: &str) -> Option<(Vec<&str>, bool)> {
 }
 
 impl Content {
+    /// The subagents that hold this turn up: ones it called and waits on, or every one still
+    /// running once its own words are over. Its last record is old by then and reads as stuck.
+    /// A job it waits for as well is named by `doing_recorded`.
+    pub fn waits_for_subagents(&self) -> Option<String> {
+        let over = self.turn != Turn::Running;
+        if over && self.shells.iter().any(|t| t.job) {
+            return None;
+        }
+        let n = (self.subagents.iter())
+            .filter(|s| s.running() && (over || s.foreground))
+            .count();
+        (n > 0).then(|| crate::t!("等 {n} 个子代理", n))
+    }
     pub fn workflow_stop(&mut self, event: &str, facts: &crate::protocol::HookFacts, at: u64) {
         if event == "Stop" && !facts.subagent {
             self.workflow_tasks = facts.workflow_tasks.clone().map(|tasks| (at, tasks));
@@ -182,6 +252,23 @@ mod tests {
             ended,
             ..Default::default()
         }
+    }
+    #[test]
+    fn a_turn_says_which_subagents_hold_it_up() {
+        let mut c = Content {
+            turn: Turn::Running,
+            subagents: vec![sub(1, None), sub(2, None), sub(3, Some(4))],
+            ..Default::default()
+        };
+        assert_eq!(
+            c.waits_for_subagents(),
+            None,
+            "they run beside its own work"
+        );
+        c.subagents[0].foreground = true;
+        assert_eq!(c.waits_for_subagents().as_deref(), Some("等 1 个子代理"));
+        c.turn = Turn::Completed;
+        assert_eq!(c.waits_for_subagents().as_deref(), Some("等 2 个子代理"));
     }
     #[test]
     fn a_turn_keeps_its_own_subagents_and_older_ones_still_running() {

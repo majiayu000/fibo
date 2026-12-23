@@ -85,6 +85,15 @@ impl Enrollment {
             && (-720..=840).contains(&self.utc_offset)
     }
 
+    /// A 稍后提醒 that ran out. You asked for this one yourself, so it needs no switch of its
+    /// own and not 等你验收, off until someone turns it on: any alert about a conversation that
+    /// is yours to look at will do. Quiet hours hold as for the rest; it is not kept for later.
+    pub fn accepts_reminder(&self, now: u64) -> bool {
+        [Kind::Waiting, Kind::Error, Kind::Done]
+            .into_iter()
+            .any(|kind| self.accepts(kind, now))
+    }
+
     pub fn accepts(&self, kind: Kind, now: u64) -> bool {
         if kind == Kind::Approval {
             return self.notify.approval;
@@ -203,6 +212,20 @@ mod tests {
                 .map(|role| ["push", "pushopen", "pushanswer"].map(|op| role.allows(op))),
             [[true, true, false], [true, true, true], [true, true, true]]
         );
+    }
+
+    #[test]
+    fn a_reminder_rings_with_review_alerts_off_but_never_in_quiet_hours() {
+        let mut settings = enrolled();
+        assert!(!settings.notify.done);
+        // 08:00 and 23:00 on the phone's clock.
+        assert_eq!(
+            [0, 900].map(|m| settings.accepts_reminder(m * 60)),
+            [true, false]
+        );
+        settings.notify.waiting = false;
+        settings.notify.error = false;
+        assert!(settings.notify.approval && !settings.accepts_reminder(0));
     }
 
     #[test]

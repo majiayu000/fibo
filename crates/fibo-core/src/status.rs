@@ -8,8 +8,10 @@
 //! still 等你验收.
 use crate::content::{Content, Turn};
 mod review;
+mod said;
 use crate::model::{AgentSession, Outcome, ProcessState, Task, Terminal, Workspace};
 pub use review::*;
+pub use said::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

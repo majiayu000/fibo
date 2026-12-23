@@ -59,7 +59,7 @@ const PROMO_SPACES: Record<string, { id: string; name: string; cwd: string }[]> 
   ],
 };
 
-const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'approvalscope', 'agentcontrol', 'ask', 'trust', 'update', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome'];
+const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'approvalscope', 'agentcontrol', 'ask', 'trust', 'update', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome', 'spacequiet', 'continueafter', 'passon', 'passonstart', 'search', 'turndiff', 'file', 'filemedia', 'toolcalls', 'senddraft'];
 
 const card = (o: Record<string, unknown>) => ({
   space: 's-mooring',
@@ -83,10 +83,11 @@ function cards(machine: string) {
   }
   return [
     card({ id: 'a1', column: 'needs', title: '把 main 推到远端', phase: 'waiting', approval: 'Do you want to proceed?', status: 'waiting', status_label: '等你回答', needs_you: true, updated: t - 120 }),
-    card({ id: 'a2', column: 'needs', title: '侧栏额度条换成竖条纹', agent: 'codex', cwd: '/Users/demo/code/mooring-quota', phase: 'waiting', waiting: '用竖条纹还是保持平滑？\n❯ 1. 竖条纹\n  2. 保持平滑', status: 'waiting', status_label: '等你回答', needs_you: true, updated: t - 300 }),
-    card({ id: 'a3', column: 'needs', title: 'cargo test 失败 3 个用例', cwd: '/Users/demo/code/mooring-pty', status: 'error', status_label: '出错了', needs_you: true, updated: t - 500 }),
-    card({ id: 'a4', column: 'running', title: '手机端键盘挡住输入框', phase: 'working', status: 'running', status_label: '在跑', updated: t - 12 * 60 }),
-    card({ id: 'a5', column: 'review', title: '合并 feat/ux-polish', status: 'review', status_label: '等你验收', needs_you: true, updated: t - 3600 }),
+    card({ id: 'a2', column: 'needs', title: '侧栏额度条换成竖条纹', agent: 'codex', cwd: '/Users/demo/code/mooring-quota', phase: 'waiting', waiting: '用竖条纹还是保持平滑？\n❯ 1. 竖条纹\n  2. 保持平滑', wait_kind: 'choices', choice_notes: ['一眼看出用了几格，和参考图一致', '不改现在的画法，数字更醒目'], own_answer: true, status: 'waiting', status_label: '等你回答', needs_you: true, updated: t - 300 }),
+    card({ id: 'a3', column: 'needs', title: 'cargo test 失败 3 个用例', cwd: '/Users/demo/code/mooring-pty', status: 'error', status_label: '出错了', needs_you: true, updated: t - 500, error: 'API Error: 529 {"type":"overloaded_error","message":"Overloaded"}\n' + Array.from({ length: 12 }, (_, i) => `    at retry (client.ts:${i + 40})`).join('\n') }),
+    card({ id: 'a3b', column: 'needs', title: '给侧栏加一个按空间筛选的开关', cwd: '/Users/demo/code/mooring-sidebar', branch: 'feat/sidebar-scope-filter', status: 'error', status_label: '出错了', doing: '额度用完 · 今天 22:20 恢复', needs_you: true, updated: t - 9000, continue_after: { ticked: false, line: '额度预计 22:20 恢复' }, pass_on: ['codex'] }),
+    card({ id: 'a4', column: 'running', title: '手机端键盘挡住输入框', phase: 'working', status: 'running', status_label: '在跑', doing: '等 2 个子代理', subagents_line: '子代理 2 在跑 · 1 中断 · 1 完成', subagents: [['查键盘事件', 300, null], ['读 RN 源码', 90, null], ['跑真机', 400, 60, true], ['看截图', 500, 45]].map(([name, ago, took, stopped], i) => ({ id: `sub-${i}`, name, started: t - Number(ago), ended: took === null ? null : t - Number(ago) + Number(took), foreground: true, stopped: !!stopped })), updated: t - 12 * 60 }),
+    card({ id: 'a5', column: 'review', title: '合并 feat/ux-polish', status: 'review', status_label: '等你验收', needs_you: true, doing: '后台留着 1 个服务', updated: t - 3600 }),
     card({ id: 'a6', title: '诊断页取消采样改临时文件', status: 'review', status_label: '等你验收', outcome: 'deferred', updated: t - 7200 }),
     card({ id: 'a7', title: '中继加心跳和断线重连', agent: 'codex', status: 'review', status_label: '等你验收', outcome: 'deferred', updated: t - 9000 }),
     ...['配对链接带上电脑名', '审批条显示终端最后几行', '图标全集加第 12 轮', '修 CI 的 rustfmt', '侧栏分组标题上色'].map((title, i) =>
@@ -127,6 +128,22 @@ function chat(terminal: string) {
       ],
     };
   }
+  if (terminal === 'a5') {
+    return {
+      session: 'sess-a5',
+      more: false,
+      messages: [
+        { seq: 1, at: t - 3900, role: 'user', text: '做个对照页，截图放一起' },
+        {
+          seq: 2,
+          at: t - 3600,
+          role: 'agent',
+          text: '做好了，已提交。\n- 页面：[compare.html](docs/compare.html)，本机预览 http://localhost:5173/compare\n- 截图：![改后](docs/after.png)\n- 主要改动在 `src/ui/kit.tsx:96`，跑的是 `bun test`',
+          tools: { commands: 2, files: [{ path: 'src/ui/kit.tsx', added: 3, removed: 1 }] },
+        },
+      ],
+    };
+  }
   return {
     session: `sess-${terminal}`,
     more: false,
@@ -158,6 +175,21 @@ const DIFF = {
     { path: 'app.json', added: 3, removed: 1, status: 'M', patch: '@@ -1,3 +1,5 @@\n {\n-  "a": 1\n+  "a": 2,\n+  "b": 3\n }\n', truncated: false },
   ],
 };
+
+/** A committed turn: the work tree is clean, the conversation's own changes are not gone. */
+const TURN_DIFF = () => ({
+  ...DIFF,
+  branch: '',
+  turn_began: now() - 3900,
+  files: [
+    { ...DIFF.files[0], note: '这是 Agent 当时的改动。文件后来又变了，和磁盘上的内容可能不一样。' },
+    { path: 'data/table.csv', added: 40, removed: 0, status: 'M', patch: '', truncated: false, note: '这个文件只有行数，没有改动内容' },
+  ],
+});
+
+/** A 2 × 1 picture. */
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8DwHwQZYAwAR8oH+dfKXJ8AAAAASUVORK5CYII=';
+const SOURCE = `<!doctype html>\n<meta charset="utf-8">\n<title>对照</title>\n${'<p>改前和改后</p>\n'.repeat(60)}`;
 
 const HOME = '/Users/demo';
 function dirs(fields: Record<string, unknown>) {
@@ -207,32 +239,82 @@ function quota() {
   };
 }
 
+/** Conversations with no running terminal: one of each kind, the background one asking. */
+const OTHERS = () => {
+  const t = now();
+  const other = (session: string, o: Record<string, unknown>) => ({
+    session, kind: 'ended', agent: 'claude', agent_name: 'Claude Code', space: 's-mooring', cwd: '/Users/demo/code/mooring', phase: 'idle',
+    status: 'review', status_label: '等你验收', needs_you: false, detail: 'Agent 已退出', resumable: true, updated: t - 3600,
+    turn: 'turn-1', outcome: 'open', outcome_seen: 'Open', outcome_version: 'v1', ...o,
+  });
+  return [
+    other('o1', { kind: 'background', title: '夜里跑一遍全部验收', phase: 'waiting', status: 'waiting', status_label: '等你回答', needs_you: true, detail: '有两处截图对不上，按新的算吗？', updated: t - 240 }),
+    other('o2', { title: '给导出加进度条' }),
+    other('o3', { title: '整理发布说明', agent: 'codex', agent_name: 'Codex', status: 'error', status_label: '出错了', detail: '终端已关闭 · 额度用完 · 今天 22:20 恢复', updated: t - 7200 }),
+    other('o4', { kind: 'external', title: '在别处开着的调研', phase: 'working', status: 'running', status_label: '在跑', detail: '运行 cargo test', resumable: false, outcome: null, outcome_seen: null, outcome_version: null }),
+  ];
+};
+
 /** The 待办 tab's todos: one of each state, one from a computer before 11-08 (four fields). */
 const TODOS = () => {
   const t = Date.now() / 1000;
   const todo = (o: Record<string, unknown>) => ({ space: 's-mooring', agent: 'claude', said: '', acceptance: [], notes: [], ...o });
   return [
     todo({ id: 'td1', title: '侧栏：在跑全在屏幕下方时要不要加底部提示', state: 'settled', state_label: '会话都做完了', created: t - 3 * 86400, notes: [{ at: t - 20 * 3600, text: '已修三种布局整列滚动；底部提示要不要加，等你看过再定。' }] }),
-    todo({ id: 'td2', title: '完成开源项目 Search Console 收录验证，并在上线 2–4 周后复查搜索数据', state: 'working', state_label: '进行中', terminal: 'a1', created: t - 86400, said: '站点上线了，先让 Google 收录，过两周看搜索数据。', acceptance: ['Search Console 显示已验证', '两周后有一次搜索数据复查'], notes: [{ at: t - 86400, text: '先在本地生成 sitemap。' }, { at: t - 2 * 3600, text: '站点已提交，等 Google 验证通过。' }] }),
-    todo({ id: 'td3', title: '11-20 复盘手机下一句建议，并决定收尾卡片做不做', state: 'not_started', state_label: '未开始', created: t - 2 * 86400 }),
+    todo({ id: 'td2', title: '完成开源项目 Search Console 收录验证，并在上线 2–4 周后复查搜索数据', state: 'working', state_label: '进行中', terminal: 'a1', waiting: 1, waiting_label: '1 个要你处理', created: t - 86400, said: '站点上线了，先让 Google 收录，过两周看搜索数据。', acceptance: ['Search Console 显示已验证', '两周后有一次搜索数据复查'], notes: [{ at: t - 86400, text: '先在本地生成 sitemap。' }, { at: t - 2 * 3600, text: '站点已提交，等 Google 验证通过。' }] }),
+    todo({ id: 'td3', title: '11-20 复盘手机下一句建议，并决定收尾卡片做不做', state: 'not_started', state_label: '未开始', due: '2026-11-20', due_label: '已到期 3 天', overdue: true, created: t - 2 * 86400 }),
     todo({ id: 'td4', space: 's-blog', title: '整理十月的周报草稿', agent: 'codex', state: 'not_started', state_label: '未开始', created: t - 5 * 3600 }),
     { id: 'td5', space: 's-blog', title: '老电脑发来的待办，只有标题', agent: 'claude' },
   ];
 };
 
 /** For a browser driving the fixture: cards it sets show on `refresh`, answers land in `answers`. */
-const driver: { cards?: Record<string, unknown>[]; answers: unknown[]; asks?: Record<string, unknown>; refresh: () => void; card: typeof card } = {
+const driver: { list?: Record<string, unknown>; cards?: Record<string, unknown>[]; answers: unknown[]; asks?: Record<string, unknown>; refresh: () => void; card: typeof card } = {
   answers: [],
   refresh: () => void refresh('mac1'),
   card,
 };
+
+const HANDOVER = `接手一段对话：原来是 Claude Code 在做，额度用完停在半路。你在同一台电脑上接着做。
+
+用户最近说的，从旧到新：
+- 给侧栏加一个按空间筛选的开关
+- 开关放在标题右边，别再多一行
+
+它停下前最后说的：
+开关已经画出来，筛选也接上了。还差：切换空间后记住上次的选择，和英文文案。
+
+它改过的文件，最近的在前：
+- src/sidebar/scope.rs
+- src/sidebar/view.rs
+
+原来的完整记录：
+/Users/demo/.claude/projects/mooring-sidebar/3f0c.jsonl
+每行一条 JSON，末尾是停下的地方。可能很大，只看末尾或搜关键词。
+
+先读那份记录的末尾，再核对现状，然后接着做；用户没叫停的就直接做下去，不必先问要不要开始。发消息、部署、合并、付费这类动作可能已经做过，先查清楚，不要重做。`;
+
+function found(machine: string, query: string, older: boolean) {
+  if (query.includes('没有')) return { matches: [] };
+  const hit = (o: Record<string, unknown>) => ({ space: 's-mooring', cwd: '/Users/demo/code/mooring', agent: 'claude', agent_name: 'Claude Code', role: 'agent', at: now() - 5400, ...o });
+  if (machine === 'dev-linux') return { matches: [hit({ session: 'old-b', title: '九月周报', space: 's-blog', cwd: '/home/demo/blog', role: 'user', text: `把${query}这一段写短一点`, at: now() - 40 * 86400 })] };
+  return older
+    ? { matches: [hit({ session: 'old-2', title: '输入框重写', agent: 'codex', agent_name: 'Codex', text: `第一版的${query}只在 iOS 上对`, at: now() - 12 * 86400 })] }
+    : {
+        matches: [
+          hit({ session: 'sess-a4', terminal: 'a4', title: '手机端键盘挡住输入框', text: `…RN 0.88 在 Android 上强制全屏绘制，${query}弹出时窗口不再缩小。偏移量取真实的标题栏高度…` }),
+          hit({ session: 'old-1', title: '修复分屏后画面错位', role: 'user', text: `${query}收起来以后画面还是错的`, at: now() - 3 * 86400 }),
+        ],
+        next: 'older',
+      };
+}
 
 function remote(machine: string) {
   const answer = (op: string, f: Record<string, unknown>): unknown => {
     if (op === 'answer' || op === 'trust' || op === 'update') driver.answers.push({ op, ...f });
     if (op === 'ask' && driver.asks) return driver.asks;
     if (op === 'list' && driver.cards && machine === 'mac1') {
-      return { machine: { id: machine, name: 'Mac1' }, spaces: [{ id: 's-mooring', name: 'mooring', cwd: '/Users/demo/code/mooring' }], terminals: driver.cards };
+      return { machine: { id: machine, name: 'Mac1' }, spaces: [{ id: 's-mooring', name: 'mooring', cwd: '/Users/demo/code/mooring' }], terminals: driver.cards, ...driver.list };
     }
     switch (op) {
       case 'hello':
@@ -248,21 +330,37 @@ function remote(machine: string) {
               ],
           terminals: PROMO ? promoCards(machine) : cards(machine),
           todos: machine === 'mac1' && !PROMO ? TODOS() : [],
+          ...(machine === 'mac1' && !PROMO && { others: OTHERS(), others_more: 12 }),
+          quiet: machine === 'mac1' && !PROMO ? [{ id: 's-old', name: 'old-site', cwd: '/Users/demo/old-site', waiting: 2 }] : [],
+          warnings: machine === 'dev-linux' && !PROMO ? ['工作区保存失败：磁盘已满'] : [],
         };
       case 'read':
         return { text: SCREEN };
       case 'ask':
         return { session: f.session, turn: f.turn, instance: `wait-${f.terminal}`, question: 'Do you want to proceed?', kind: 'Bash command', subject: 'git push origin main', note: '推送 main 到远端', always: '允许，git push 命令以后不再询问' };
+      case 'send':
+        // Starting with 「草稿」 it meets words somebody left in the computer's input box.
+        return f.draft === 'ask' && String(f.text).startsWith('草稿') ? { draft: '把侧栏的额度条换成' } : {};
       case 'suggestion':
         return { session: `sess-${f.terminal}`, text: '跑一下测试再提交' };
       case 'chat':
         return f.after || f.before ? { session: f.session, more: false, messages: [] } : chat(String(f.terminal));
       case 'diff':
-        return DIFF;
+        return f.turn ? TURN_DIFF() : f.terminal === 'a5' ? { ...DIFF, added: 0, removed: 0, files: [] } : DIFF;
+      case 'file':
+        return { path: `/Users/demo/code/mooring/${f.path}`, text: /png$/.test(String(f.path)) ? '' : SOURCE, markdown: false, truncated: false, ...(/png$/.test(String(f.path)) ? { image: PNG, mime: 'image/png' } : {}) };
+      case 'toolcalls':
+        return { calls: [{ id: 'c1', name: 'Edit', kind: 'edit', label: 'src/ui/kit.tsx', at: now() - 3800, failed: false }], tools: { files: [{ path: 'src/ui/kit.tsx', added: 3, removed: 1 }], calls: 1 } };
       case 'dirs':
         return dirs(f);
       case 'quota':
         return quota();
+      case 'passon':
+        return { agents: [{ id: 'codex', name: 'Codex' }], text: HANDOVER };
+      case 'passonstart':
+        return { terminal: 'a2', tab: 'tab', space: 's-mooring' };
+      case 'search':
+        return found(machine, String(f.query), !!f.before);
       case 'ping':
         return {};
       default:

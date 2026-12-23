@@ -31,6 +31,8 @@ export const chatDraftKey = ({ machine, device, terminal, session }: ChatDraftTa
 export const chatDraft = (target: ChatDraftTarget) =>
   target.device ? all.get(chatDraftKey(target)) ?? EMPTY_DRAFT : EMPTY_DRAFT;
 
+export const hasWords = (draft: ChatDraft) => hasContent(draft) || !!draft.saved?.length;
+
 function hasContent(draft: DraftBody) {
   return draft.text.length > 0 || draft.pictures.length > 0;
 }
@@ -118,6 +120,29 @@ export function adoptChatDraft(target: ChatDraftTarget) {
   all.delete(loose);
   setRecent(key, draft);
   changed();
+}
+
+/** What was being written goes along when its conversation is picked back up in another terminal. */
+export function moveChatDraft(from: ChatDraftTarget, to: ChatDraftTarget) {
+  const [old, next] = [chatDraftKey(from), chatDraftKey(to)];
+  const draft = all.get(old);
+  if (!draft || !to.device || old === next) return;
+  all.delete(old);
+  const { saved, ...body } = draft;
+  const there = all.get(next);
+  setRecent(next, there ? restoreDraft({ ...there, saved: [...(there.saved ?? []), ...(saved ?? [])] }, body) : draft);
+  changed();
+}
+
+/** Everything written for this conversation while it was in other terminals. */
+export function gatherChatDraft(to: ChatDraftTarget) {
+  if (!to.device || to.session === null) return;
+  for (const key of [...all.keys()]) {
+    const [machine, device, terminal, session] = JSON.parse(key) as [string, string, string, string | null];
+    if (machine === to.machine && device === to.device && session === to.session && terminal !== to.terminal) {
+      moveChatDraft({ machine, device, terminal, session }, to);
+    }
+  }
 }
 
 /** Drops every in-memory draft belonging to a forgotten computer. */

@@ -2,9 +2,22 @@
 export type HistoryMessage = { seq: number; at: number; role: string; text: string };
 export type HistoryPage<T> = {
   session: string; generation: string; messages: T[]; more: boolean; partial?: boolean;
+  /** Where turns in this page were stopped; absent from hosts before 12-24. */
+  stops?: Stop[];
 };
+export type Tools = { commands?: number; files?: { path: string; added: number; removed: number }[]; took?: number; calls?: number };
+/** A turn stopped before it was done, with what it did since the Agent last spoke. */
+export type Stop = { seq: number; at: number; label: string; tools: Tools };
 
-export async function readChatPage<T>(
+/** A page's messages with its stops in their places: a stop's `seq` is a place in the log like
+ *  a message's, so it pages, merges and is kept like one. */
+export function pageLines<T extends { seq: number }>(page: Pick<HistoryPage<T>, 'messages' | 'stops'>): T[] {
+  if (!page.stops?.length) return page.messages;
+  const stops = page.stops.map(({ seq, at, label, tools }) => ({ seq, at, role: 'stop', text: label, tools }) as unknown as T);
+  return [...page.messages, ...stops].sort((a, b) => a.seq - b.seq);
+}
+
+export async function readChatPage<T extends { seq: number }>(
   fetch: (fields: Record<string, unknown>) => Promise<HistoryPage<T>>,
   fields: Record<string, unknown>,
   generation: string | null,
@@ -15,7 +28,7 @@ export async function readChatPage<T>(
     // The old cursor may hide a corrected reply or a deletion, including an empty result.
     page = await fetch({ session: page.session, limit: 50, ...(fields.tools ? { tools: true } : {}) });
   }
-  return { ...page, reset };
+  return { ...page, messages: pageLines(page), reset };
 }
 
 export function mergeChat<T extends HistoryMessage>(have: T[], got: T[], reset = false): T[] {

@@ -35,24 +35,41 @@ pub(super) fn keeps_async_question(name: &str) -> bool {
 /// questions, or one taking several answers, are a form: a number key ticks one item there
 /// and sends nothing, so buttons that each send a number would answer wrong. None then: a
 /// phone shows the terminal and the keys instead.
-pub(crate) fn question_choices(v: &Value) -> Vec<String> {
+pub(super) fn question_choices(v: &Value) -> Vec<String> {
+    single_choice(v)
+        .map(|(label, _)| label.to_owned())
+        .collect()
+}
+
+/// What the tool wrote under each of [`question_choices`], in the same order: how one
+/// option differs from another is often only there.
+pub(super) fn choice_notes(v: &Value) -> Vec<String> {
+    single_choice(v).map(|(_, note)| note.to_owned()).collect()
+}
+
+fn single_choice(v: &Value) -> impl Iterator<Item = (&str, &str)> {
     v.get("questions")
         .and_then(Value::as_array)
         .filter(|q| q.len() == 1)
         .and_then(|q| q.first())
         .filter(|q| !q["multiSelect"].as_bool().unwrap_or(false))
         .and_then(|q| q["options"].as_array())
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|o| o.as_str().or_else(|| o["label"].as_str()))
-                .map(str::to_owned)
-                .collect()
+        .into_iter()
+        .flatten()
+        .filter_map(|o| {
+            let label = o.as_str().or_else(|| o["label"].as_str())?;
+            Some((label, o["description"].as_str().unwrap_or_default()))
         })
-        .unwrap_or_default()
 }
 
-pub(crate) fn question_summary(v: &Value) -> String {
+/// A logged question on the card: its words, the options a phone can press, their notes.
+pub(crate) fn show_question(card: &mut Content, v: &Value) {
+    card.waiting = question_summary(v);
+    card.choices = question_choices(v);
+    card.explain_choices(choice_notes(v));
+}
+
+pub(super) fn question_summary(v: &Value) -> String {
     let questions = v.get("questions").and_then(Value::as_array);
     if let Some(questions) = questions {
         return short(

@@ -1,0 +1,15 @@
+──────────────────────────────────────────────────
+  Ask · Color
+
+  Which color should the button be?
+    1. Red
+       Loud and easy to spot, but it can read as
+       an error
+    2. Blue
+       Calm, matches the rest of the page
+  ❯ 3. first line
+       second 中文行 that is long enough to
+       wrap around the row for sure
+
+  enter to submit · ctrl+g to edit in VS Code ·
+  esc to cancel

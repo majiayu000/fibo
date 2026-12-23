@@ -4,7 +4,7 @@
 // phone could not read left 「等你回答」 and Esc, and the conversation stuck).
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { sendBlocked, stillBlocks, waitView, longWait, starting } from '../src/ui/waits';
+import { cardWait, sendBlocked, stillBlocks, waitView, longWait, starting } from '../src/ui/waits';
 
 test('a numbered question offers only the choices that were actually reported', () => {
   const asked = waitView('【Color】Pick one color?\n1. red\n2. green\n3. blue');
@@ -179,6 +179,17 @@ test('a first prompt the host cannot identify only offers a computer handoff', (
   expect(starting({ ...base, phase: 'shell', agent: 'codex' })?.computer).toContain('电脑');
 });
 
+test('an Agent whose conversation cannot be read says why, never that it has not started', () => {
+  const working = { id: 'q', space: 's', cwd: '/test', tab: '', phase: 'shell' as const, agent: 'claude', note: 'claude · 没有保存记录' };
+  const told = starting({ ...working, note_why: '关掉这个终端重开' })!;
+  expect([told.text, told.computer]).toEqual([working.note, '关掉这个终端重开']);
+  // A computer that sends the note alone: still no claim about when it started.
+  const older = starting(working)!;
+  expect(older.text).toBe(working.note);
+  expect(older.computer).toContain('终端');
+  expect(starting({ ...working, note: null })?.text).toBe('Agent 还没开始对话');
+});
+
 test('a folded Codex question keeps the main prompt open for an explicit message', () => {
   const title = 'Codex 提出了一个问题';
   const view = waitView(title, 'queued_question')!;
@@ -204,4 +215,19 @@ test('an expanded Codex question offers the reported choices and a scoped text r
     expect(sendBlocked(view, waiting, false, 'question')).toBe('');
     expect(stillBlocks(false, view, waiting, 'question')).toBe(true);
   }
+});
+
+test('each option carries what the Agent wrote under it, and an own answer only where there is a row for it', () => {
+  const asked = 'Which color?\n1. red\n2. green';
+  const view = cardWait({ choice_notes: ['', 'Calm'], own_answer: true }, asked, 'choices')!;
+  expect(view.options).toEqual([{ key: '1', label: 'red' }, { key: '2', label: 'green', note: 'Calm' }]);
+  expect(view.own).toBe(true);
+  // The composer answers it, so words are let through; a queued message never is.
+  expect(sendBlocked(view, asked, false, 'choices')).toBe('');
+  expect(stillBlocks(false, view, asked, 'choices')).toBe(true);
+  // An older computer says neither: as before.
+  const old = cardWait({}, asked, 'choices')!;
+  expect(old).toEqual(waitView(asked, 'choices')!);
+  expect(sendBlocked(old, asked, false, 'choices')).not.toBe('');
+  expect(cardWait({ choice_notes: ['x'], own_answer: true }, 'Proceed?', 'plan')!.own).toBeUndefined();
 });

@@ -1,4 +1,5 @@
 //! Small, sourced projections. The transcript and mechanical receipts remain distinct.
+mod choice_notes;
 mod event;
 mod gist;
 mod left_behind;
@@ -11,6 +12,7 @@ use crate::model::AgentSession;
 #[cfg(test)]
 use crate::model::Workspace;
 pub use crate::subagents::{Subagent, Workflow, WorkflowRun, WorkflowStep};
+pub use choice_notes::ChoiceNotes;
 pub use gist::command_gist;
 pub use left_behind::LeftBehind;
 pub use plain::plain_line;
@@ -130,6 +132,9 @@ pub struct Content {
     /// The live Codex follow-up accepts a reply addressed to this wait.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub question_open: bool,
+    /// Its menu has a row for the user's own words, which a reply can fill in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_answer: bool,
     /// How long this turn waited on the user (`clock_from`). Absent in cards written
     /// before 2026-11-18, whose clock counts from the turn's start as before.
     #[serde(default)]
@@ -194,6 +199,8 @@ pub struct Content {
     /// approvals, screen prompts and open questions.
     #[serde(default)]
     pub choices: Vec<String>,
+    #[serde(default, skip_serializing_if = "ChoiceNotes::is_empty")]
+    pub choice_notes: ChoiceNotes,
     /// This turn's subagents, and older ones still running, oldest first. The sidebar
     /// shares this list across adapter metadata and child-thread logs.
     #[serde(default)]

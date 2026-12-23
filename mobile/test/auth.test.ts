@@ -19,8 +19,8 @@ test('approving asks no fingerprint, even on a phone saved with the old lock on;
       { terminal: 'terminal', session: 'denied-session', turn: '', question: { text: 'question', instance: 'a' }, allow: false, subject: 'test', detail: '' },
     ] },
     sent: [
-      { terminal: 'terminal', session: 'original-session', text: 'feedback', enter: true },
-      { terminal: 'terminal', session: '', text: 'unidentified', enter: true },
+      { terminal: 'terminal', session: 'original-session', text: 'feedback', enter: true, draft: 'ask' },
+      { terminal: 'terminal', session: '', text: 'unidentified', enter: true, draft: 'ask' },
     ],
   });
 });

@@ -79,6 +79,7 @@ pub fn read(cwd: &Path) -> io::Result<Option<rp::Diff>> {
         truncated,
         checks: Vec::new(),
         summary: false,
+        turn_began: None,
     }))
 }
 
@@ -122,6 +123,7 @@ fn tracked(status: &[u8], numstat: &[u8]) -> Vec<rp::DiffFile> {
             removed,
             patch: String::new(),
             truncated: false,
+            note: None,
         });
     }
     files
@@ -182,6 +184,7 @@ fn new_file(top: &Path, path: String, budget: &mut usize) -> rp::DiffFile {
         status: "?".into(),
         patch: String::new(),
         truncated: false,
+        note: None,
     };
     let full = top.join(&file.path);
     // Not followed: a link must not show a file outside the tree (a key, say).
@@ -239,6 +242,7 @@ mod tests {
             removed,
             patch: String::new(),
             truncated: false,
+            note: None,
         };
         assert_eq!(
             tracked(status, counts),

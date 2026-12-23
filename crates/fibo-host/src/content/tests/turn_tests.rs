@@ -575,7 +575,7 @@ fn a_question_asked_through_the_permission_hook_keeps_its_question_and_choices()
         "tool_input": {"questions": [{
             "header": "下一步",
             "question": "接下来怎么继续？",
-            "options": [{"label": "新对话继续"}, {"label": "就在这里继续"}, {"label": "先做第 0 幕看效果"}]
+            "options": [{"label": "新对话继续", "description": "上下文快满了"}, {"label": "就在这里继续"}, {"label": "先做第 0 幕看效果"}]
         }]}
     });
     // The notification about the same dialog may come first; the question still wins.
@@ -595,6 +595,7 @@ fn a_question_asked_through_the_permission_hook_keeps_its_question_and_choices()
         p.card.choices,
         ["新对话继续", "就在这里继续", "先做第 0 幕看效果"]
     );
+    assert_eq!(p.card.notes_for_choices(), ["上下文快满了", "", ""]);
     // Answered: the tool finishes and the question is gone.
     p.hook("PostToolUse", &HookFacts::default(), 3, s.clone());
     assert_eq!(p.card.turn, Turn::Running);

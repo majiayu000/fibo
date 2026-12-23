@@ -145,4 +145,6 @@ export const settings: Record<string, Entry> = {
   重试读取: 'Read again',
   正在读取本机设置: 'Reading settings on this phone',
   '未能保存「看过」标记，请重试': "Couldn't save the reviewed mark. Try again.",
+  '用「稍后提醒」放下的对话，到点会响一次，一轮跑完的提醒关着也响。上面除「等你批准」外要至少开着一项，免打扰时段里不响；电脑上的 Fibo 较旧时也不响。':
+    'A conversation put off with “Remind later” rings once when its time comes, even with “Ready for review” off. At least one alert above besides approvals must be on, it stays silent during quiet hours, and it needs a recent Fibo on the computer.',
 };

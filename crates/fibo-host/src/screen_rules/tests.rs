@@ -38,7 +38,7 @@ fn an_override_wins_only_when_it_reads_and_validates() {
     // A valid override that also refuses screens showing a transcript viewer.
     let text = crate::agents::DEFAULT_SCREEN_RULES
         .replace("\"id\": \"claude\"", &format!("\"id\": \"{stem}\""))
-        .replace("\"version\": \"2026.12.19.1\"", "\"version\": \"test.1\"")
+        .replace("\"version\": \"2026.12.24.1\"", "\"version\": \"test.1\"")
         .replace(
             "\"not\": [",
             "\"not\": [{ \"contains\": [\"Showing detailed transcript\"] },",
@@ -70,12 +70,12 @@ fn a_match_names_its_rule_and_lines_and_a_miss_says_why() {
     );
     assert_eq!(
         e.detail(),
-        "规则：approval 审批（claude 内置 2026.12.19.1）\n看到：Do you want to proceed? / ❯ 1. Yes / 2. No"
+        "规则：approval 审批（claude 内置 2026.12.24.1）\n看到：Do you want to proceed? / ❯ 1. Yes / 2. No"
     );
     let idle = explain(Arc::clone(&rules), "$ ls\nsrc\n$ ");
     assert_eq!(
         idle.fallback(),
-        "没认出提问框（底部没有计划或审批或选择题的提示；规则 claude 内置 2026.12.19.1）"
+        "没认出提问框（底部没有计划或审批或选择题的提示；规则 claude 内置 2026.12.24.1）"
     );
     let answered = explain(
         Arc::clone(&rules),

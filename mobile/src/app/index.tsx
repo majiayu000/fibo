@@ -8,19 +8,23 @@ import { type ComponentRef, type ReactNode, useCallback, useContext, useEffect, 
 import { FlatList, type LayoutChangeEvent, type ListRenderItemInfo, Platform, Pressable, type StyleProp, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { BlurTargetView } from 'expo-blur';
 import { approve, canAnswer, canMarkDone, canSettle, deny, oops, settle } from '@/actions';
-import { tk, tr } from '@/i18n';
-import { type Card, type HubState, type Machine, lastSnapshotAt, reconnect, supports } from '@/remote/hub';
+import { tr } from '@/i18n';
+import { type HubState, type Machine, lastSnapshotAt, reconnect, supports } from '@/remote/hub';
 import { useHubSelector } from '@/remote/selectors';
+import { usePush } from '@/push/provider';
+import { deferredWords } from '@/push/reminder';
 import { SNOOZE } from '@/remote/outcome';
 import { approvalScope } from '@/remote/agentControl';
 import { useAsk } from '@/remote/useAsk';
 import { setInboxView, useInboxView } from '@/store/inboxView';
 import { drop, useOutbox } from '@/store/outbox';
+import { settings } from '@/store/settings';
 import { rowAnswers } from '@/ui/answers';
 import { BlurTop } from '@/ui/blurtop';
 import { CmdPreview } from '@/ui/cmdpreview';
 import { CompletionButton } from '@/ui/completion';
 import { cardTitle } from '@/ui/format';
+import { sameHomeHub } from '@/ui/homeHub';
 import { type HomeRow, buildHomeRows, homeRowKey } from '@/ui/homeRows';
 import { SpaceMark } from '@/ui/icons';
 import { Btn, Group, Round, TITLE_WEIGHT, Wide, mono, useTop } from '@/ui/kit';
@@ -32,6 +36,7 @@ import { chipSpace } from '@/ui/spaces';
 import { FiboTitle } from '@/ui/fibomark';
 import { getDraft, setDraft } from '@/store/draft';
 import { type Arranged, type Item, arrange, connectionLine, foldLabel, namesComputer, pulse, restLabel, shelve } from '@/ui/inbox';
+import { type Shown, chatParams } from '@/ui/others';
 import { TabBar } from '@/ui/tabs';
 import { statusColor } from '@/ui/status';
 import { Swipe, justSwiped } from '@/ui/swipe';
@@ -39,9 +44,10 @@ import { TrustAsk } from '@/ui/trust';
 import { UpdateAsk } from '@/ui/update';
 import { ago, type Theme, useTheme } from '@/ui/theme';
 import { useHold, useSettled } from '@/ui/useHold';
+import { Warnings } from '@/ui/warnings';
 
-const open = (m: Machine, c: Card) => {
-  if (!justSwiped()) router.push({ pathname: '/chat', params: { machine: m.id, terminal: c.id } });
+const open = (m: Machine, c: Shown) => {
+  if (!justSwiped()) router.push({ pathname: '/chat', params: chatParams(m.id, c) });
 };
 
 /** Long enough for the refresh an answer asks for to come back. */
@@ -52,37 +58,6 @@ function run(p: Promise<unknown>) {
 }
 
 const selectHomeHub = (state: HubState): HubState => state;
-
-function sameHomeMachine(a: Machine, b: Machine): boolean {
-  if (a === b) return true;
-  return (
-    a.id === b.id &&
-    a.name === b.name &&
-    a.status === b.status &&
-    a.error === b.error &&
-    a.role === b.role &&
-    a.link === b.link &&
-    a.ops === b.ops &&
-    a.cards === b.cards &&
-    a.spaces === b.spaces &&
-    a.spaceDirs === b.spaceDirs &&
-    a.spaceList === b.spaceList &&
-    a.quietSpaces === b.quietSpaces &&
-    a.agentNames === b.agentNames &&
-    a.os === b.os &&
-    a.seen === b.seen
-  );
-}
-
-/** Ignores todos-only and appVersion-only updates that the home screen never renders. */
-function sameHomeHub(a: HubState, b: HubState): boolean {
-  if (a === b) return true;
-  if (a.loaded !== b.loaded || a.machines.length !== b.machines.length) return false;
-  for (let i = 0; i < a.machines.length; i++) {
-    if (!sameHomeMachine(a.machines[i], b.machines[i])) return false;
-  }
-  return true;
-}
 
 type WebStickyCellProps = Readonly<{
   cellKey: string;
@@ -175,10 +150,11 @@ function ApprovalRow({ m, c, t, place, named }: Item & { t: Theme; place: string
   );
 }
 
-type Settler = (m: Machine, c: Card, outcome: 'done' | 'deferred') => Promise<void>;
+type Settler = (m: Machine, c: Shown, outcome: 'done' | 'deferred') => Promise<void>;
 
 function completion({ m, c }: Item, onSettle: Settler) {
-  return canMarkDone(m, c) && (
+  // On a row, the button is for what waits on your word; the rest is swiped, or marked inside.
+  return (c.status === 'review' || c.status === 'deferred') && canMarkDone(m, c) && (
     <CompletionButton title={cardTitle(c)} onPress={async () => {
       if (!justSwiped()) await onSettle(m, c, 'done');
     }} />
@@ -186,7 +162,7 @@ function completion({ m, c }: Item, onSettle: Settler) {
 }
 
 function Swiped({ m, c, t, last, nth, named, boxed, onSettle }: Item & { t: Theme; last?: boolean; nth?: string; named: boolean; boxed?: boolean; onSettle: Settler }) {
-  const can = canSettle(m, c);
+  const can = canMarkDone(m, c);
   const online = m.status === 'online';
   const buttons = online && Boolean(c.trust || c.update || c.approval);
   // Which card it is, where it sits and how tall: its buttons are somewhere else if any changes.
@@ -214,7 +190,8 @@ function Swiped({ m, c, t, last, nth, named, boxed, onSettle }: Item & { t: Them
       {can ? (
         <Swipe
           left={{ label: tr('标记完成'), color: t.okBg, fg: t.ok, run: () => onSettle(m, c, 'done') }}
-          right={{ label: tr('稍后提醒'), color: t.waitBg, fg: t.wait, run: () => onSettle(m, c, 'deferred') }}
+          // An ended one does not come back in an hour: nothing would put it before you again.
+          right={c.other === 'ended' ? undefined : { label: tr('稍后提醒'), color: t.waitBg, fg: t.wait, run: () => onSettle(m, c, 'deferred') }}
         >
           {body}
         </Swipe>
@@ -243,8 +220,6 @@ function Offline({ m, t }: { m: Machine; t: Theme }) {
 /** How long 撤销 stays. */
 const UNDO_MS = 7000;
 
-const UNDO_WORDS = { done: tk('已标记完成'), deferred: tk('一小时后再提醒你') } as const;
-
 export default function Inbox() {
   const t = useTheme();
   const top = useTop();
@@ -252,6 +227,8 @@ export default function Inbox() {
   const unsent = useOutbox();
   const [showLater, setShowLater] = useState(false);
   const [showDone, setShowDone] = useState(false);
+  const [showEnded, setShowEnded] = useState(false);
+  const [showExternal, setShowExternal] = useState(false);
   // Nothing moves under a finger or a scroll: what changed shows when it lifts or settles.
   const hold = useHold();
   const held = hold.held();
@@ -287,12 +264,17 @@ export default function Inbox() {
     },
     [],
   );
+  // Read when a swipe lands: it must not redraw the list, whose rows hold `onSettle`.
+  const alerts = usePush();
+  const push = useRef(alerts);
+  push.current = alerts;
   const onSettle: Settler = useCallback((m, c, outcome) => {
     const next = outcome === 'done' ? 'Completed' : SNOOZE;
     return settle(m, c, next).then((receipt) => {
       if (!receipt || !mounted.current) return;
       clearTimeout(undoTimer.current);
-      setUndo({ text: tr(UNDO_WORDS[outcome]), back: () => run(settle(m, { ...c, outcome_seen: receipt.after, outcome_version: receipt.version }, receipt.before)) });
+      const text = outcome === 'done' ? tr('已标记完成') : deferredWords(m, push.current.status(m), settings.get().notify, !c.other);
+      setUndo({ text, back: () => run(settle(m, { ...c, outcome_seen: receipt.after, outcome_version: receipt.version }, receipt.before)) });
       undoTimer.current = setTimeout(() => {
         if (mounted.current) setUndo(null);
       }, UNDO_MS);
@@ -313,8 +295,10 @@ export default function Inbox() {
         allRunning,
         laterOpen: showLater,
         doneOpen: showDone,
+        endedOpen: showEnded,
+        externalOpen: showExternal,
       }),
-    [loaded, machines, shelf, unsent, view.review, runningOpen, allRunning, showLater, showDone],
+    [loaded, machines, shelf, unsent, view.review, runningOpen, allRunning, showLater, showDone, showEnded, showExternal],
   );
 
   const renderRow = useCallback(
@@ -334,6 +318,8 @@ export default function Inbox() {
           return <Swiped m={row.item.m} c={row.item.c} t={t} nth={String(row.index)} named={named} boxed onSettle={onSettle} />;
         case 'offline':
           return <Offline m={row.machine} t={t} />;
+        case 'warning':
+          return <View style={s.warning}><Warnings m={row.machine} named={named} /></View>;
         case 'elsewhere':
           return (
             <Pressable
@@ -352,6 +338,7 @@ export default function Inbox() {
         case 'review':
         case 'running':
         case 'behind':
+        case 'ended':
           return <Swiped m={row.item.m} c={row.item.c} t={t} named={named} onSettle={onSettle} />;
         case 'group': {
           let label: string;
@@ -385,6 +372,14 @@ export default function Inbox() {
               label = `${tr('已标记完成')} · ${row.count}`;
               onPress = () => setShowDone((openNow) => !openNow);
               break;
+            case 'ended':
+              label = tr('已结束 · {n}', { n: row.count });
+              onPress = () => setShowEnded((openNow) => !openNow);
+              break;
+            case 'external':
+              label = tr('在别的终端程序里 · {n}', { n: row.count });
+              onPress = () => setShowExternal((openNow) => !openNow);
+              break;
           }
           return (
             <View style={{ backgroundColor: t.bg }}>
@@ -402,6 +397,8 @@ export default function Inbox() {
               <Text style={{ fontSize: 14, color: t.dim }}>{tr('看全部 {n} 个', { n: row.count })}</Text>
             </Pressable>
           );
+        case 'more-ended':
+          return <Text style={[s.emptyText, { color: t.dim, paddingVertical: 12 }]}>{tr('还有 {n} 个更早的，在电脑上看', { n: row.count })}</Text>;
         case 'cached':
           return <Row m={row.item.m} c={row.item.c} named={named} onPress={() => open(row.item.m, row.item.c)} />;
         case 'nothing':
@@ -444,7 +441,7 @@ export default function Inbox() {
             <Row m={m} c={c} named={named} dim right={{ text: later ? tr('稍后提醒') : tr('已标记完成') }}
               onPress={() => open(m, c)} action={later && completion(row.item, onSettle)} />
           );
-          if (!canSettle(m, c)) return body;
+          if (!(later ? canMarkDone(m, c) : canSettle(m, c))) return body;
           return later ? (
             <Swipe left={{ label: tr('标记完成'), color: t.okBg, fg: t.ok, run: () => onSettle(m, c, 'done') }}>{body}</Swipe>
           ) : (
@@ -556,6 +553,7 @@ const s = StyleSheet.create({
   cmd: { fontFamily: mono, fontSize: 13, borderRadius: 10, paddingVertical: 9, paddingHorizontal: 11, marginTop: 6, overflow: 'hidden' },
   act: { flexDirection: 'row', gap: 8, marginTop: 8 },
   offline: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 18, paddingVertical: 10, borderBottomWidth: 1 },
+  warning: { paddingHorizontal: 12, paddingVertical: 8 },
   dotSmall: { width: 8, height: 8, borderRadius: 4 },
   unsent: { gap: 3, paddingVertical: 12, paddingHorizontal: 18, borderBottomWidth: 1 },
   empty: { alignItems: 'center', gap: 12, paddingTop: 80, paddingHorizontal: 24 },

@@ -229,7 +229,7 @@ impl Index {
     }
 
     /// What a whole stretch adds up to, as `chat`'s `tools` counts it.
-    fn stretch(&self, path: &str, from: i64, until: i64) -> io::Result<ChatTools> {
+    pub(super) fn stretch(&self, path: &str, from: i64, until: i64) -> io::Result<ChatTools> {
         let (from, until) = (place(from), place(until));
         let calls = self
             .db
