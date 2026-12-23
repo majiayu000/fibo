@@ -58,12 +58,27 @@ pub(super) fn list(
     let todos = (status::unfinished_todos(w, now).into_iter())
         .map(|t| todo(w, t, now, role.allows("todooutcome")))
         .collect();
+    let others = fibo_core::remote_others::others(w, now);
+    let others_more = others.more;
+    let others = (others.rows.into_iter())
+        .map(|mut other| {
+            // Its log belongs to its folder: with that gone `open` can only refuse.
+            other.resumable &= Path::new(&other.cwd).is_dir();
+            if !role.allows("outcome") {
+                other.outcome_seen = None;
+                other.outcome_version = None;
+            }
+            other
+        })
+        .collect();
     Ok(json!(rp::List {
         machine: super::machine(socket)?,
         spaces,
         quiet,
         terminals,
         todos,
+        others,
+        others_more,
     }))
 }
 

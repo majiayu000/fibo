@@ -427,6 +427,8 @@ impl Host {
         if finished.is_empty() {
             return;
         }
+        // Whoever runs a command there knows by now that the Agent did not come up.
+        self.recognition.terminal_launches.remove(terminal);
         let placed = self.workspace.terminals.iter().find(|t| t.id == terminal);
         let space = placed
             .and_then(|t| self.workspace.spaces.iter().find(|p| p.id == t.space))

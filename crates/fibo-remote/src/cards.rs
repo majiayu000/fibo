@@ -1,5 +1,5 @@
 //! The replies of `cards` and `modes`.
-use crate::protocol::{Card, Machine, Space};
+use crate::protocol::{Card, Machine, Other, Space};
 pub use fibo_core_types::{AgentControls, ContinueAfter, WaitKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -45,6 +45,14 @@ pub struct Cards {
     /// The cards that differ, whole.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<Card>,
+    /// The sessions of [`List::others`](crate::protocol::List) in order, when the set changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub others_order: Option<Vec<String>>,
+    /// The ones that differ, whole.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others_changed: Vec<Other>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub others_more: Option<usize>,
 }
 
 /// A todo you have not closed. Hosts before 11-08 sent only those no conversation worked

@@ -31,6 +31,8 @@ export const chatDraftKey = ({ machine, device, terminal, session }: ChatDraftTa
 export const chatDraft = (target: ChatDraftTarget) =>
   target.device ? all.get(chatDraftKey(target)) ?? EMPTY_DRAFT : EMPTY_DRAFT;
 
+export const hasWords = (draft: ChatDraft) => hasContent(draft) || !!draft.saved?.length;
+
 function hasContent(draft: DraftBody) {
   return draft.text.length > 0 || draft.pictures.length > 0;
 }
@@ -117,6 +119,18 @@ export function adoptChatDraft(target: ChatDraftTarget) {
   if (!draft || all.has(key)) return;
   all.delete(loose);
   setRecent(key, draft);
+  changed();
+}
+
+/** What was being written goes along when its conversation is picked back up in another terminal. */
+export function moveChatDraft(from: ChatDraftTarget, to: ChatDraftTarget) {
+  const [old, next] = [chatDraftKey(from), chatDraftKey(to)];
+  const draft = all.get(old);
+  if (!draft || !to.device || old === next) return;
+  all.delete(old);
+  const { saved, ...body } = draft;
+  const there = all.get(next);
+  setRecent(next, there ? restoreDraft({ ...there, saved: [...(there.saved ?? []), ...(saved ?? [])] }, body) : draft);
   changed();
 }
 

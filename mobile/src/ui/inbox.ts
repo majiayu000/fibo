@@ -2,12 +2,13 @@
 // finger by the time it comes down: what asks you must not change places on its own, or
 // 「允许」 lands on another card. Pure, so tests run it without React Native.
 import { tr } from '../i18n';
-import type { Card, Machine } from '../remote/hub';
+import type { Machine } from '../remote/hub';
 import { cardTitle } from './format';
+import { type Shown, launchShown, launchTrouble, otherCards } from './others';
 import { isWindowsFolder, windowsPathKey } from './spaces';
 import { rank, spaceName, stateLine, statusKey, statusWord } from './status';
 
-export type Item = { m: Machine; c: Card };
+export type Item = { m: Machine; c: Shown };
 
 export const itemKey = ({ m, c }: Item) => `${m.id}/${c.id}`;
 
@@ -16,28 +17,34 @@ const asks = ({ m, c }: Item) => m.status === 'online' && rank(c) <= 1;
 
 const newest = (a: Item, b: Item) => (b.c.updated ?? 0) - (a.c.updated ?? 0);
 
-/** Conversations sorted into the inbox, 稍后提醒 and 已标记完成. */
+/** Conversations sorted into the inbox, 稍后提醒 and 已标记完成, and the ones apart from them:
+ *  ended, and running in another program on the computer. One in the background is as any other. */
 export function sort(machines: Machine[]) {
   const inbox: Item[] = [];
   const later: Item[] = [];
   const done: Item[] = [];
+  const ended: Item[] = [];
+  const external: Item[] = [];
   for (const m of machines) {
-    for (const c of m.cards) {
-      if (!c.agent) continue;
+    const shown: Shown[] = [...m.cards, ...otherCards(m)];
+    for (const c of shown) {
+      if (!c.agent && !launchShown(c)) continue;
       const item = { m, c };
       // The host's 要你处理 (a 稍后提醒 whose hour is up counts), or something new to
       // answer, brings a settled conversation back.
-      const answers = Boolean(c.needs_you || c.approval || c.phase === 'waiting');
+      const answers = c.other !== 'ended' && Boolean(c.needs_you || c.approval || c.phase === 'waiting');
       if (c.outcome === 'abandoned' && !answers) continue;
       if (c.outcome === 'done' && !answers) done.push(item);
       else if (c.outcome === 'deferred' && !answers) later.push(item);
+      else if (c.other === 'ended') ended.push(item);
+      else if (c.other === 'external') external.push(item);
       else inbox.push(item);
     }
   }
   inbox.sort((a, b) => rank(a.c) - rank(b.c) || newest(a, b));
   later.sort(newest);
-  done.sort(newest);
-  return { inbox, later, done };
+  for (const group of [done, ended, external]) group.sort(newest);
+  return { inbox, later, done, ended, external };
 }
 
 export type Arranged = {
@@ -49,6 +56,8 @@ export type Arranged = {
   rest: Item[];
   later: Item[];
   done: Item[];
+  ended: Item[];
+  external: Item[];
   offline: Machine[];
 };
 
@@ -58,7 +67,7 @@ export type Arranged = {
  * down. Several new at once go oldest first, the order they would have come in one by one.
  */
 export function arrange(machines: Machine[], pins: string[]): Arranged {
-  const { inbox, later, done } = sort(machines);
+  const { inbox, later, done, ended, external } = sort(machines);
   const asking = new Map(inbox.filter(asks).map((i) => [itemKey(i), i]));
   const kept = pins.filter((k) => asking.has(k));
   const had = new Set(kept);
@@ -73,6 +82,8 @@ export function arrange(machines: Machine[], pins: string[]): Arranged {
     rest: inbox.filter((i) => !asking.has(itemKey(i))),
     later,
     done,
+    ended,
+    external,
     offline: machines.filter((m) => m.status !== 'online'),
   };
 }
@@ -85,7 +96,7 @@ const reminder = ({ c }: Item) => statusKey(c) === 'review' && (c.reminder_due |
 const interrupted = ({ c }: Item) => c.needs_you && statusKey(c) === 'paused';
 
 /** What is yours to act on now. A pause stays quiet, like an ordinary review. */
-const acts = (i: Item) => i.m.status === 'online' && (rank(i.c) <= 2 || reminder(i));
+const acts = (i: Item) => i.m.status === 'online' && !i.c.launch && (rank(i.c) <= 2 || reminder(i));
 
 /** One entry of the space filter; `name` null is 全部. `count` is its inbox, `acts` what of that is yours to act on. */
 export type Chip = { name: string | null; count: number; acts: number };
@@ -117,6 +128,9 @@ export type Shelf = {
   cached: Item[];
   later: Item[];
   done: Item[];
+  /** With no terminal left, and in another terminal program: folded, and in no count. */
+  ended: Item[];
+  external: Item[];
   /** What is yours to act on in the spaces the filter hides. Never hidden without this. */
   elsewhere: number;
   /** What runs in the spaces the filter hides, on a computer that can hear you: said beside
@@ -155,6 +169,8 @@ export function shelve(a: Arranged, selected: string | null): Shelf {
     cached: rest.filter((i) => i.m.status !== 'online'),
     later: a.later.filter(here),
     done: a.done.filter(here),
+    ended: a.ended.filter(here),
+    external: a.external.filter(here),
     elsewhere: inbox.filter((i) => !here(i) && acts(i)).length,
     runningElsewhere: inbox.filter((i) => !here(i) && i.m.status === 'online' && rank(i.c) === 3),
     acts: inbox.filter(acts).length,
@@ -202,8 +218,8 @@ export function elsewhereLine(s: Shelf): { asks: string; runs: string } | null {
 }
 
 /** What asks you in the conversations other than the open one, as the home screen pins them. */
-export const asksElsewhere = (machines: Machine[], machine: string, terminal: string): Item[] =>
-  arrange(machines, []).pinned.filter((i) => i.m.id !== machine || i.c.id !== terminal);
+export const asksElsewhere = (machines: Machine[], machine: string, terminal: string, session?: string | null): Item[] =>
+  arrange(machines, []).pinned.filter((i) => i.m.id !== machine || (i.c.id !== terminal && (!session || i.c.session !== session)));
 
 /**
  * The line an open conversation shows for them, or they wait unseen until you go back to the
@@ -249,7 +265,7 @@ export function holdLeft(h: Hold, now: number): number {
  * `urgent` when something cannot go on without you.
  */
 export function pulse(s: Shelf): { text: string; urgent: boolean } {
-  const items = [...s.pinned, ...s.ahead, ...s.running, ...s.review].filter((i) => i.m.status === 'online');
+  const items = [...s.pinned, ...s.ahead, ...s.running, ...s.review].filter((i) => i.m.status === 'online' && !launchTrouble(i.c));
   const groups = new Map<string, { rank: number; n: number }>();
   for (const { c } of items) {
     const word = statusWord(c);
@@ -303,11 +319,11 @@ export function offlineRows<T extends Linked>(machines: T[]): T[] {
 /** The computer's name beside each conversation only when it tells conversations apart. */
 export const namesComputer = (machines: Linked[]) => machines.filter((m) => m.status === 'online').length > 1;
 
-/** Every conversation, 稍后提醒 and 已标记完成 too, narrowed to a space and to words in its title, space or directory. */
+/** Every conversation, 稍后提醒, 已标记完成 and the ended ones too, narrowed to a space and to words in its title, space or directory. */
 export function searchCards(a: Arranged, query: string, space: string | null): Item[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const paths = /[\\/]/.test(query) ? words.map(windowsPathKey) : [];
-  return [...a.pinned, ...a.rest, ...a.later, ...a.done].filter((i) => {
+  return [...a.pinned, ...a.rest, ...a.later, ...a.done, ...a.external, ...a.ended].filter((i) => {
     const name = spaceName(i.m, i.c);
     if (space !== null && name !== space) return false;
     const hay = [cardTitle(i.c), name, i.c.cwd, i.c.branch].filter(Boolean).join(' ').toLowerCase();

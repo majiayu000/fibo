@@ -189,4 +189,7 @@ export const home: Record<string, Entry> = {
   设置: 'Settings',
   '端到端加密，中继看不到内容 · {n} 台电脑': (a) => `End-to-end encrypted; the relay can't read it · ${a.n} computer${s(a.n)}`,
   正常: 'OK',
+  '已结束 · {n}': 'Ended · {n}',
+  '在别的终端程序里 · {n}': 'In another terminal app · {n}',
+  '还有 {n} 个更早的，在电脑上看': (a) => `${a.n} older one${s(a.n)}; see the computer`,
 };

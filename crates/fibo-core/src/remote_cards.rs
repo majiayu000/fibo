@@ -100,15 +100,15 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
             .or_else(|| seen.terminal_notes.get(&t.id).map(|n| n.note.clone()))
     });
     let agent = agent(w, seen, &t.id);
+    // The space the window lists the conversation under; a shell's own.
+    let space = (session.and_then(|s| w.session_space(s)))
+        .unwrap_or(&t.space)
+        .to_owned();
     rp::Card {
         agent_name: agent.map_or_else(String::new, |a| a.name().to_owned()),
         controls: None,
         id: t.id.clone(),
-        // The space the window lists the conversation under; a shell's own.
-        space: session
-            .and_then(|s| w.session_space(s))
-            .unwrap_or(&t.space)
-            .to_owned(),
+        space: space.clone(),
         tab: w.terminal_tab_title(&t.id),
         cwd: cwd.clone(),
         phase,
@@ -188,6 +188,10 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
             .map(|p| crate::i18n::say(&p).to_owned()),
         subagents: content.map(|c| c.subagents.clone()).unwrap_or_default(),
         continue_after: session.and_then(|s| w.continue_shown(&s.id, now)),
+        home: (w.terminal_home(&t.id).map(str::to_owned)).filter(|home| *home != space),
+        launch: (agent.is_none())
+            .then(|| crate::remote_others::launch(w, seen, &t.id, now))
+            .flatten(),
     }
 }
 
@@ -231,7 +235,7 @@ fn wait_kind(c: &crate::content::Content) -> Option<rp::WaitKind> {
 /// A question tool's question with its options as numbered lines (`1. 新对话继续`), the
 /// way a phone offers a screen's options as buttons and answers one with its number key.
 /// The card keeps them apart; as one text, a phone from before this reads them too.
-fn asked(c: &crate::content::Content) -> Option<String> {
+pub(crate) fn asked(c: &crate::content::Content) -> Option<String> {
     if c.choices.is_empty() || c.waiting.is_empty() {
         return None;
     }
@@ -249,7 +253,7 @@ fn asked(c: &crate::content::Content) -> Option<String> {
     Some(format!("{question}\n{}", options.join("\n")))
 }
 
-fn outcome_key(o: &Outcome) -> &'static str {
+pub(crate) fn outcome_key(o: &Outcome) -> &'static str {
     match o {
         Outcome::Open => "open",
         Outcome::Completed => "done",

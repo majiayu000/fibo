@@ -49,7 +49,9 @@
       "controls",
       "cwd",
       "doing",
+      "home",
       "id",
+      "launch",
       "model",
       "needs_you",
       "note",
@@ -93,12 +95,43 @@
       "role",
       "version"
     ],
+    "Launch": [
+      "agent",
+      "agent_name",
+      "label",
+      "line",
+      "prompt",
+      "session",
+      "state"
+    ],
     "ListReply": [
       "machine",
+      "others",
+      "others_more",
       "quiet",
       "spaces",
       "terminals",
       "todos"
+    ],
+    "Other": [
+      "agent",
+      "agent_name",
+      "cwd",
+      "detail",
+      "kind",
+      "needs_you",
+      "outcome",
+      "outcome_seen",
+      "outcome_version",
+      "phase",
+      "resumable",
+      "session",
+      "space",
+      "status",
+      "status_label",
+      "title",
+      "turn",
+      "updated"
     ],
     "QuotaReport": [
       "agents"
@@ -318,7 +351,17 @@
       },
       "cwd": "/Users/dev/project",
       "doing": "cargo test",
+      "home": "sp-2",
       "id": "term-1",
+      "launch": {
+        "agent": "claude",
+        "agent_name": "Claude Code",
+        "label": "没启动起来",
+        "line": "Claude Code 没启动起来 · 退出码 1",
+        "prompt": "Add contract tests",
+        "session": "sess-0",
+        "state": "failed"
+      },
       "model": "claude-opus-4",
       "needs_you": true,
       "note": "Shared daemon",
@@ -491,6 +534,29 @@
         "id": "mach-1",
         "name": "Studio Mac"
       },
+      "others": [
+        {
+          "agent": "claude",
+          "agent_name": "Claude Code",
+          "cwd": "/Users/dev/project",
+          "detail": "Which one?",
+          "kind": "background",
+          "needs_you": true,
+          "outcome": "open",
+          "outcome_seen": "Open",
+          "outcome_version": "ver-9",
+          "phase": "waiting",
+          "resumable": true,
+          "session": "sess-9",
+          "space": "sp-1",
+          "status": "waiting",
+          "status_label": "等你回答",
+          "title": "Nightly checks",
+          "turn": "turn-2",
+          "updated": 1765000000
+        }
+      ],
+      "others_more": 3,
       "quiet": [
         {
           "cwd": "/Users/dev/archive",
@@ -525,7 +591,17 @@
           },
           "cwd": "/Users/dev/project",
           "doing": "cargo test",
+          "home": "sp-2",
           "id": "term-1",
+          "launch": {
+            "agent": "claude",
+            "agent_name": "Claude Code",
+            "label": "没启动起来",
+            "line": "Claude Code 没启动起来 · 退出码 1",
+            "prompt": "Add contract tests",
+            "session": "sess-0",
+            "state": "failed"
+          },
           "model": "claude-opus-4",
           "needs_you": true,
           "note": "Shared daemon",

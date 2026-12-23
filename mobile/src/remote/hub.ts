@@ -125,9 +125,9 @@ function shelve(id: string) {
   const snapshotAt = Math.floor(Date.now() / 1000);
   const previous = shelved.get(id);
   // The hub keeps the same references for equal cards and workspace names.
-  if (previous?.snapshotAt === snapshotAt && previous.cards === m.cards
+  if (previous?.snapshotAt === snapshotAt && previous.cards === m.cards && previous.others === m.others
     && previous.spaces === m.spaces && previous.spaceDirs === m.spaceDirs && previous.seen === m.seen) return;
-  const saved: SavedCards = { device: m.link.device, cards: m.cards, spaces: m.spaces, spaceDirs: m.spaceDirs, seen: m.seen, snapshotAt };
+  const saved: SavedCards = { device: m.link.device, cards: m.cards, others: m.others, spaces: m.spaces, spaceDirs: m.spaceDirs, seen: m.seen, snapshotAt };
   shelved.set(id, saved);
   shelf?.write(id, saved);
 }
@@ -150,7 +150,7 @@ function publishSnapshot(id: string, r: Remote, read: Snapshot, hello?: Partial<
 async function load(id: string, r: Remote) {
   const m = get(id);
   const rev = revs.get(r);
-  const previous = m && rev !== undefined ? { rev, cards: m.cards } : undefined;
+  const previous = m && rev !== undefined ? { rev, cards: m.cards, others: m.others } : undefined;
   const read = await readSnapshot(r, m?.ops ?? [], m?.name ?? '', previous, m);
   if (remotes.get(id) !== r) return;
   if (!read) {
@@ -510,6 +510,7 @@ export async function start() {
         status: 'offline' as const,
         ops: [],
         cards: saved?.cards ?? [],
+        ...(Array.isArray(saved?.others) && { others: saved.others }),
         spaces: saved?.spaces ?? {},
         ...(saved?.spaceDirs && { spaceDirs: saved.spaceDirs }),
         ...(saved?.seen && { seen: saved.seen }),

@@ -45,6 +45,7 @@ impl Host {
         terminal: &str,
         start: &AgentStart,
     ) -> io::Result<()> {
+        self.note_ended_start(terminal, start);
         let result = self.persist_launch_exit(terminal, start);
         if result.is_err() {
             self.pending_agent_exits
@@ -55,7 +56,37 @@ impl Host {
         result
     }
 
+    /// Kept beside the stored start, which goes: a phone that asked for it is told it ended,
+    /// and gets back the words it was handed (`remote_others::launch`).
+    fn note_ended_start(&mut self, terminal: &str, start: &AgentStart) {
+        if self.workspace.agent_starts.get(terminal) != Some(start)
+            || self.workspace.current_agent(terminal).is_some()
+        {
+            return;
+        }
+        let ended = EndedStart {
+            start: start.clone(),
+            exit: None,
+            at: fibo_core::content::now(),
+        };
+        self.recognition
+            .terminal_launches
+            .insert(terminal.to_owned(), ended);
+    }
+
+    /// The shell's mark says how the command ended; its process, seen first or never, cannot.
+    pub(super) fn ended_start_exit(&mut self, terminal: &str, exit: Option<i32>) {
+        let Some(ended) = self.recognition.terminal_launches.get_mut(terminal) else {
+            return;
+        };
+        ended.exit = exit.or(ended.exit);
+        if let Err(error) = self.publish_status() {
+            log::warn!("terminal {terminal}: publish ended launch: {error}");
+        }
+    }
+
     pub(super) fn forget_launch_exit(&mut self, terminal: &str) {
+        self.recognition.terminal_launches.remove(terminal);
         self.pending_agent_exits.launches.remove(terminal);
         self.started_clis
             .retain(|_, start| start.terminal != terminal);
@@ -119,6 +150,36 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Its process and the shell's mark tell the host in either order; what the phone is told
+    /// keeps the exit code and the words, until someone runs a command there.
+    #[test]
+    fn a_start_that_ended_keeps_its_words_and_exit_until_the_shell_is_used() {
+        use crate::command_marks::Finished;
+        let finished = |exit, launch| Finished {
+            exit: Some(exit),
+            took: Duration::ZERO,
+            launch,
+            end: 0,
+        };
+        for process_first in [true, false] {
+            let (mut host, root) = super::super::tests::fixture();
+            let start = AgentStart::new(Agent::Claude, Some("fix it".into()));
+            let mut next = host.workspace.clone();
+            next.agent_starts.insert("t".into(), start.clone());
+            host.workspace = next;
+            if process_first {
+                host.launch_attempt_exited("t", &start).unwrap();
+                assert_eq!(host.recognition.terminal_launches["t"].exit, None);
+            }
+            host.commands_finished("t", None, vec![finished(3, true)]);
+            let kept = &host.recognition.terminal_launches["t"];
+            assert_eq!((&kept.start, kept.exit), (&start, Some(3)));
+            host.commands_finished("t", None, vec![finished(0, false)]);
+            assert!(host.recognition.terminal_launches.is_empty());
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
 
     #[test]
     fn a_failed_launch_exit_retries_without_removing_a_replacement_start() {

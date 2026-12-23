@@ -102,6 +102,52 @@ export type Card = {
   subagents?: Subagent[];
   /** 额度恢复后接着做, when there is something to tick or say; absent from hosts before 12-23. */
   continue_after?: ContinueAfter | null;
+  /** The space whose 先不管 covers this terminal, when it is not `space`. */
+  home?: string | null;
+  /** Absent from hosts before 12-24. */
+  launch?: Launch | null;
+};
+
+/** Why a conversation has no running terminal: it ended, its CLI runs it in the background, or
+ *  it runs in another terminal program on the computer. */
+export type OtherKind = 'ended' | 'background' | 'external';
+
+/** A conversation the computer lists without a running terminal (`List.others`); its words are
+ *  the computer's. */
+export type Other = {
+  session: string;
+  kind: OtherKind;
+  title: string;
+  agent: string;
+  agent_name?: string;
+  space: string;
+  cwd: string;
+  phase: Phase;
+  status: string;
+  status_label: string;
+  needs_you?: boolean;
+  /** What it asks, what it does, or how it ended and what it stopped on. */
+  detail?: string;
+  updated: number;
+  /** `open` with `resume` picks this very conversation up. */
+  resumable?: boolean;
+  turn?: string | null;
+  outcome?: string | null;
+  outcome_seen?: Outcome;
+  outcome_version?: string | null;
+};
+
+/** The Agent a terminal was opened to start, while the computer knows no conversation there. */
+export type Launch = {
+  state: 'starting' | 'late' | 'failed' | 'exited';
+  agent: string;
+  agent_name: string;
+  label: string;
+  line: string;
+  /** What it was asked to do. */
+  prompt?: string | null;
+  /** The conversation it was to pick back up. */
+  session?: string | null;
 };
 
 /** The computer decides whether it may be ticked and says every word of it. */
@@ -165,6 +211,8 @@ export type ListPayload = {
   spaces?: ListedSpace[];
   quiet?: ListedSpace[] | null;
   todos?: Todo[];
+  others?: Other[];
+  others_more?: number;
   machine?: { id?: string; name?: string; agent_names?: Record<string, string> };
 };
 
@@ -217,6 +265,10 @@ export type Machine = {
   role?: 'view' | 'answer' | 'full';
   ops: string[];
   cards: Card[];
+  /** Conversations with no running terminal; none from hosts before 12-24. */
+  others?: Other[];
+  /** How many more ended ones the computer has. */
+  othersMore?: number;
   /** Space id to name. */
   spaces: Record<string, string>;
   /** A space's directory to its name. */
@@ -236,7 +288,7 @@ export type Machine = {
 
 /** What a computer last listed, kept on this phone: at a cold start with the computer away
  *  its rows show as 「断开前：…」 instead of an empty home screen. */
-export type SavedCards = Pick<Machine, 'cards' | 'spaces' | 'spaceDirs' | 'seen'> & {
+export type SavedCards = Pick<Machine, 'cards' | 'others' | 'spaces' | 'spaceDirs' | 'seen'> & {
   device: string;
   snapshotAt?: number;
 };

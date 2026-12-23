@@ -52,6 +52,7 @@ impl super::Host {
         if let Err(error) = super::launch_probe::finish_waiting(self, terminal) {
             log::warn!("terminal {terminal}: save ended launch: {error}");
         }
+        self.ended_start_exit(terminal, exit);
     }
 }
 

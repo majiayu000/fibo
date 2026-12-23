@@ -14,7 +14,9 @@ pub use crate::chat::*;
 pub use crate::ops::{is_capability, is_rpc_op, Op, Request, CAPABILITIES, OPS};
 pub use crate::tools::*;
 pub use crate::usage::*;
-pub use fibo_core_types::{Card, Check, Diff, DiffFile, Phase, Space};
+pub use fibo_core_types::{
+    Card, Check, Diff, DiffFile, Launch, LaunchState, Other, OtherKind, Phase, Space,
+};
 
 /// A line from the machine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -160,6 +162,13 @@ pub struct List {
     /// What the board's 待办 holds; absent from hosts before 11-05.
     #[serde(default)]
     pub todos: Vec<Todo>,
+    /// Conversations with no running terminal: ended, in the background, in another terminal
+    /// program. Absent from hosts before 12-24.
+    #[serde(default)]
+    pub others: Vec<Other>,
+    /// How many more ended ones there are, older than `others` goes back.
+    #[serde(default)]
+    pub others_more: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

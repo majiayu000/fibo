@@ -26,6 +26,15 @@ pub struct AgentStart {
     pub at: u64,
 }
 
+/// A start whose command ended before the terminal ran any conversation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndedStart {
+    pub start: AgentStart,
+    /// None: only its process was seen to end.
+    pub exit: Option<i32>,
+    pub at: u64,
+}
+
 impl AgentStart {
     pub fn new(agent: Agent, prompt: Option<String>) -> Self {
         Self {

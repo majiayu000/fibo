@@ -5,7 +5,10 @@ use fibo_remote::{
     asks::{TrustAsk, UpdateAsk},
     cards::{AgentControls, ContinueAfter, Todo, TodoNote, WaitKind},
     ops::{is_capability, is_rpc_op, CAPABILITIES, OPS},
-    protocol::{AgentChoice, AgentChoices, Card, Hello, List, Machine, Phase, Space, VERSION},
+    protocol::{
+        AgentChoice, AgentChoices, Card, Hello, Launch, LaunchState, List, Machine, Other,
+        OtherKind, Phase, Space, VERSION,
+    },
     role::Role,
     subagent::{Subagent, Workflow, WorkflowStep},
     usage::{AgentQuota, QuotaWindow, Quotas},
@@ -141,6 +144,39 @@ fn sample_card() -> Card {
             ticked: Some(true),
             line: Some("约 15:01 接着做".into()),
         }),
+        home: Some("sp-2".into()),
+        launch: Some(Launch {
+            state: LaunchState::Failed,
+            agent: "claude".into(),
+            agent_name: "Claude Code".into(),
+            label: "没启动起来".into(),
+            line: "Claude Code 没启动起来 · 退出码 1".into(),
+            prompt: Some("Add contract tests".into()),
+            session: Some("sess-0".into()),
+        }),
+    }
+}
+
+fn sample_other() -> Other {
+    Other {
+        session: "sess-9".into(),
+        kind: OtherKind::Background,
+        title: "Nightly checks".into(),
+        agent: "claude".into(),
+        agent_name: "Claude Code".into(),
+        space: "sp-1".into(),
+        cwd: "/Users/dev/project".into(),
+        phase: Phase::Waiting,
+        status: "waiting".into(),
+        status_label: "等你回答".into(),
+        needs_you: true,
+        detail: "Which one?".into(),
+        updated: 1_765_000_000,
+        resumable: true,
+        turn: Some("turn-2".into()),
+        outcome: Some("open".into()),
+        outcome_seen: Some(json!("Open")),
+        outcome_version: Some("ver-9".into()),
     }
 }
 
@@ -199,6 +235,8 @@ fn sample_list_reply() -> List {
         }],
         terminals: vec![sample_card()],
         todos: vec![sample_todo()],
+        others: vec![sample_other()],
+        others_more: 3,
     }
 }
 
@@ -284,6 +322,8 @@ fn build_contract() -> Value {
         "AgentQuota": keys_of(&quota_val["agents"][0]),
         "QuotaWindow": keys_of(&quota_val["agents"][0]["windows"][0]),
         "ListReply": keys_of(&list_val),
+        "Other": keys_of(&list_val["others"][0]),
+        "Launch": keys_of(&card_val["launch"]),
         "HelloReply": keys_of(&hello_val),
         "ContinueAfter": keys_of(&card_val["continue_after"]),
         "AgentChoices": keys_of(&choices_val),
@@ -404,6 +444,9 @@ fn dto_top_level_fields_and_samples_match_contract() {
         "WorkflowStep",
         &card_value["subagents"][0]["workflow"]["steps"][0],
     );
+
+    assert_field_set("Launch", &card_value["launch"]);
+    assert_field_set("Other", &serde_json::to_value(sample_other()).unwrap());
 
     let todo_value = serde_json::to_value(sample_todo()).unwrap();
     assert_field_set("Todo", &todo_value);

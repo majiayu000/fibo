@@ -17,6 +17,23 @@
 "做完了" = "Done"
 "要你处理" = "Needs you"
 
+# What a phone says of conversations with no running terminal (src/remote_others.rs)
+[others]
+"终端已关闭" = "The terminal is closed"
+"电脑上的 Fibo 重启时断开了" = "Cut off when Fibo restarted on the computer"
+"它的终端换成了另一段对话" = "Its terminal moved on to another conversation"
+"Agent 已退出" = "The Agent exited"
+"终端已退出 · 退出码 {code}" = "The terminal exited · exit code {code}"
+"正在启动" = "Starting"
+"正在启动 {agent}" = "Starting {agent}"
+"还没起来" = "Not up yet"
+"{agent} 还没有起来，可能停在它自己的提示上，看一眼终端" = "{agent} is not up yet. It may be waiting on a prompt of its own; check the terminal"
+"没启动起来" = "Didn’t start"
+"{agent} 没启动起来：电脑上找不到这个命令" = "{agent} didn’t start: the computer can’t find the command"
+"{agent} 没启动起来 · 退出码 {code}" = "{agent} didn’t start · exit code {code}"
+"已退出" = "Exited"
+"{agent} 已退出，没有开始对话" = "{agent} exited before a conversation began"
+
 [todo]
 "未开始" = "Not started"
 "进行中" = "In progress"

@@ -1,18 +1,19 @@
 // Finding a conversation: words in its title, space or directory, and the spaces to narrow to,
-// the same filter the home screen has. 稍后提醒 and 已标记完成 are found too.
+// the same filter the home screen has. 稍后提醒, 已标记完成 and the ended ones are found too.
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { tr } from '@/i18n';
-import { type Card, type Machine, useHub } from '@/remote/hub';
+import { type Machine, useHub } from '@/remote/hub';
 import { Icon } from '@/ui/icons';
 import { arrange, itemKey, namesComputer, searchCards, shelve } from '@/ui/inbox';
+import { type Shown, chatParams } from '@/ui/others';
 import { back, noOutline, useBottom, useTop } from '@/ui/kit';
 import { Row } from '@/ui/row';
 import { SpaceChips } from '@/ui/spacechips';
 import { useTheme } from '@/ui/theme';
 
-const open = (m: Machine, c: Card) => router.push({ pathname: '/chat', params: { machine: m.id, terminal: c.id } });
+const open = (m: Machine, c: Shown) => router.push({ pathname: '/chat', params: chatParams(m.id, c) });
 
 export default function Search() {
   const t = useTheme();

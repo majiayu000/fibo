@@ -59,7 +59,7 @@ const PROMO_SPACES: Record<string, { id: string; name: string; cwd: string }[]> 
   ],
 };
 
-const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'approvalscope', 'agentcontrol', 'ask', 'trust', 'update', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome'];
+const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'approvalscope', 'agentcontrol', 'ask', 'trust', 'update', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome', 'spacequiet'];
 
 const card = (o: Record<string, unknown>) => ({
   space: 's-mooring',
@@ -208,6 +208,22 @@ function quota() {
   };
 }
 
+/** Conversations with no running terminal: one of each kind, the background one asking. */
+const OTHERS = () => {
+  const t = now();
+  const other = (session: string, o: Record<string, unknown>) => ({
+    session, kind: 'ended', agent: 'claude', agent_name: 'Claude Code', space: 's-mooring', cwd: '/Users/demo/code/mooring', phase: 'idle',
+    status: 'review', status_label: '等你验收', needs_you: false, detail: 'Agent 已退出', resumable: true, updated: t - 3600,
+    turn: 'turn-1', outcome: 'open', outcome_seen: 'Open', outcome_version: 'v1', ...o,
+  });
+  return [
+    other('o1', { kind: 'background', title: '夜里跑一遍全部验收', phase: 'waiting', status: 'waiting', status_label: '等你回答', needs_you: true, detail: '有两处截图对不上，按新的算吗？', updated: t - 240 }),
+    other('o2', { title: '给导出加进度条' }),
+    other('o3', { title: '整理发布说明', agent: 'codex', agent_name: 'Codex', status: 'error', status_label: '出错了', detail: '终端已关闭 · 额度用完 · 今天 22:20 恢复', updated: t - 7200 }),
+    other('o4', { kind: 'external', title: '在别处开着的调研', phase: 'working', status: 'running', status_label: '在跑', detail: '运行 cargo test', resumable: false, outcome: null, outcome_seen: null, outcome_version: null }),
+  ];
+};
+
 /** The 待办 tab's todos: one of each state, one from a computer before 11-08 (four fields). */
 const TODOS = () => {
   const t = Date.now() / 1000;
@@ -222,7 +238,7 @@ const TODOS = () => {
 };
 
 /** For a browser driving the fixture: cards it sets show on `refresh`, answers land in `answers`. */
-const driver: { cards?: Record<string, unknown>[]; answers: unknown[]; asks?: Record<string, unknown>; refresh: () => void; card: typeof card } = {
+const driver: { list?: Record<string, unknown>; cards?: Record<string, unknown>[]; answers: unknown[]; asks?: Record<string, unknown>; refresh: () => void; card: typeof card } = {
   answers: [],
   refresh: () => void refresh('mac1'),
   card,
@@ -233,7 +249,7 @@ function remote(machine: string) {
     if (op === 'answer' || op === 'trust' || op === 'update') driver.answers.push({ op, ...f });
     if (op === 'ask' && driver.asks) return driver.asks;
     if (op === 'list' && driver.cards && machine === 'mac1') {
-      return { machine: { id: machine, name: 'Mac1' }, spaces: [{ id: 's-mooring', name: 'mooring', cwd: '/Users/demo/code/mooring' }], terminals: driver.cards };
+      return { machine: { id: machine, name: 'Mac1' }, spaces: [{ id: 's-mooring', name: 'mooring', cwd: '/Users/demo/code/mooring' }], terminals: driver.cards, ...driver.list };
     }
     switch (op) {
       case 'hello':
@@ -249,6 +265,7 @@ function remote(machine: string) {
               ],
           terminals: PROMO ? promoCards(machine) : cards(machine),
           todos: machine === 'mac1' && !PROMO ? TODOS() : [],
+          ...(machine === 'mac1' && !PROMO && { others: OTHERS(), others_more: 12 }),
         };
       case 'read':
         return { text: SCREEN };

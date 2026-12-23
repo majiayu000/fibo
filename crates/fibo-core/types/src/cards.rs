@@ -111,6 +111,13 @@ pub struct Card {
     /// 额度恢复后接着做, when there is something to tick or say; none from hosts before 12-23.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continue_after: Option<ContinueAfter>,
+    /// The space whose 先不管 covers this terminal, when it is not `space`: a phone that held
+    /// this card can then say why it went.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
+    /// The Agent it was opened to start, while no conversation is known; from hosts since 12-24.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<crate::others::Launch>,
 }
 
 /// 额度恢复后接着做 as a card shows it: the box, and what will happen, what holds it back or

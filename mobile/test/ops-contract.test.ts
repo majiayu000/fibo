@@ -150,6 +150,8 @@ describe('ops_v1.json cross-language contract', () => {
       ['Todo', typesFile, 'Todo'],
       ['ListReply', typesFile, 'ListReply'],
       ['HelloReply', typesFile, 'HelloReply'],
+      ['Other', typesFile, 'Other'],
+      ['Launch', typesFile, 'Launch'],
       ['ContinueAfter', typesFile, 'ContinueAfter'],
       ['AgentChoices', typesFile, 'AgentChoices'],
       ['AgentChoice', typesFile, 'AgentChoice'],

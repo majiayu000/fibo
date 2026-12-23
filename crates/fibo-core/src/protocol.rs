@@ -590,6 +590,10 @@ pub struct RecognitionStatus {
     /// Terminal -> the last command its shell marked finished. Live state, not stored.
     #[serde(default)]
     pub terminal_commands: std::collections::HashMap<String, LastCommand>,
+    /// Terminal -> the Agent it was opened to start, whose command ended with no conversation.
+    /// Live state, not stored.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub terminal_launches: std::collections::HashMap<String, crate::model::EndedStart>,
     /// Terminal -> what its program last reported through OSC 7501, until the program
     /// ends or clears it. Live state, not stored.
     #[serde(default)]
@@ -647,6 +651,7 @@ impl Default for RecognitionStatus {
             terminal_agents: Default::default(),
             terminal_titles: Default::default(),
             terminal_commands: Default::default(),
+            terminal_launches: Default::default(),
             terminal_reports: Default::default(),
             terminal_modes: Default::default(),
             unread_logs: Default::default(),

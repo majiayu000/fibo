@@ -1,10 +1,10 @@
 // Snapshot reading and normalization for `list` and `cards` replies, preserving existing
 // references for unchanged spaces, quiet spaces, todos and agent names.
 import type { Space } from '../ui/spaces';
-import { type CardsReply, patch } from './cards';
+import { type CardsReply, type OthersReply, patch, patchOthers } from './cards';
 import type { Remote } from './client';
 import { deepEqual } from './equal';
-import type { Card, ListedSpace, ListPayload, ListReply, Machine } from './types';
+import type { Card, ListedSpace, ListPayload, ListReply, Machine, Other } from './types';
 
 export type Snapshot = { fields: Partial<Machine>; rev?: number };
 export type ListedCurrent = Pick<Machine, 'spaces' | 'spaceDirs' | 'spaceList' | 'quietSpaces' | 'todos' | 'agentNames'>;
@@ -46,6 +46,7 @@ export function listed(list: ListPayload, name: string, current?: ListedCurrent)
   if (list.todos) {
     out.todos = current?.todos && deepEqual(current.todos, list.todos) ? current.todos : list.todos;
   }
+  if (typeof list.others_more === 'number') out.othersMore = list.others_more;
   if (list.machine) {
     const nextAgents = list.machine.agent_names ?? {};
     out.agentNames = current?.agentNames && deepEqual(current.agentNames, nextAgents) ? current.agentNames : nextAgents;
@@ -58,7 +59,7 @@ export async function readSnapshot(
   r: Remote,
   ops: string[],
   name: string,
-  previous?: { rev: number; cards: Card[] },
+  previous?: { rev: number; cards: Card[]; others?: Other[] },
   current?: ListedCurrent,
 ): Promise<Snapshot | null> {
   if (!ops.includes('cards')) {
@@ -67,18 +68,21 @@ export async function readSnapshot(
     return {
       fields: {
         cards: list.terminals,
+        others: list.others ?? [],
         ...listed({ ...list, spaces: list.spaces ?? [], todos: list.todos ?? [] }, name, current),
       },
     };
   }
-  const reply = await r.request<CardsReply<Card> & ListPayload>('cards', previous ? { since: previous.rev } : {});
+  const reply = await r.request<CardsReply<Card> & OthersReply<Other> & ListPayload>('cards', previous ? { since: previous.rev } : {});
   if (!Number.isSafeInteger(reply.rev) || reply.rev < 1 || (!previous && !Array.isArray(reply.order))) {
     throw new Error('invalid cards response');
   }
   const cards = patch(previous?.cards ?? [], reply);
-  if (!cards) {
+  // From nothing on a whole reply: a host that sends none has none to show.
+  const others = patchOthers(previous?.others ?? [], reply);
+  if (!cards || !others) {
     if (!previous) throw new Error('invalid full cards response');
     return null;
   }
-  return { rev: reply.rev, fields: { cards, ...listed(reply, name, current) } };
+  return { rev: reply.rev, fields: { cards, others, ...listed(reply, name, current) } };
 }

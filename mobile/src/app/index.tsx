@@ -32,6 +32,7 @@ import { chipSpace } from '@/ui/spaces';
 import { FiboTitle } from '@/ui/fibomark';
 import { getDraft, setDraft } from '@/store/draft';
 import { type Arranged, type Item, arrange, connectionLine, foldLabel, namesComputer, pulse, restLabel, shelve } from '@/ui/inbox';
+import { type Shown, chatParams } from '@/ui/others';
 import { TabBar } from '@/ui/tabs';
 import { statusColor } from '@/ui/status';
 import { Swipe, justSwiped } from '@/ui/swipe';
@@ -40,8 +41,8 @@ import { UpdateAsk } from '@/ui/update';
 import { ago, type Theme, useTheme } from '@/ui/theme';
 import { useHold, useSettled } from '@/ui/useHold';
 
-const open = (m: Machine, c: Card) => {
-  if (!justSwiped()) router.push({ pathname: '/chat', params: { machine: m.id, terminal: c.id } });
+const open = (m: Machine, c: Shown) => {
+  if (!justSwiped()) router.push({ pathname: '/chat', params: chatParams(m.id, c) });
 };
 
 /** Long enough for the refresh an answer asks for to come back. */
@@ -64,6 +65,8 @@ function sameHomeMachine(a: Machine, b: Machine): boolean {
     a.link === b.link &&
     a.ops === b.ops &&
     a.cards === b.cards &&
+    a.others === b.others &&
+    a.othersMore === b.othersMore &&
     a.spaces === b.spaces &&
     a.spaceDirs === b.spaceDirs &&
     a.spaceList === b.spaceList &&
@@ -252,6 +255,8 @@ export default function Inbox() {
   const unsent = useOutbox();
   const [showLater, setShowLater] = useState(false);
   const [showDone, setShowDone] = useState(false);
+  const [showEnded, setShowEnded] = useState(false);
+  const [showExternal, setShowExternal] = useState(false);
   // Nothing moves under a finger or a scroll: what changed shows when it lifts or settles.
   const hold = useHold();
   const held = hold.held();
@@ -313,8 +318,10 @@ export default function Inbox() {
         allRunning,
         laterOpen: showLater,
         doneOpen: showDone,
+        endedOpen: showEnded,
+        externalOpen: showExternal,
       }),
-    [loaded, machines, shelf, unsent, view.review, runningOpen, allRunning, showLater, showDone],
+    [loaded, machines, shelf, unsent, view.review, runningOpen, allRunning, showLater, showDone, showEnded, showExternal],
   );
 
   const renderRow = useCallback(
@@ -352,6 +359,7 @@ export default function Inbox() {
         case 'review':
         case 'running':
         case 'behind':
+        case 'ended':
           return <Swiped m={row.item.m} c={row.item.c} t={t} named={named} onSettle={onSettle} />;
         case 'group': {
           let label: string;
@@ -385,6 +393,14 @@ export default function Inbox() {
               label = `${tr('已标记完成')} · ${row.count}`;
               onPress = () => setShowDone((openNow) => !openNow);
               break;
+            case 'ended':
+              label = tr('已结束 · {n}', { n: row.count });
+              onPress = () => setShowEnded((openNow) => !openNow);
+              break;
+            case 'external':
+              label = tr('在别的终端程序里 · {n}', { n: row.count });
+              onPress = () => setShowExternal((openNow) => !openNow);
+              break;
           }
           return (
             <View style={{ backgroundColor: t.bg }}>
@@ -402,6 +418,8 @@ export default function Inbox() {
               <Text style={{ fontSize: 14, color: t.dim }}>{tr('看全部 {n} 个', { n: row.count })}</Text>
             </Pressable>
           );
+        case 'more-ended':
+          return <Text style={[s.emptyText, { color: t.dim, paddingVertical: 12 }]}>{tr('还有 {n} 个更早的，在电脑上看', { n: row.count })}</Text>;
         case 'cached':
           return <Row m={row.item.m} c={row.item.c} named={named} onPress={() => open(row.item.m, row.item.c)} />;
         case 'nothing':

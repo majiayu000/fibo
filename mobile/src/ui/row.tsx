@@ -3,9 +3,10 @@
 // what it is doing (else its Agent) in mono.
 import type { ReactNode } from 'react';
 import { Pressable, type StyleProp, StyleSheet, Text, type TextStyle, View } from 'react-native';
-import type { Card, Machine } from '../remote/hub';
+import type { Machine } from '../remote/hub';
 import { tr } from '../i18n';
 import { cardTitle } from './format';
+import type { Shown } from './others';
 import { rowSaysFull } from './modes';
 import { SpaceMark } from './icons';
 import { TITLE_WEIGHT, mono } from './kit';
@@ -17,7 +18,7 @@ import { ago, useTheme } from './theme';
 export { spaceName };
 
 /** 「在跑 · 12 分钟」. Its own component: the clock redraws this word, not the row. */
-export function RunningWord({ c, color, style }: { c: Card; color: string; style?: StyleProp<TextStyle> }) {
+export function RunningWord({ c, color, style }: { c: Shown; color: string; style?: StyleProp<TextStyle> }) {
   const time = runningFor(c.running_since, useNow());
   return <Text style={[style, { color }]}>{time ? `${stateLine(c)} · ${time}` : stateLine(c)}</Text>;
 }
@@ -35,7 +36,7 @@ export function Row({
   boxed,
 }: {
   m: Machine;
-  c: Card;
+  c: Shown;
   onPress?: () => void;
   /** Under the title instead of the mono line: a command and buttons. */
   children?: ReactNode;
