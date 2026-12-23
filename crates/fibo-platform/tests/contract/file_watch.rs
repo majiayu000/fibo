@@ -251,3 +251,22 @@ fn the_notifier_reports_a_file_as_if_it_changed() {
         is(b, &file)
     });
 }
+
+/// One log that cannot be opened (written by `sudo claude`, say) leaves the others followed.
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_opened_does_not_keep_the_others_from_being_followed() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("fibo-follow-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let (closed, open) = (dir.join("closed"), dir.join("open"));
+    std::fs::write(&closed, "a").unwrap();
+    std::fs::write(&open, "a").unwrap();
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let watch = Watch::start(std::slice::from_ref(&dir), Watch::current_id()).unwrap();
+    let added = watch.follow(&[closed, open.clone()]).unwrap();
+    assert!(added.contains(&open), "{added:?}");
+    drop(watch);
+    std::fs::remove_dir_all(dir).unwrap();
+}

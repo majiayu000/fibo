@@ -77,7 +77,7 @@ fn a_repair_passes_a_closed_folder_and_keeps_what_was_read_there() {
     recover(&mut i, std::slice::from_ref(&root));
     assert_eq!(ids(&i), ["kept", "new"]);
     // An event naming a log in there is passed over too.
-    i.update(Agent::Codex, &closed.join("kept.jsonl"), false)
+    i.update_or_set_aside(Agent::Codex, &closed.join("kept.jsonl"))
         .unwrap();
     recover(&mut i, std::slice::from_ref(&closed));
     assert_eq!(ids(&i), ["kept", "new"]);

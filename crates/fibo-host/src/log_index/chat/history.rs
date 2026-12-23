@@ -14,7 +14,8 @@ impl Index {
                 "SELECT l.cli_id, l.path, s.runtime, l.runtime FROM agent_sessions s
                  JOIN log_files l ON l.path = s.transcript AND l.cli_id = s.cli_session_id
                  JOIN session_content c ON c.path = l.path
-                 WHERE json_extract(c.projection, '$.partial_history')
+                 WHERE CASE WHEN json_valid(c.projection)
+                       THEN json_extract(c.projection, '$.partial_history') END
                    AND NOT EXISTS (
                      SELECT 1 FROM log_backfill b WHERE b.path = l.path AND b.inode = l.inode
                        AND b.origin = json_extract(c.projection, '$.from_offset') AND b.start = 0

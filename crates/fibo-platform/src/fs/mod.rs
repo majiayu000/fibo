@@ -109,6 +109,18 @@ pub fn open_file_id(file: &std::fs::File) -> io::Result<FileId> {
     imp::open_file_id(file)
 }
 
+/// Whether an error means no more files can be opened, by this process or on this machine:
+/// it says nothing about the file being opened.
+pub fn out_of_files(error: &io::Error) -> bool {
+    error.raw_os_error().is_some_and(|code| {
+        if cfg!(windows) {
+            code == 4 // ERROR_TOO_MANY_OPEN_FILES
+        } else {
+            matches!(code, 23 | 24) // ENFILE, EMFILE
+        }
+    })
+}
+
 /// Whether opening `path` would run it, as far as the file itself says: its mode bits on Unix,
 /// its kind on Windows.
 pub fn is_program(path: &Path) -> bool {

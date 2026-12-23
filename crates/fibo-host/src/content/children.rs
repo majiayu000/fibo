@@ -75,7 +75,8 @@ pub fn children(
         "SELECT l.name,l.turn,l.waiting,l.updated,f.cli_id,
             (SELECT MAX(at) FROM session_records WHERE path=l.path AND kind='turn' AND text='Running'),
             CASE WHEN l.turn='Waiting' THEN
-              (SELECT json_extract(projection,'$.waiting_episode') FROM session_content WHERE path=l.path)
+              (SELECT json_extract(projection,'$.waiting_episode') FROM session_content
+                WHERE path=l.path AND json_valid(projection))
             END
          FROM subagent_links l JOIN log_files f ON f.path=l.path
          WHERE l.parent=?1 AND l.updated>=?2 AND f.runtime=?3

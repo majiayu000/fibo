@@ -9,7 +9,7 @@ use fibo_core::content::Source;
 use rusqlite::{Transaction, TransactionBehavior};
 
 use super::{
-    deletion::{self, indexed_inode, regular_file},
+    deletion::{indexed_inode, regular_file},
     *,
 };
 
@@ -74,7 +74,10 @@ impl Index {
         let held = self.read_held()?;
         Ok(match held.entries.get(path) {
             Some(e) => e.parser.waits_on_child(),
-            None => crate::content::load(&self.db, path)?.waits_on_child(),
+            None => match crate::content::load(&self.db, path) {
+                Err(e) if crate::content::damaged(&e) => false,
+                parser => parser?.waits_on_child(),
+            },
         })
     }
     /// Applies a live signal that has no transcript offset; its source is the arrival time.
@@ -128,7 +131,14 @@ impl Index {
         if indexed_inode(&self.db, runtime, cli_id, path)?.is_none() {
             return Ok(false);
         }
-        let mut parser = crate::content::load(&self.db, path)?;
+        let mut parser = match crate::content::load(&self.db, path) {
+            // Saved over an empty card, the signal would pass for the whole conversation.
+            Err(e) if crate::content::damaged(&e) => {
+                held.rebuild(path, &e);
+                return Ok(false);
+            }
+            parser => parser?,
+        };
         if !apply(&mut parser, fibo_core::content::now(), source)? {
             return Ok(false);
         }
@@ -214,11 +224,12 @@ impl Index {
         let result = self.flush_unlocked(&mut held);
         self.finish(&mut held, result)
     }
-    /// How long until an unflushed entry is due; `None` when nothing waits, so an idle
-    /// subscriber keeps blocking on events alone.
+    /// How long until an unflushed entry or a log set aside is due; `None` when nothing
+    /// waits, so an idle subscriber keeps blocking on events alone.
     pub fn flush_due(&self) -> Option<Duration> {
-        let oldest = self.gate.read().ok()?.oldest_dirty()?;
-        Some(FLUSH_AFTER.saturating_sub(oldest.elapsed()))
+        let held = self.gate.read().ok()?;
+        let flush = (held.oldest_dirty()).map(|at| FLUSH_AFTER.saturating_sub(at.elapsed()));
+        flush.into_iter().chain(held.retry_in()).min()
     }
     fn flush_unlocked(&mut self, held: &mut Held) -> io::Result<()> {
         let mut flushed = Vec::new();
@@ -290,7 +301,11 @@ impl Index {
                         let key = path.to_string_lossy();
                         let upd = if held.writes.changed_since(key.as_ref(), since) {
                             let fresh = held.entries.get(key.as_ref()).cloned();
-                            self.prepare_update_from(fresh, runtime, &path, true, true)?
+                            let read = self.prepare_update_from(fresh, runtime, &path, true, true);
+                            match held.or_set_aside(&path, read)? {
+                                Some(upd) => upd,
+                                None => continue,
+                            }
                         } else {
                             *upd
                         };
@@ -343,12 +358,8 @@ impl Index {
         }
         let key = path.to_string_lossy().into_owned();
         // Confirm that the log root is available before interpreting an absent file.
-        let meta = match regular_file(path) {
-            Err(e) if deletion::unreadable(path, &e) => return Ok(PreparedUpdate::Noop(None)),
-            meta => meta?,
-        };
-        let Some(meta) = meta else {
-            if self.can_confirm_absence(path)? {
+        let Some(meta) = regular_file(path)? else {
+            if self.can_confirm_absence(path) {
                 return Ok(PreparedUpdate::Delete { key });
             }
             return Ok(PreparedUpdate::Noop(None));
@@ -369,20 +380,34 @@ impl Index {
                 cursor.is_some()
             };
         let id = fibo_platform::fs::file_id(path, &meta)?;
+        // Checked before anything is written: this log's row could not hold them.
+        for part in [id.device, id.inode] {
+            i64::try_from(part).map_err(err)?;
+        }
         let modified = meta.modified()?.duration_since(UNIX_EPOCH).map_err(err)?;
         let updated = modified.as_secs();
         let modified_nanos = modified.subsec_nanos();
         // The saved state is read once: whether it is current decides both the early return
         // and whether reading continues from it. A held entry was saved under these rules.
+        let mut damaged = false;
         let stored = match stored {
             Some(p) => p,
-            None => crate::content::load(&self.db, &key)?,
+            None => match crate::content::load(&self.db, &key) {
+                Err(e) if crate::content::damaged(&e) => {
+                    log::warn!("库里这段对话的卡片坏了，从日志重算 {key}：{e}");
+                    damaged = true;
+                    crate::content::Parser::default()
+                }
+                parser => parser?,
+            },
         };
         // Rules 21 only recover a question missing from the saved projection. The
         // previously indexed message rows, generation and file cursor are still valid.
         let refresh_initial_ask = (stored.rules, crate::content::RULES) == (20, 21);
         let seeded = stored.rules == crate::content::RULES || refresh_initial_ask;
-        let refresh_recent = (!seeded || refresh_initial_ask) && self.recent(updated);
+        // A damaged row is read back whole however old its log is: nothing else would.
+        let recent = damaged || self.recent(updated);
+        let refresh_recent = (!seeded || refresh_initial_ask) && recent;
         let known = cursor.as_ref().is_some_and(|c| c.identity.is_some());
         // At the same length, a changed modification time cannot be an append: it is a
         // rewrite, unless every byte is what was read (`touch`).
@@ -425,16 +450,7 @@ impl Index {
             hook(path);
         }
         self.counts.opens += 1;
-        let mut file = match File::open(path) {
-            Ok(f) => f,
-            // One log this user cannot read (written by `sudo claude`, say) is skipped;
-            // failing here would stop every other session from updating.
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-                log::warn!("跳过读不了的对话记录 {}：{e}", path.display());
-                return Ok(PreparedUpdate::Noop(None));
-            }
-            Err(e) => return Err(e),
-        };
+        let mut file = File::open(path)?;
         if fibo_platform::fs::open_file_id(&file)? != id {
             return Err(io::Error::other(
                 "log rotated while opening; cursor not advanced",
@@ -464,7 +480,6 @@ impl Index {
             // Recent files get one cached prefix search: 64 KiB steps, at most 384 KiB.
             // Real Codex developer/environment records often push the first user past 128 KiB.
             // Old files retain the cheap identity-only 16 KiB read.
-            let recent = self.recent(updated);
             let budget = meta.len().min(if recent { 384 * 1024 } else { 16 * 1024 });
             // Where the body read below begins: a line of the prefix before it is read only here.
             let body_from = if recent {
@@ -616,7 +631,7 @@ impl Index {
         if let Some(previous) = &previous {
             initial_tail::keep_hook_background(previous, &mut parser.card);
         }
-        if self.recent(updated) {
+        if recent {
             if let Some(q) = c
                 .identity
                 .as_ref()
@@ -756,7 +771,14 @@ pub(super) fn refresh_parent(
             None
         }
     } else {
-        let mut owner = crate::content::load(db, &t.path)?;
+        let mut owner = match crate::content::load(db, &t.path) {
+            // The child's log is fine: its write goes on, and the parent is read again.
+            Err(e) if crate::content::damaged(&e) => {
+                held.rebuild(&t.path, &e);
+                return Ok(None);
+            }
+            owner => owner?,
+        };
         let kids = crate::content::children(db, runtime, parent, now, &owner)?;
         owner.children(&kids, now, source);
         crate::content::save(db, &t.path, &owner)?;

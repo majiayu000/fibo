@@ -329,8 +329,10 @@ impl Vnodes {
                 .open(path)
             {
                 Ok(file) => file,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e),
+                Err(e) if crate::fs::out_of_files(&e) => return Err(e),
+                // Gone, or not to be opened: FSEvents still reports its folder, and the
+                // other logs are followed.
+                Err(_) => continue,
             };
             let change = vnode_event(
                 file.as_raw_fd() as usize,

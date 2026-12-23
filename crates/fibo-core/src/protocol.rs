@@ -617,6 +617,10 @@ pub struct RecognitionStatus {
     /// status rules then fall back to logs, hooks and the screen.
     #[serde(default)]
     pub official: std::collections::BTreeMap<String, String>,
+    /// Conversation log -> why it cannot be read now. What is shown of it is what was read
+    /// before; the host tries it again. Live state, not stored.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub unread_logs: std::collections::BTreeMap<String, String>,
     /// Phones on a relay. Live state, not stored.
     #[serde(default)]
     pub remote: RemoteStatus,
@@ -637,6 +641,7 @@ impl Default for RecognitionStatus {
             terminal_commands: Default::default(),
             terminal_reports: Default::default(),
             terminal_modes: Default::default(),
+            unread_logs: Default::default(),
             workspace_revision: 0,
             host_state_interrupted: false,
             failed_workers: Default::default(),

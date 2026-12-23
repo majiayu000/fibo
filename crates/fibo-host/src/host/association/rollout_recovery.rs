@@ -133,7 +133,7 @@ fn read_logs(
         if index.runtime(&path) != Some(runtime) {
             continue;
         }
-        if let Some(t) = index.update(runtime, &path, true)? {
+        if let Some(t) = index.update_or_set_aside(runtime, &path)? {
             index.backfill_for_association(&t)?;
             recovered.push(t);
         }

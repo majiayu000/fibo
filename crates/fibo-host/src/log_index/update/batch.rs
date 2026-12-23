@@ -140,7 +140,13 @@ impl Index {
             e.dirty.get_or_insert_with(Instant::now);
             held.writes.record(&sub.key);
         } else {
-            let mut parser = crate::content::load(&self.db, &sub.key)?;
+            let mut parser = match crate::content::load(&self.db, &sub.key) {
+                Err(e) if crate::content::damaged(&e) => {
+                    held.rebuild(&sub.key, &e);
+                    return Ok(None);
+                }
+                parser => parser?,
+            };
             let before = parser.card.subagents.clone();
             parser.card.keep_subagents(sub.all);
             if parser.card.subagents == before {
@@ -353,7 +359,13 @@ impl Index {
                 }
                 let key = path.to_string_lossy();
                 let (since, entry) = self.read_held()?.snapshot(key.as_ref());
-                let upd = self.prepare_update_from(entry, runtime, &path, true, true)?;
+                if self.waits(&path)? {
+                    continue;
+                }
+                let read = self.prepare_update_from(entry, runtime, &path, true, true);
+                let Some(upd) = self.or_set_aside(&path, read)? else {
+                    continue;
+                };
                 items.push(PreparedItem::Update {
                     path,
                     runtime,
