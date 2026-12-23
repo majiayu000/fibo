@@ -135,7 +135,7 @@ impl Workbench {
         }
         // Only fields that say something: no evidence yet is not news, and the guessed
         // next step was the same few template lines for every session.
-        let done = done_items(&card.evidence, &session.cwd);
+        let done = done_items(&card, &session.cwd);
         let mut facts = div()
             .flex()
             .flex_col()
@@ -233,7 +233,7 @@ impl Workbench {
                                     .child(t!("留下的证据")),
                             )
                             .child(div().flex_1())
-                            .child(t!("最近 {len} 条", len = card.evidence.len())),
+                            .child(t!("留着 {len} 条", len = card.evidence.len())),
                     )
                     .child(bar)
                     .child(

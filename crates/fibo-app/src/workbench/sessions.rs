@@ -291,14 +291,15 @@ pub(super) fn evidence_tally(evidence: &[fibo_core::content::Evidence]) -> (usiz
         count(&|e| e.kind == "error"),
     )
 }
-/// 做成了: confirmed receipts, newest first, at most four. A file reads as its path
+/// 做成了: what this turn's receipts prove, newest first, at most four. A file reads as its path
 /// inside the session's directory, once, with how many times it changed.
 pub(super) fn done_items(
-    evidence: &[fibo_core::content::Evidence],
+    card: &fibo_core::content::Content,
     cwd: &str,
 ) -> Vec<(String, usize, bool)> {
     let mut items: Vec<(String, usize, bool)> = Vec::new();
-    for e in evidence.iter().rev().filter(|e| e.exit_code == Some(0)) {
+    for proof in card.proofs() {
+        let e = proof.record;
         let (text, file) = match e.kind.as_str() {
             "file" => {
                 let path = e.summary.trim_start_matches(not_ui!("文件修改："));
@@ -309,8 +310,7 @@ pub(super) fn done_items(
                     .filter(|p| !p.is_empty());
                 (inside.unwrap_or(path).to_owned(), true)
             }
-            "test" | "commit" => (fibo_core::content::short(&e.summary, 180), false),
-            _ => continue,
+            _ => (proof.say(fibo_core::content::short(&e.summary, 180)), false),
         };
         match items.iter().position(|(t, _, _)| *t == text) {
             Some(i) => items[i].1 += 1,

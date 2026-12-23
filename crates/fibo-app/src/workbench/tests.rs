@@ -674,14 +674,25 @@ fn here_card_counts_receipts_and_merges_changed_files() {
         fact("approval", "等你允许", None),
     ];
     assert_eq!(sessions::evidence_tally(&evidence), (1, 3, 1));
+    let mut card = fibo_core::content::Content {
+        evidence,
+        ..Default::default()
+    };
     assert_eq!(
-        sessions::done_items(&evidence, "/repo"),
+        sessions::done_items(&card, "/repo"),
         vec![
             ("/elsewhere/b.rs".to_owned(), 1, true),
             ("src/a.rs".to_owned(), 2, true),
             ("cargo test：ok".to_owned(), 1, false),
         ]
     );
+    card.touch("/repo/src/a.rs", 1, 1, 0);
+    assert_eq!(
+        sessions::done_items(&card, "/repo")[2].0,
+        "cargo test：ok，之后又改过"
+    );
+    card.turn_started = 5;
+    assert!(sessions::done_items(&card, "/repo").is_empty());
 }
 
 /// The empty tab's 「运行 Claude Code」 and the right-click 新会话 list pick an Agent with no

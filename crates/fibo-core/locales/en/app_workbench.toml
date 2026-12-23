@@ -108,7 +108,7 @@
 "追加 {more}" = "Then: {more}"
 "改了 {times} 次" = "edited {times} {times|time|times}"
 "留下的证据" = "Evidence left"
-"最近 {len} 条" = "Last {len}"
+"留着 {len} 条" = "{len} kept"
 "命令成功" = "Commands ok"
 "改文件" = "Files edited"
 "失败" = "Failed"

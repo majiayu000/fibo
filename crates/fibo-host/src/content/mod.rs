@@ -460,16 +460,13 @@ impl Parser {
         self.card.updated = self.card.updated.max(at);
     }
     fn fact(&mut self, kind: &str, summary: String, code: Option<i32>, at: u64, source: &Source) {
-        self.card.evidence.push(Evidence {
+        self.card.keep_evidence(Evidence {
             kind: kind.into(),
             summary: short(&summary, 400),
             exit_code: code,
             at,
             source: source.clone(),
         });
-        if self.card.evidence.len() > 16 {
-            self.card.evidence.remove(0);
-        }
     }
     pub fn add(&mut self, runtime: Agent, line: &[u8], source: Source) {
         let before = self.card.turn;
