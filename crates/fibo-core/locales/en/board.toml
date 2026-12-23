@@ -262,6 +262,8 @@
 "把这段话发给它？" = "Send this to the session?"
 "它正在干活，这段话会排在手头这一步后面。" = "It is working. This will be queued behind the current step."
 "正在发送…" = "Sending…"
+"「再确认一次」只问那一次的结果，不会发第二遍。" = "\"Check again\" asks about that one send. It never sends twice."
+"上次发送超过一天，已经查不到结果。它可能收到过，先打开会话核对" = "The last send was over a day ago, so its outcome can no longer be checked. It may have arrived: open the session and look first"
 
 # AgentControl::Say and the reply box in 逐个验收
 "没有要发送的文字" = "There is no text to send"

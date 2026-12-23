@@ -5,8 +5,11 @@
 #   cargo build -p fibo-host -p fibo-app --features fibo-app/visual-test
 # Prints PASS, what the other machine recorded, and saves the board to $R/shots.
 # MOORING_FIXTURE_PR=1 also checks that only the other machine's fake gh runs.
+# MOORING_FIXTURE_LIMIT=1 instead stops that turn on its usage limit, and checks 额度恢复后接着做
+# and 交给另一家 from its card. MOORING_EVIDENCE_BIN runs another build's programs (a before picture).
 set -u
 REPO=$(cd "$(dirname "$0")/.." && pwd)
+BIN=${MOORING_EVIDENCE_BIN:-$REPO/target/debug}
 R=${MOORING_EVIDENCE_TMP:-/private/tmp/mooring-rb}
 rm -rf $R; mkdir -p $R/home/.config/fibo $R/claude $R/shots $R/bin $R/farhome/.codex/sessions $R/farhome/.claude/projects
 mkdir -m 700 $R/far $R/rt
@@ -31,7 +34,7 @@ fi
 exec /bin/sh -c "$*"
 SH
 chmod +x $R/bin/ssh
-printf '#!/bin/sh\nexec %s/target/debug/fibo "$@" --runtime %s/far\n' "$REPO" "$R" > $R/far-fibo; chmod +x $R/far-fibo
+printf '#!/bin/sh\nexec %s/fibo "$@" --runtime %s/far\n' "$BIN" "$R" > $R/far-fibo; chmod +x $R/far-fibo
 # The PR fixture checks one connection. Otherwise reach that same workspace twice.
 if [ "${MOORING_FIXTURE_PR:-}" = 1 ]; then
   printf '[{"host":"far","path":"%s/far-fibo"}]' "$R" > "$R/home/.config/fibo/machines.json"
@@ -63,10 +66,10 @@ SH
   far_path="$R/far-bin:$far_path"
 fi
 env -i PATH="$far_path" HOME=$R/farhome CODEX_HOME=$R/farhome/.codex CLAUDE_CONFIG_DIR=$R/farhome/.claude LANG=en_US.UTF-8 \
-  $REPO/target/debug/fibo serve --runtime $R/far > $R/far.log 2>&1 &
+  $BIN/fibo serve --runtime $R/far > $R/far.log 2>&1 &
 FAR=$!
 python3 -I - "$R" "$project" <<'PY'
-import json, socket, struct, sys, time
+import json, os, socket, struct, sys, time
 R = sys.argv[1]; SOCK = R + '/far/workbench.sock'
 project = sys.argv[2]
 def read(s, n):
@@ -88,6 +91,12 @@ records = [(now - 600, 'session_meta', {'id': 'far-codex', 'cwd': project, 'sour
            (now - 600, 'event_msg', {'type': 'user_message', 'message': '整理远程看板的验收清单'}),
            (now - 600, 'event_msg', {'type': 'task_started', 'turn_id': 'far-turn'}),
            (now - 60, 'event_msg', {'type': 'task_complete', 'last_agent_message': '清单已整理好，请核对。'})]
+if os.environ.get('MOORING_FIXTURE_LIMIT') == '1':
+    # Codex names the moment in the machine's own zone, to the minute.
+    renews = time.strftime('%b %dth, %Y %I:%M %p', time.localtime(now + 7200))
+    records[-1] = (now - 60, 'event_msg', {'type': 'task_complete', 'turn_id': 'far-turn', 'last_agent_message': None, 'error': {
+        'message': 'You\u2019ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at ' + renews + '.',
+        'codex_error_info': 'usage_limit_exceeded'}})
 open(log, 'w').write(''.join(json.dumps({'timestamp': at, 'type': t, 'payload': p}, ensure_ascii=False) + '\n' for at, t, p in records))
 print(list(rpc({'Edit': {'edit': {'AddSpace': {'id': 's', 'name': 'far', 'cwd': project}}}})))
 print(list(rpc({'Edit': {'edit': {'AddSpace': {'id': 'empty', 'name': 'empty', 'cwd': ''}}}})))
@@ -105,12 +114,12 @@ change = {'Notifications': {'seen': seen, 'value': True}}
 assert 'Workspace' in rpc({'Edit': {'edit': {'SetSetting': change}}})
 PY
 PATH=$R/bin:$PATH HOME=$R/home CLAUDE_CONFIG_DIR=$R/claude CODEX_HOME=$R/home/.codex MOORING_REMOTE_BOARD_EVIDENCE=1 \
-  perl -e 'alarm 120; exec @ARGV' $REPO/target/debug/fibo-app --runtime $R/rt --visual-evidence $R/shots > $R/app.log 2>&1
+  perl -e 'alarm 120; exec @ARGV' $BIN/fibo-app --runtime $R/rt --visual-evidence $R/shots > $R/app.log 2>&1
 app_exit=$?
 echo "app exit $app_exit"
 grep -E "PASS|panicked|assert" -A2 $R/app.log | head
 python3 -I - "$R" <<'PY'
-import json, socket, struct, sys
+import json, os, socket, struct, sys
 R = sys.argv[1]
 def read(s, n):
     b = b''
@@ -123,6 +132,12 @@ def recv(s): return json.loads(read(s, struct.unpack('>I', read(s, 4))[0])[1:])
 with socket.socket(socket.AF_UNIX) as s:
     s.settimeout(10); s.connect(R + '/far/workbench.sock'); send(s, {'Hello': {'major': 3}}); recv(s)
     send(s, 'Workspace'); w = recv(s)['Workspace']
+if os.environ.get('MOORING_FIXTURE_LIMIT') == '1':
+    # Ticked on the other machine's own host, for the turn the card showed.
+    ticked = w['scheduled'][w['agent_sessions'][0]['id']]
+    print('far scheduled:', ticked)
+    assert ticked['work']['Continue']['terminal'] == 'far', ticked
+    sys.exit()
 print('far outcome:', [x['outcome'] for x in w['agent_sessions']])
 print('far terminals:', [(t['id'], t['state']) for t in w['terminals']])
 print('far tabs:', [t['id'] for t in w['tabs']])

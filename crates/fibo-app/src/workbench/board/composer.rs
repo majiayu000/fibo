@@ -137,7 +137,7 @@ impl Workbench {
         }
         if self.overview.was_shown && !self.nav.overview() {
             self.tasks.picking = None;
-            self.overview.ci.leave();
+            self.leave_ci_fix(cx);
         }
         self.overview.was_shown = self.nav.overview();
     }
