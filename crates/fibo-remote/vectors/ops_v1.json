@@ -8,7 +8,8 @@
     "agentcontrol",
     "toolslast",
     "openimages",
-    "openworktree"
+    "openworktree",
+    "senddraft"
   ],
   "fields": {
     "AgentChoice": [
@@ -44,6 +45,7 @@
       "agent_name",
       "approval",
       "branch",
+      "choice_notes",
       "column",
       "continue_after",
       "controls",
@@ -56,6 +58,7 @@
       "outcome",
       "outcome_seen",
       "outcome_version",
+      "own_answer",
       "permission",
       "permission_full",
       "phase",
@@ -108,6 +111,9 @@
       "minutes",
       "resets_at",
       "used"
+    ],
+    "SendReply": [
+      "draft"
     ],
     "Subagent": [
       "ended",
@@ -208,7 +214,8 @@
     "file",
     "transcribe",
     "agents",
-    "continueafter"
+    "continueafter",
+    "senddraft"
   ],
   "phases": [
     "working",
@@ -304,6 +311,10 @@
       "agent_name": "Claude Code",
       "approval": "Allow running cargo test?",
       "branch": "feat/contract",
+      "choice_notes": [
+        "Straight into main",
+        ""
+      ],
       "column": "needs",
       "continue_after": {
         "line": "约 15:01 接着做",
@@ -325,6 +336,7 @@
       "outcome": "open",
       "outcome_seen": "Open",
       "outcome_version": "ver-42",
+      "own_answer": true,
       "permission": "default",
       "permission_full": false,
       "phase": "waiting",
@@ -471,7 +483,8 @@
         "file",
         "transcribe",
         "agents",
-        "continueafter"
+        "continueafter",
+        "senddraft"
       ],
       "os": "macos",
       "relay_migration": "mig-1",
@@ -511,6 +524,10 @@
           "agent_name": "Claude Code",
           "approval": "Allow running cargo test?",
           "branch": "feat/contract",
+          "choice_notes": [
+            "Straight into main",
+            ""
+          ],
           "column": "needs",
           "continue_after": {
             "line": "约 15:01 接着做",
@@ -532,6 +549,7 @@
           "outcome": "open",
           "outcome_seen": "Open",
           "outcome_version": "ver-42",
+          "own_answer": true,
           "permission": "default",
           "permission_full": false,
           "phase": "waiting",
@@ -641,6 +659,9 @@
           ]
         }
       ]
+    },
+    "send_held": {
+      "draft": "half a sentence"
     },
     "todo": {
       "acceptance": [

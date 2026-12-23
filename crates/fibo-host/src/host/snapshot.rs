@@ -162,6 +162,7 @@ impl Host {
             c.permission_prompt = seen.blocks_chat_input() && c.approval.is_empty();
             c.plan_menu = crate::screen_plan::auto_or_manual(seen);
             c.question_open = seen.open_question();
+            c.own_answer = wait::own::takes_own_answer(s.runtime, seen);
             if let Some(t) = &s.terminal {
                 self.withdraw_plan_approval(t, seen, c);
                 self.overlay_http_ask(t, c);
@@ -170,6 +171,7 @@ impl Host {
             match seen.question() {
                 Some(question) if c.turn != fibo_core::content::Turn::Waiting => {
                     c.turn = fibo_core::content::Turn::Waiting;
+                    c.choice_notes = Default::default();
                     c.waiting = format!("{question}（画面上的提示）");
                     // The episode the log or a hook will record for this same dialog.
                     c.begin_wait();
@@ -201,8 +203,7 @@ impl Host {
                         .content
                         .get(&s.id)
                         .map_or(question, |log| wait::choice_title(log, question, &labels));
-                    c.waiting = original.to_owned();
-                    c.choices = labels;
+                    c.show_choices(question, original.to_owned(), labels);
                 } else if crate::screen_plan::is_plan(seen) {
                     c.waiting = seen.plan.as_deref().unwrap_or(question).to_owned();
                     c.choices.clear();

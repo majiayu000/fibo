@@ -22,6 +22,8 @@ export type WaitView = {
   queued?: boolean;
   /** The composer answers the displayed question and must never queue its text as chat. */
   question?: boolean;
+  /** So does it here, beside options that a number key answers (Claude's own-answer row). */
+  own?: boolean;
 };
 
 /**
@@ -45,6 +47,18 @@ const COMPUTER: [RegExp, string][] = [
   [/^MCP 请求在浏览器中完成/, tk('要在电脑的浏览器里完成，手机上做不了')],
   [/^MCP 表单等待填写/, tk('这个表单要在电脑上填，手机上还填不了')],
 ];
+
+/** `waitView` with what else the card says of the question: its options' notes, its own row. */
+export function cardWait(card: Pick<Card, 'choice_notes' | 'own_answer'> | undefined, waiting: string | null | undefined, waitKind?: WaitKind | null): WaitView | null {
+  const view = waitView(waiting, waitKind);
+  if (!view?.options.length || (waitKind !== 'choices' && waitKind !== 'question')) return view;
+  const notes = card?.choice_notes ?? [];
+  const options = view.options.map((o) => {
+    const note = notes[Number(o.key) - 1];
+    return note ? { ...o, note } : o;
+  });
+  return { ...view, options, ...(card?.own_answer && waitKind === 'choices' ? { own: true } : {}) };
+}
 
 export function waitView(waiting: string | null | undefined, waitKind?: WaitKind | null): WaitView | null {
   if (!waiting) return null;
@@ -103,7 +117,7 @@ export function sendBlocked(
   waitKind?: WaitKind | null,
 ): string {
   if (!view || view.computer) return '';
-  if (view.queued || view.question) return '';
+  if (view.queued || view.question || view.own) return '';
   if (waitKind === 'free_input' || (!waitKind && waiting && FREE.test(waiting))) return '';
   if (again && !view.options.length) return '';
   return view.options.length
@@ -123,7 +137,7 @@ export function stillBlocks(
 ): boolean {
   // Only a deliberate tap can send alongside a follow-up. Never turn an
   // offline message into an answer or flush the outbox over a question.
-  return approval || !!view?.queued || !!view?.question || !!sendBlocked(view, waiting, false, waitKind);
+  return approval || !!view?.queued || !!view?.question || !!view?.own || !!sendBlocked(view, waiting, false, waitKind);
 }
 
 /**

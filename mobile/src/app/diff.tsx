@@ -5,7 +5,8 @@
 import { useIsFocused, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, type ListRenderItemInfo, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { oops, sendToConversation } from '@/actions';
+import { oops } from '@/actions';
+import { sendToConversation } from '@/remote/sendMessage';
 import { type HubState, NOT_YET, type Phase, remote, supports } from '@/remote/hub';
 import { shallowEqual, useHubSelector } from '@/remote/selectors';
 import { type ReviewFile, useReviewed } from '@/store/reviewed';
@@ -189,8 +190,9 @@ function DiffDetail({ machine, terminal, cwd, target }: DiffRoute & { target: Di
     const started = visit.current;
     if (!started || !terminal || !diff || !transition(from, 'sending')) return;
     try {
-      await sendToConversation(machine, { id: terminal, session: diff.session }, text);
-      setSent(text);
+      const held = await sendToConversation(machine, { id: terminal, session: diff.session }, text);
+      if (!held) setSent(text);
+      else if (visit.current === started) oops(tr('没发出去：电脑的输入框里有没发的字。这条在对话的「未发送」里，可以在那里选择一起发'));
     } catch (e) {
       if (visit.current === started) oops((e as Error).message);
     } finally {

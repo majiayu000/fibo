@@ -102,6 +102,16 @@ export type Card = {
   subagents?: Subagent[];
   /** 额度恢复后接着做, when there is something to tick or say; absent from hosts before 12-23. */
   continue_after?: ContinueAfter | null;
+  /** What the Agent wrote under each numbered option of `waiting`, in order, '' for none;
+   *  absent from hosts before 12-24. */
+  choice_notes?: string[];
+  /** Beside its options, the question takes your own words (`keys` with `answer`). */
+  own_answer?: boolean;
+};
+
+/** What `send` answers: `draft`, the words that held the message back, only when it was. */
+export type SendReply = {
+  draft?: string;
 };
 
 /** The computer decides whether it may be ticked and says every word of it. */

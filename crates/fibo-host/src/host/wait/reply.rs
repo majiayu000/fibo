@@ -4,7 +4,7 @@ use super::*;
 use crate::screen_lines::follow_up::Question;
 use fibo_core::terminal::libghostty_vt::terminal::Mode;
 
-fn not_submitted() -> io::Error {
+pub(super) fn not_submitted() -> io::Error {
     io::Error::other(t!("文字已粘贴，无法确认仍在原题，未按回车，请检查终端"))
 }
 
@@ -26,6 +26,10 @@ pub(in crate::host) fn reply(
         .get(&id)
         .cloned()
         .ok_or_else(changed)?;
+    let agent = client::agent_control::session(&lock(shared)?.workspace, &id, &target)?.runtime;
+    if crate::agents::adapter(agent).own_answer_row() {
+        return own::reply(shared, id, agent, target, instance, answer, terminal);
+    }
     let input = lock(&terminal)?.input.clone();
     let _message = input.begin_message()?;
     let weak = Arc::downgrade(shared);

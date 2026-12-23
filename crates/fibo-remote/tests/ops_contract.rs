@@ -5,7 +5,9 @@ use fibo_remote::{
     asks::{TrustAsk, UpdateAsk},
     cards::{AgentControls, ContinueAfter, Todo, TodoNote, WaitKind},
     ops::{is_capability, is_rpc_op, CAPABILITIES, OPS},
-    protocol::{AgentChoice, AgentChoices, Card, Hello, List, Machine, Phase, Space, VERSION},
+    protocol::{
+        AgentChoice, AgentChoices, Card, Hello, List, Machine, Phase, Sent, Space, VERSION,
+    },
     role::Role,
     subagent::{Subagent, Workflow, WorkflowStep},
     usage::{AgentQuota, QuotaWindow, Quotas},
@@ -141,6 +143,8 @@ fn sample_card() -> Card {
             ticked: Some(true),
             line: Some("约 15:01 接着做".into()),
         }),
+        choice_notes: vec!["Straight into main".into(), String::new()],
+        own_answer: true,
     }
 }
 
@@ -236,6 +240,12 @@ fn sample_hello_reply() -> Hello {
     }
 }
 
+fn sample_held_reply() -> Sent {
+    Sent {
+        draft: Some("half a sentence".into()),
+    }
+}
+
 fn build_contract() -> Value {
     let rpc_ops: Vec<&str> = OPS.iter().copied().filter(|op| is_rpc_op(op)).collect();
     let card = sample_card();
@@ -258,6 +268,7 @@ fn build_contract() -> Value {
     let hello = sample_hello_reply();
     let hello_val = serde_json::to_value(&hello).unwrap();
     let choices_val = serde_json::to_value(sample_agent_choices()).unwrap();
+    let held_val = serde_json::to_value(sample_held_reply()).unwrap();
 
     let wait_kinds = [
         WaitKind::Browser,
@@ -288,6 +299,7 @@ fn build_contract() -> Value {
         "ContinueAfter": keys_of(&card_val["continue_after"]),
         "AgentChoices": keys_of(&choices_val),
         "AgentChoice": keys_of(&choices_val["agents"][0]),
+        "SendReply": keys_of(&held_val),
     });
 
     json!({
@@ -307,6 +319,7 @@ fn build_contract() -> Value {
             "list_reply": list_val,
             "hello_reply": hello_val,
             "agent_choices": choices_val,
+            "send_held": held_val,
         }
     })
 }

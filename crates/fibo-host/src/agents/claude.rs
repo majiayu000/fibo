@@ -67,6 +67,9 @@ impl Adapter for Claude {
             spinner || l.contains("esc to interrupt")
         }))
     }
+    fn own_answer_row(&self) -> bool {
+        true
+    }
     fn screen_rules(&self) -> &'static str {
         include_str!("screen/claude.json")
     }

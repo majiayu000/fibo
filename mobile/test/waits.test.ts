@@ -4,7 +4,7 @@
 // phone could not read left 「等你回答」 and Esc, and the conversation stuck).
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { sendBlocked, stillBlocks, waitView, longWait, starting } from '../src/ui/waits';
+import { cardWait, sendBlocked, stillBlocks, waitView, longWait, starting } from '../src/ui/waits';
 
 test('a numbered question offers only the choices that were actually reported', () => {
   const asked = waitView('【Color】Pick one color?\n1. red\n2. green\n3. blue');
@@ -204,4 +204,19 @@ test('an expanded Codex question offers the reported choices and a scoped text r
     expect(sendBlocked(view, waiting, false, 'question')).toBe('');
     expect(stillBlocks(false, view, waiting, 'question')).toBe(true);
   }
+});
+
+test('each option carries what the Agent wrote under it, and an own answer only where there is a row for it', () => {
+  const asked = 'Which color?\n1. red\n2. green';
+  const view = cardWait({ choice_notes: ['', 'Calm'], own_answer: true }, asked, 'choices')!;
+  expect(view.options).toEqual([{ key: '1', label: 'red' }, { key: '2', label: 'green', note: 'Calm' }]);
+  expect(view.own).toBe(true);
+  // The composer answers it, so words are let through; a queued message never is.
+  expect(sendBlocked(view, asked, false, 'choices')).toBe('');
+  expect(stillBlocks(false, view, asked, 'choices')).toBe(true);
+  // An older computer says neither: as before.
+  const old = cardWait({}, asked, 'choices')!;
+  expect(old).toEqual(waitView(asked, 'choices')!);
+  expect(sendBlocked(old, asked, false, 'choices')).not.toBe('');
+  expect(cardWait({ choice_notes: ['x'], own_answer: true }, 'Proceed?', 'plan')!.own).toBeUndefined();
 });

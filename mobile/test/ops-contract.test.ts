@@ -19,6 +19,7 @@ import type {
   Phase,
   QuotaReport,
   QuotaWindow,
+  SendReply,
   Subagent,
   Todo,
   WaitKind,
@@ -45,6 +46,7 @@ type OpsVector = {
     list_reply: ListReply;
     hello_reply: HelloReply;
     agent_choices: AgentChoices;
+    send_held: SendReply;
   };
 };
 
@@ -153,6 +155,7 @@ describe('ops_v1.json cross-language contract', () => {
       ['ContinueAfter', typesFile, 'ContinueAfter'],
       ['AgentChoices', typesFile, 'AgentChoices'],
       ['AgentChoice', typesFile, 'AgentChoice'],
+      ['SendReply', typesFile, 'SendReply'],
       ['QuotaReport', typesFile, 'QuotaReport'],
       ['AgentQuota', typesFile, 'AgentQuota'],
       ['QuotaWindow', typesFile, 'QuotaWindow'],
@@ -193,6 +196,8 @@ describe('ops_v1.json cross-language contract', () => {
     expect(windowQuota.used).toBe(42);
     expect(hello.version).toBe(2);
     expect(card.continue_after).toEqual({ ticked: true, line: '约 15:01 接着做' });
+    expect(card.choice_notes).toEqual(['Straight into main', '']);
+    expect(vector.samples.send_held.draft).toBe('half a sentence');
     expect(pickAgent(vector.samples.agent_choices)?.id).toBe('codex');
 
     // Feed `list_reply` directly into `readSnapshot` (the real list parser).

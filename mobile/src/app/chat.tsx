@@ -8,8 +8,9 @@ import { approve, canAnswer, deny, oops, pressWaitKey } from '@/actions';
 import { type ControlTarget, approvalScope, stopTurn, writeAgentControl } from '@/remote/agentControl';
 import { Hole } from '@/remote/gap';
 import { type HistoryPage, mergeChat as merge, readChatPage } from '@/remote/chatHistory';
-import { type Card, type Machine, getMachine, refresh, remote, speaksV2, supports, transcribe, useHub, write } from '@/remote/hub';
+import { type Card, type Machine, getMachine, refresh, remote, speaksV2, supports, transcribe, useHub } from '@/remote/hub';
 import { UNSURE } from '@/remote/named';
+import { sendOrKeep, upload } from '@/remote/sendMessage';
 import { useAsk } from '@/remote/useAsk';
 import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
@@ -38,7 +39,7 @@ import { useOpening } from '@/ui/opening';
 import { PendingLine, pendingText } from '@/ui/pendingLine';
 import { partialWords, readBackWords } from '@/ui/parse';
 import { WaitPanel } from '@/ui/waitpanel';
-import { sendBlocked, starting as startingView, waitView } from '@/ui/waits';
+import { cardWait, sendBlocked, starting as startingView } from '@/ui/waits';
 import { RunningWord, spaceName } from '@/ui/row';
 import { TerminalSheet } from '@/ui/sheets';
 import { hasEffort, type ModeKind } from '@/ui/modes';
@@ -394,11 +395,11 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   const waitKind = waiting ? card?.wait_kind ?? null : null;
   const preview = online && card ? startingView(card) : null;
   const starting = !!preview;
-  const view = waitView(waiting, waitKind) ?? preview;
+  const view = cardWait(card, waiting, waitKind) ?? preview;
   // Repeating the text confirms the menu that showed the warning.
   const instance = card?.wait_instance;
   // A disconnect hides the controls, but the last question is still the draft's target.
-  const answering = view?.question || (!online && card?.wait_kind === 'question');
+  const answering = view?.question || view?.own || (!online && (card?.wait_kind === 'question' || card?.own_answer));
   const waitScope = useMemo(
     () => ({ chat: noticeScope, cardSession, turn: displayedTurn, instance, approval, waiting, waitKind, starting }),
     [noticeScope, cardSession, displayedTurn, instance, approval, waiting, waitKind, starting],
@@ -459,15 +460,14 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       after: last.current, generation: generation.current, sentTurn: displayedTurn,
     });
     try {
-      const images: string[] = [];
-      for (const p of pictures) images.push((await write<{ path: string }>(machine, 'image', { terminal, data: p.base64 }, { device })).path);
+      const images = await upload(machine, terminal, pictures, device);
       // A line separate from the pictures: each CLI shows them as [Image #1] right before it.
       const words = images.length && text ? ` ${text}` : text;
       // Kept before the send, so the log line that retires its bubble finds whose pictures it has.
       const copies = rememberSent(machine, terminal, to, images, pictures);
       if (copies) setPending((p) => p.map((x) => (x.id === sending ? { ...x, copies } : x)));
-      await write(machine, 'send', { terminal, session: to, text: words, enter: true, ...(images.length ? { images } : {}), ...(how ? { how } : {}) }, { device });
-      setPending((p) => (p.some((x) => x.id === sending) ? p.map((x) => (x.id === sending ? { ...x, delivered: true } : x)) : p));
+      const held = await sendOrKeep(m, { machine, device, terminal, session: to, text: words, images }, how);
+      setPending((p) => (held ? p.filter((x) => x.id !== sending) : p.some((x) => x.id === sending) ? p.map((x) => (x.id === sending ? { ...x, delivered: true } : x)) : p));
       showActionNotice('');
       return true;
     } catch (e) {

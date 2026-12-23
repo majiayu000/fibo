@@ -4,7 +4,8 @@
 //! presses Enter as before.
 use super::{named, ok_reply, text};
 use fibo_core::protocol::*;
-use serde_json::Value;
+use fibo_remote::protocol as rp;
+use serde_json::{json, Value};
 use std::io;
 use std::path::Path;
 
@@ -57,7 +58,25 @@ pub(super) fn send(socket: &Path, request: &Value, client: Option<&str>) -> io::
             submit,
         }
     };
-    ok_reply(rpc(socket, &named(client, request, input))?)
+    let draft = match request.get("draft").and_then(Value::as_str) {
+        None | Some("join") => return ok_reply(rpc(socket, &named(client, request, input))?),
+        Some("ask") => Request::UnlessDraft(Box::new(input.clone())),
+        Some(other) => {
+            return Err(io::Error::other(t!(
+                "draft 只能是 ask 或 join，不是 {other}",
+                other
+            )))
+        }
+    };
+    match rpc(socket, &named(client, request, draft)) {
+        Ok(Reply::DraftHeld { words }) => Ok(json!(rp::Sent { draft: Some(words) })),
+        Ok(reply) => ok_reply(reply),
+        // An older host behind a newer bridge read the request and did nothing: as before.
+        Err(e) if e.to_string().contains("unknown variant `UnlessDraft`") => {
+            ok_reply(rpc(socket, &named(client, request, input))?)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// A complete scope is mandatory for controls. Stop and send-now require a known turn;
@@ -99,7 +118,6 @@ mod tests {
     use super::*;
     use fibo_core::agent::Agent;
     use fibo_host::{agent_adapter, TurnKeys};
-    use serde_json::json;
 
     #[test]
     fn each_measured_cli_queues_and_steers_on_its_own_keys() {
@@ -117,6 +135,50 @@ mod tests {
         };
         assert_eq!(keys(Agent::Codex), Some(codex));
         assert_eq!(keys(Agent::Grok), None);
+    }
+
+    /// A new phone and bridge over a host from before `UnlessDraft`: it refuses the request
+    /// unread, and the message then goes as it always did, under the same id.
+    #[cfg(unix)]
+    #[test]
+    fn an_older_host_still_gets_the_message() {
+        use std::os::unix::net::UnixListener;
+        let dir = std::env::temp_dir().join(format!("draft-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir(&dir).unwrap();
+        let socket = dir.join("s");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let host = std::thread::spawn(move || {
+            [false, true].map(|knows| {
+                let (mut stream, _) = listener.accept().unwrap();
+                receive::<Request>(&mut stream).unwrap();
+                let hello = Reply::Hello {
+                    major: MAJOR,
+                    instance: "older".into(),
+                    build: Default::default(),
+                };
+                fibo_core::protocol::send(&mut stream, CONTROL, &hello).unwrap();
+                let request: Value = receive(&mut stream).unwrap();
+                let reply = match knows {
+                    false => Reply::Error(
+                        "unsupported or invalid request: unknown variant `UnlessDraft`, expected"
+                            .into(),
+                    ),
+                    true => Reply::Ok,
+                };
+                fibo_core::protocol::send(&mut stream, CONTROL, &reply).unwrap();
+                request.to_string()
+            })
+        });
+        let message = json!({"terminal":"t","text":"hi","enter":true,"draft":"ask","request":"r"});
+        assert_eq!(send(&socket, &message, Some("c")).unwrap(), json!({}));
+        let [asked, plain] = host.join().unwrap();
+        assert!(asked.contains("UnlessDraft"), "{asked}");
+        assert!(
+            plain.contains("SendText") && !plain.contains("UnlessDraft"),
+            "{plain}"
+        );
+        assert!(plain.contains("\"r\""), "{plain}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

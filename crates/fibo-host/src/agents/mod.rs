@@ -18,7 +18,7 @@ pub mod claude_quota;
 mod claude_subagent_end;
 mod claude_suggestion;
 mod composer;
-pub(crate) use composer::{composer, Composer};
+pub(crate) use composer::{composer, draft, Composer};
 pub(crate) mod claude_workflows;
 pub(crate) mod codex;
 mod codex_background;
@@ -148,6 +148,11 @@ pub trait Adapter: Sync {
     /// Its keys for queueing or steering a message, for a CLI measured to have both.
     fn turn_keys(&self) -> Option<TurnKeys> {
         None
+    }
+    /// Its single-choice menu ends in a row for the user's own words, laid out as
+    /// `screen_lines::own_answer` reads it.
+    fn own_answer_row(&self) -> bool {
+        false
     }
     /// How it takes answers over a local API, for one that has it.
     fn answers(&self) -> Option<&'static fibo_core::agent_answers::Answers> {

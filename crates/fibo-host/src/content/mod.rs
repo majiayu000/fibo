@@ -419,8 +419,7 @@ impl Parser {
             self.card.turn = Turn::Waiting;
             self.child_wait_from = None;
             self.async_question = is_async_question_tool(name);
-            self.card.waiting = question_summary(&args);
-            self.card.choices = question_choices(&args);
+            show_question(&mut self.card, &args);
         } else if name == "ExitPlanMode" {
             self.card.turn = Turn::Waiting;
             self.child_wait_from = None;
@@ -535,6 +534,7 @@ impl Parser {
                 if question != PLAN_UNREAD || !waits_on_plan(&self.card) {
                     self.card.waiting = question;
                     self.card.choices = choices;
+                    self.card.explain_choices(facts.choice_notes.clone());
                 }
             }
             "PermissionRequest" => self.wait(tk!("CLI 请求工具审批（Hook）"), at, source),
@@ -775,14 +775,13 @@ pub fn hook_facts(v: &Value) -> HookFacts {
         subagent: v["agent_id"].as_str().is_some_and(|id| !id.is_empty()),
         shells,
         question: hook_question(v),
+        choice_notes: hook_question::choice_notes(&v["tool_input"]),
         source: v["source"].as_str().map(str::to_owned),
     }
 }
 mod hook_question;
 pub use hook_question::waits_on_plan;
-pub(crate) use hook_question::{
-    claude_plan_args, is_plan_file, question_choices, question_summary, show_logged_plan,
-};
+pub(crate) use hook_question::{claude_plan_args, is_plan_file, show_logged_plan, show_question};
 use hook_question::{
     hook_question, is_async_question_tool, is_question_tool, keeps_async_question, plan_waiting,
     PLAN_PATH, PLAN_UNREAD,
