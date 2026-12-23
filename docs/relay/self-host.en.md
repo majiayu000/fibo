@@ -2,7 +2,10 @@
 
 The relay lets your phone reach your computer from any network. Both connect outward to the relay. Conversation content is end-to-end encrypted. Phone push delivery is a separate opt-in service.
 
-You need three things: a machine with a public IP, a domain pointing at it, and Docker.
+There are two ways to run it:
+
+- **On a public server**, reachable from any network. You need a machine with a public IP, a domain pointing at it, and Docker. Start with the next section.
+- **On your own computer, over your LAN or Tailscale.** No server, domain or Docker. The phone connects only while it can reach that computer's address. See [LAN or Tailscale only](#lan-or-tailscale-only).
 
 ## One command (on a machine with no website yet)
 
@@ -37,7 +40,7 @@ docker exec fibo-relay printenv RELAY_REGISTRATION_KEY   # note this key; step 3
 
 - The port only listens on `127.0.0.1`; the HTTPS proxy from step 2 brings traffic in from outside. `RELAY_TRUST_PROXY=1` makes the relay rate-limit by the real client IP the proxy passes along. Don't set it if the port is exposed directly to the internet, or anyone can forge an IP and get around the limits.
 - The registration key decides which computers can attach to this relay. Phones don't need it; they use their own pairing keys. Without a key anyone can attach, which is only fit for trying it out on a private network.
-- Without Docker: `cargo build --release -p fibo-relay`, then run `target/release/fibo-relay --listen 127.0.0.1:8787 --key <key>`. CI also builds a Linux x86_64 binary on every run, under `fibo-relay-linux-x86_64` on the Actions page.
+- Without Docker: build it as in step 2 of [LAN or Tailscale only](#lan-or-tailscale-only), then run `target/release/fibo-relay --listen 127.0.0.1:8787 --key <key>`. CI also builds a Linux x86_64 binary on every run, under `fibo-relay-linux-x86_64` on the Actions page.
 
 ## 2. Add HTTPS
 
@@ -81,6 +84,34 @@ Open **Settings › Phone & remote**:
 | Relay secret | the registration key noted in step 1 |
 
 Once the status shows **Relay connected**, click **Pair a new phone** and scan the QR code with the [phone app built from source](../../mobile/README.md). From the command line: `fibo remote --enable --relay https://relay.example.com --relay-key <key>`.
+
+## LAN or Tailscale only
+
+The relay can run on the computer Fibo runs on, or on any machine at home that stays on. It listens on an address the phone can reach, and Fibo is given that address with `http://`.
+
+1. Find the address. On a LAN it is the computer's own, such as `192.168.1.20` (macOS: `ipconfig getifaddr en0`). With Tailscale on both the computer and the phone it is what `tailscale ip -4` prints, such as `100.101.102.103`.
+2. Build the relay, make a key once and keep it, then start the relay on that address. This needs Rust only; the `printf` line leaves out the desktop app, which needs far more to build:
+
+   ```sh
+   git clone --depth 1 https://github.com/majiayu000/fibo fibo-relay && cd fibo-relay
+   printf '[workspace]\nresolver = "2"\nmembers = ["crates/fibo-core/types", "crates/fibo-remote", "crates/fibo-relay"]\n' > Cargo.toml
+   cargo build --release -p fibo-relay
+   (umask 077; openssl rand -hex 24 > ~/.fibo-relay-key)
+   RELAY_REGISTRATION_KEY="$(cat ~/.fibo-relay-key)" target/release/fibo-relay --listen 192.168.1.20:8787
+   ```
+
+   It runs until you close the terminal. To keep it on after a restart, start it from launchd or systemd.
+3. From another device on the same network, `curl http://192.168.1.20:8787/healthz` should return `"ok":true`. If it doesn't, allow `fibo-relay` through the computer's firewall.
+4. In **Settings › Phone & remote**, set the relay address to `http://192.168.1.20:8787` and the relay secret to the key in `~/.fibo-relay-key`, then pair the phone as in [step 3](#3-fill-in-two-values-in-fibo). Write `http://` out: an address without it is taken as `https://`.
+
+What to expect:
+
+- **Leaving the network disconnects the phone.** With a LAN address it works only on that network. With a Tailscale address it works wherever Tailscale is connected on both ends. To cover both cases, put a public relay in the backup relay setting.
+- **The address is in the pairing.** If the computer gets another IP, phones paired with the old one can't find it. Reserve the address on your router; Tailscale addresses normally stay the same.
+- **Android allows `http://`. On iPhone, a LAN address is allowed, but `http://` to a Tailscale address has not been tested** and iOS may block it.
+- **Content is still end-to-end encrypted**, exactly as with a public relay. What `http://` leaves readable to others on the network is the metadata: addresses, connection times, traffic volume, the phone's routing code, and the registration key when the computer connects. Over Tailscale, Tailscale encrypts that part too. On a network you share with people you don't trust, use Tailscale or HTTPS.
+- **No phone push.** Push is only sent through an `https://` relay.
+- Don't forward this port from your router to the internet. For access from outside, use the public setup with HTTPS.
 
 ## Upgrading
 

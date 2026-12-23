@@ -2,7 +2,10 @@
 
 中继让手机在任何网络下都能连到你的电脑。电脑和手机都主动连向中继。会话内容在两端之间端到端加密，中继解不开。手机推送需要单独启用。
 
-自建要准备三样东西：一台有公网 IP 的机器、一个指向它的域名、Docker。
+有两种跑法：
+
+- **放在公网服务器上**，手机在任何网络下都能连。要准备一台有公网 IP 的机器、一个指向它的域名、Docker，从下一节开始看。
+- **放在自己的电脑上，走局域网或 Tailscale**。不用服务器、域名和 Docker，但手机要能访问到这台电脑的地址才连得上，见[只走局域网或 Tailscale](#只走局域网或-tailscale)。
 
 ## 一条命令（机器上还没有网站时）
 
@@ -37,7 +40,7 @@ docker exec fibo-relay printenv RELAY_REGISTRATION_KEY   # 记下这个密钥，
 
 - 端口只开在 `127.0.0.1`，外面由第 2 步的 HTTPS 代理接进来。`RELAY_TRUST_PROXY=1` 让中继按代理转来的真实 IP 限流；端口直接暴露在公网时不要设它，否则别人能伪造 IP 绕过限流。
 - 注册密钥决定哪些电脑能挂到这个中继上，手机不需要它。不设密钥时谁都能挂，只适合内网试用。
-- 不想用 Docker 时，`cargo build --release -p fibo-relay`，然后运行 `target/release/fibo-relay --listen 127.0.0.1:8787 --key <密钥>`。CI 每次也会产出一份 Linux x86_64 的二进制，在 Actions 页面的 `fibo-relay-linux-x86_64` 里。
+- 不想用 Docker 时，按[只走局域网或 Tailscale](#只走局域网或-tailscale)第 2 步编译，然后运行 `target/release/fibo-relay --listen 127.0.0.1:8787 --key <密钥>`。CI 每次也会产出一份 Linux x86_64 的二进制，在 Actions 页面的 `fibo-relay-linux-x86_64` 里。
 
 ## 2. 加上 HTTPS
 
@@ -98,6 +101,34 @@ fibo remote --enable --relay https://<国内中继> --also ""   # 去掉第二�
 - 之后配对的手机，二维码里会带上第二台中继；已经配对的手机，下次连上时会从电脑那里学到。
 - 更换中继时，手机保存新地址后还会实际连接一条保留的线路。暂时连不到任何保留线路的配对继续使用旧中继，宿主仍把它列为待确认。
 - 两台中继各用各的注册密钥。一台拒绝了这台电脑，只停那一台。
+
+## 只走局域网或 Tailscale
+
+中继可以直接跑在装了 Fibo 的这台电脑上，或者家里另一台一直开着的机器上。让它监听一个手机能访问到的地址，在 Fibo 里用 `http://` 填这个地址。
+
+1. 找到地址。局域网用电脑自己的地址，例如 `192.168.1.20`（macOS：`ipconfig getifaddr en0`）。电脑和手机都装了 Tailscale 时，用 `tailscale ip -4` 打印的地址，例如 `100.101.102.103`。
+2. 编译中继，生成一次密钥并保存好，然后在这个地址上启动。只需要 Rust；`printf` 那一行把桌面 App 排除在外，编它要装的东西多得多：
+
+   ```sh
+   git clone --depth 1 https://github.com/majiayu000/fibo fibo-relay && cd fibo-relay
+   printf '[workspace]\nresolver = "2"\nmembers = ["crates/fibo-core/types", "crates/fibo-remote", "crates/fibo-relay"]\n' > Cargo.toml
+   cargo build --release -p fibo-relay
+   (umask 077; openssl rand -hex 24 > ~/.fibo-relay-key)
+   RELAY_REGISTRATION_KEY="$(cat ~/.fibo-relay-key)" target/release/fibo-relay --listen 192.168.1.20:8787
+   ```
+
+   关掉终端它就停了。想开机自动运行，用 launchd 或 systemd 启动它。
+3. 在同一网络的另一台设备上运行 `curl http://192.168.1.20:8787/healthz`，应该返回 `"ok":true`。不通就在电脑的防火墙里放行 `fibo-relay`。
+4. 在 **设置 › 手机与远程** 里，中继地址填 `http://192.168.1.20:8787`，中继密钥填 `~/.fibo-relay-key` 里的那一串，再按[第 3 步](#3-在-fibo-里填两个值)配对手机。`http://` 要写上，不写会当成 `https://`。
+
+要知道的限制：
+
+- **离开这个网络就断开。** 填局域网地址，只有在这个网络里能连；填 Tailscale 地址，两端的 Tailscale 都连着时才能连。想在外面也能用，把公网中继填进「备用中继」。
+- **地址写在配对里。** 电脑换了 IP，用旧地址配对的手机就找不到它。在路由器上给电脑固定地址；Tailscale 的地址一般不变。
+- **安卓允许 `http://`。iPhone 允许局域网地址，但用 `http://` 连 Tailscale 地址没有验证过**，iOS 可能会拦。
+- **会话内容照样端到端加密**，和公网中继一样。`http://` 会让同一网络里的人看到元数据：双方地址、连接时间、流量大小、手机的路由码，以及电脑连上中继时发的注册密钥。走 Tailscale 时，这部分也由 Tailscale 加密。和不信任的人共用网络时，请用 Tailscale 或 HTTPS。
+- **没有手机推送。** 推送只经 `https://` 中继发。
+- 不要在路由器上把这个端口转发到公网。要从外面连，用上面带 HTTPS 的公网做法。
 
 ## 升级
 
