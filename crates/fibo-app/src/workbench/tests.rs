@@ -1,5 +1,25 @@
 use super::*;
 
+/// A workbench with this much in it. It never launches the app, subscribes to a real host
+/// or attaches a terminal.
+#[cfg(feature = "visual-test")]
+pub(super) fn bench(
+    cx: &mut gpui::VisualTestContext,
+    name: &str,
+    workspace: Workspace,
+) -> Entity<Workbench> {
+    gpui::VisualContext::new_window_entity(cx, |window, cx| {
+        let (tx, _) = futures::channel::mpsc::unbounded();
+        let socket = std::env::temp_dir().join(format!("fibo-bench-{}-{name}.sock", id()));
+        let mut store = Store::new(socket, tx);
+        store.observe_instance(name);
+        assert!(store.accept_workspace(Some(name), 1, 0));
+        let host = crate::attach::Host::of(store.socket());
+        let search = Search::new(window, cx);
+        Workbench::initial(host, store, workspace, Nav::default(), search, cx)
+    })
+}
+
 pub(super) fn fixture() -> Workspace {
     let mut w = Workspace::default();
     w.spaces.push(Space {

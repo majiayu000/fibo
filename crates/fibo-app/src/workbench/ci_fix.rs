@@ -8,6 +8,9 @@ use super::*;
 use fibo_core::pr_status::{FailedCheck, PrState, PrStatus};
 use fibo_core::protocol::{AgentControl, ControlTarget, RequestId};
 use std::sync::Arc;
+use tries::Tries;
+
+mod tries;
 
 /// How many checks the drawer names before it only counts them.
 const NAMED: usize = 4;
@@ -28,6 +31,12 @@ pub(super) struct Offer {
 }
 
 impl Offer {
+    /// The same conversation on the same host: by its socket, or by its instance when it is
+    /// reached over a second connection.
+    fn same_session(&self, other: &Self) -> bool {
+        self.target.session == other.target.session
+            && (self.socket == other.socket || self.instance == other.instance)
+    }
     fn request(&self, request: RequestId) -> Request {
         Request::Once {
             request,
@@ -43,36 +52,11 @@ impl Offer {
     }
 }
 
-/// The open preview, and what was sent from this window.
+/// The preview open in this workbench, one of `Tries`. One id for every try from it: a try
+/// after a lost reply gets the first one's outcome instead of typing the text twice.
 #[derive(Default)]
 pub(super) struct CiFix {
-    open: Option<Preview>,
-    /// By session: the failures it was last handed, and when. A new run of the checks has
-    /// new links, so it no longer matches.
-    sent: HashMap<String, (Vec<FailedCheck>, u64)>,
-}
-
-struct Preview {
-    offer: Offer,
-    /// One id for every try from this preview: a try after a lost reply gets the first
-    /// one's outcome instead of typing the text twice.
-    request: RequestId,
-    sending: bool,
-    error: Option<String>,
-}
-
-impl CiFix {
-    pub(super) fn is_open(&self) -> bool {
-        self.open.is_some()
-    }
-    /// Closes the preview, except while its send is under way: that has to be seen to end.
-    pub(super) fn dismiss(&mut self) {
-        self.open.take_if(|p| !p.sending);
-    }
-    /// Leaving the board ends the preview; a send under way still reports by toast.
-    pub(super) fn leave(&mut self) {
-        self.open = None;
-    }
+    open: Option<RequestId>,
 }
 
 /// Where the message would go, or why it cannot. `None` when nothing failed on an open
@@ -108,6 +92,27 @@ fn target(
 }
 
 impl Workbench {
+    fn ci_fix_shown<'a>(&self, cx: &'a gpui::App) -> Option<&'a tries::Try> {
+        cx.try_global::<Tries>()?
+            .get(self.overview.ci.open.as_ref()?)
+    }
+    pub(super) fn ci_fix_open(&self, cx: &gpui::App) -> bool {
+        self.ci_fix_shown(cx).is_some()
+    }
+    /// Closes the preview, except while its send is under way: that has to be seen to end.
+    pub(super) fn dismiss_ci_fix(&mut self, cx: &mut Context<Self>) {
+        if !self.ci_fix_shown(cx).is_some_and(|t| t.sending) {
+            self.leave_ci_fix(cx);
+            cx.notify();
+        }
+    }
+    /// Leaving the board ends the preview; a send under way still reports by toast.
+    pub(super) fn leave_ci_fix(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.overview.ci.open.take() {
+            cx.default_global::<Tries>().close(&id);
+        }
+    }
+
     /// `self` owns the session; `machine` names it when another window shows the card.
     pub(super) fn ci_fix_offer(
         &self,
@@ -137,65 +142,47 @@ impl Workbench {
     }
 
     pub(super) fn preview_ci_fix(&mut self, offer: Offer, cx: &mut Context<Self>) {
-        if self.overview.ci.open.as_ref().is_some_and(|p| p.sending) {
+        if self.ci_fix_shown(cx).is_some_and(|t| t.sending) {
             return;
         }
-        self.overview.ci.open = Some(Preview {
-            offer,
-            request: RequestId::fresh(),
-            sending: false,
-            error: None,
-        });
+        self.leave_ci_fix(cx);
+        self.overview.ci.open = Some(cx.default_global::<Tries>().open(offer));
         cx.notify();
     }
 
     fn send_ci_fix(&mut self, cx: &mut Context<Self>) {
-        let Some(preview) = self.overview.ci.open.as_mut().filter(|p| !p.sending) else {
+        let Some(request) = self.overview.ci.open.clone() else {
             return;
         };
-        preview.sending = true;
-        preview.error = None;
-        let (offer, request) = (preview.offer.clone(), preview.request.clone());
+        cx.notify();
+        let Some(offer) = cx.default_global::<Tries>().send(&request) else {
+            return;
+        };
         let ask = offer.request(request.clone());
-        let (socket, instance) = (offer.socket.clone(), offer.instance.clone());
         let settled = cx.background_spawn(async move {
-            fibo_core::delivery::attempt_on(&socket, &instance, &ask)
+            fibo_core::delivery::attempt_on(&offer.socket, &offer.instance, &ask)
         });
         cx.spawn(async move |this, cx| {
-            let error = settled.await.words();
+            let settled = settled.await;
+            // Kept for the App, so also when the workbench that sent it is gone.
+            let outcome = cx.update(|cx| {
+                // Another workbench may be showing the same preview.
+                cx.refresh_windows();
+                cx.default_global::<Tries>().settle(&request, &settled)
+            });
             let _ = this.update(cx, |this, cx| {
-                this.settle_ci_fix(&request, offer, error, cx)
+                match outcome {
+                    Some(Ok(to)) => this.show_toast(t!("已发给「{to}」", to), None, false, cx),
+                    // The preview says it when it is still open.
+                    Some(Err(why)) if this.overview.ci.open.as_ref() != Some(&request) => {
+                        this.show_toast(why, None, true, cx)
+                    }
+                    _ => {}
+                }
+                cx.notify();
             });
         })
         .detach();
-        cx.notify();
-    }
-
-    fn settle_ci_fix(
-        &mut self,
-        request: &RequestId,
-        offer: Offer,
-        error: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        let ci = &mut self.overview.ci;
-        let shown = ci.open.as_mut().filter(|p| &p.request == request);
-        match (error, shown) {
-            (Some(error), Some(preview)) => {
-                preview.sending = false;
-                preview.error = Some(error);
-            }
-            (Some(error), None) => self.show_toast(error, None, true, cx),
-            (None, shown) => {
-                if shown.is_some() {
-                    ci.open = None;
-                }
-                ci.sent
-                    .insert(offer.target.session, (offer.pr.failing.clone(), now()));
-                self.show_toast(t!("已发给「{to}」", to = offer.to), None, false, cx);
-            }
-        }
-        cx.notify();
     }
 
     /// The drawer's lines under what the Agent last said: what failed, and the way to hand
@@ -208,9 +195,9 @@ impl Workbench {
     ) -> Option<gpui::AnyElement> {
         let offer = self.ci_fix_offer(s, pr, None)?;
         let more = pr.checks.failed as usize - pr.failing.len().min(NAMED);
-        let sent = (self.overview.ci.sent.get(&s.id))
-            .filter(|(failing, _)| failing == &pr.failing)
-            .map(|(_, at)| *at);
+        let sent = cx
+            .try_global::<Tries>()
+            .and_then(|t| t.sent_at(&s.id, &pr.failing));
         let note = |text: String| label(text).text_color(T::color(T::muted()));
         let act = match offer {
             Err(why) => note(why.to_owned()).into_any_element(),
@@ -293,16 +280,11 @@ impl Workbench {
 
     /// The text about to be sent, over the board; a click outside cancels.
     pub(super) fn ci_fix_view(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
-        let Preview {
-            offer,
-            sending,
-            error,
-            ..
-        } = self.overview.ci.open.as_ref()?;
-        let sending = *sending;
+        let shown = self.ci_fix_shown(cx)?;
+        let (offer, error) = (&shown.offer, &shown.error);
+        let (sending, unsure) = (shown.sending, shown.unsure());
         let cancel = |this: &mut Self, cx: &mut Context<Self>| {
-            this.overview.ci.dismiss();
-            cx.notify();
+            this.dismiss_ci_fix(cx);
         };
         let panel = div()
             .id("ci-fix-preview")
@@ -337,10 +319,13 @@ impl Workbench {
                     .text_color(T::color(T::body()))
                     .child(offer.text.clone()),
             )
-            .when(offer.queued, |d| {
+            .when(offer.queued && !unsure, |d| {
                 d.child(label(t!("它正在干活，这段话会排在手头这一步后面。")))
             })
             .children((error.as_ref()).map(|e| label(e.clone()).text_color(Tone::Danger.ink())))
+            .when(unsure, |d| {
+                d.child(label(t!("「再确认一次」只问那一次的结果，不会发第二遍。")))
+            })
             .child(
                 div()
                     .flex()
@@ -356,6 +341,8 @@ impl Workbench {
                             "ci-fix-send",
                             if sending {
                                 t!("正在发送…")
+                            } else if unsure {
+                                t!("再确认一次")
                             } else {
                                 t!("发送")
                             },
@@ -442,16 +429,17 @@ impl Workbench {
             0 => offer.is_some(),
             1 => offer.map(|offer| self.preview_ci_fix(offer, cx)).is_some(),
             _ => {
-                let open = self.overview.ci.open.as_ref();
-                if let Some(why) = open.and_then(|p| p.error.as_ref()) {
+                if let Some(why) = self.ci_fix_shown(cx).and_then(|t| t.error.as_ref()) {
                     panic!("not sent: {why}");
                 }
                 self.send_ci_fix(cx);
-                self.overview.ci.sent.contains_key(&id)
+                cx.default_global::<Tries>().was_sent(&id)
             }
         }
     }
 }
 
+#[cfg(all(test, feature = "visual-test"))]
+mod resend_tests;
 #[cfg(test)]
 mod tests;

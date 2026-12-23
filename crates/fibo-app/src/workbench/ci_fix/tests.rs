@@ -1,7 +1,7 @@
 use super::*;
 use fibo_core::pr_status::Checks;
 
-fn failing(url: &str) -> PrStatus {
+pub(super) fn failing(url: &str) -> PrStatus {
     PrStatus {
         number: 611,
         url: "https://github.com/o/r/pull/611".into(),

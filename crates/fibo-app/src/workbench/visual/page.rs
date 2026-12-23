@@ -37,7 +37,7 @@ impl Workbench {
         );
         self.go(Navigate::Fixture(overview), cx);
         self.overview.drawer = None;
-        self.overview.ci.leave();
+        self.leave_ci_fix(cx);
         self.overview.toast = None;
         self.overview.closed_only = name == "Closed";
         // 鸟瞰's list page, as 「稍后再看与已结束」 opens it.

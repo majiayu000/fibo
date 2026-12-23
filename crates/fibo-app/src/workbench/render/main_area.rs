@@ -152,10 +152,9 @@ impl Workbench {
                             return;
                         }
                         // The text about to be sent is over the drawer: only Esc reaches it.
-                        if this.overview.ci.is_open() && !k.modifiers.modified() {
+                        if this.ci_fix_open(cx) && !k.modifiers.modified() {
                             if k.key == "escape" {
-                                this.overview.ci.dismiss();
-                                cx.notify();
+                                this.dismiss_ci_fix(cx);
                             }
                             cx.stop_propagation();
                             return;
