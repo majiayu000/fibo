@@ -24,7 +24,7 @@ import { CmdPreview } from '@/ui/cmdpreview';
 import { type How, queuedControlTarget, sendsNow, steerable } from '@/ui/busy';
 import { ChatCompletion } from '@/ui/completion';
 import { Composer } from '@/ui/composer';
-import { ContinueRow } from '@/ui/continuerow';
+import { AfterLimit } from '@/ui/afterlimit';
 import { KeyboardSafe } from '@/ui/keyboard';
 import { LiveWork, type LiveProps } from '@/ui/livework';
 import { cutShort } from '@/ui/toolview';
@@ -736,7 +736,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           onKey={press} onTerminal={term.open}
         />
       )}
-      {online && !!card && <ContinueRow machine={machine} device={device} card={card} can={supports(m, 'continueafter')} />}
+      <AfterLimit m={m} card={card} />
       {m && card && displayedSession && !pending.length && !outbox.length && <ChatCompletion key={displayedTurn} m={m} c={card} />}
       {!!error && <Notice tone="danger" text={error} />}
       {online && !card ? (

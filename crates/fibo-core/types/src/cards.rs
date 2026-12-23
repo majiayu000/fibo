@@ -111,6 +111,10 @@ pub struct Card {
     /// 额度恢复后接着做, when there is something to tick or say; none from hosts before 12-23.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continue_after: Option<ContinueAfter>,
+    /// The Agents this conversation, stopped at its usage limit, can be handed to (as `agent`
+    /// spells them); none when it is not offered, and from hosts before 12-24.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pass_on: Vec<String>,
 }
 
 /// 额度恢复后接着做 as a card shows it: the box, and what will happen, what holds it back or

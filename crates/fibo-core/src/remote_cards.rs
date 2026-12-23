@@ -188,6 +188,10 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
             .map(|p| crate::i18n::say(&p).to_owned()),
         subagents: content.map(|c| c.subagents.clone()).unwrap_or_default(),
         continue_after: session.and_then(|s| w.continue_shown(&s.id, now)),
+        pass_on: (session.into_iter())
+            .flat_map(|s| w.pass_on_to(&s.id))
+            .map(|a| a.key().to_lowercase())
+            .collect(),
     }
 }
 
@@ -399,6 +403,37 @@ mod tests {
         assert_eq!(
             card.status_label.as_deref(),
             Some(status::Status::Error.label())
+        );
+    }
+
+    /// The phone draws 「交给 Codex 接着做」 from this alone.
+    #[test]
+    fn a_card_names_who_can_take_over_only_while_the_limit_stands() {
+        let mut w = crate::sample::every_state();
+        w.scheduled = Some(Default::default());
+        let now = crate::content::now();
+        let cards = |w: &Workspace| cards(w, &RecognitionStatus::default(), now);
+        let id = (cards(&w).into_iter())
+            .find(|c| c.status.as_deref() == Some("error"))
+            .and_then(|c| c.session)
+            .expect("the sample has a failed turn in an open terminal");
+        let at = w.agent_sessions.iter().position(|s| s.id == id).unwrap();
+        let mut s = (*w.agent_sessions[at]).clone();
+        s.runtime = crate::agent::Agent::Claude;
+        s.transcript = "/logs/x.jsonl".into();
+        w.agent_sessions[at] = s.into();
+        let mut error = |text: &str| {
+            let c = std::sync::Arc::make_mut(w.content.get_mut(&id).unwrap());
+            (c.error, c.signal_at, c.turn_key) = (text.into(), now, "k".into());
+            (cards(&w).into_iter())
+                .filter(|c| !c.pass_on.is_empty())
+                .map(|c| (c.session.unwrap(), c.pass_on))
+                .collect::<Vec<_>>()
+        };
+        assert!(error("API Error: 529").is_empty());
+        assert_eq!(
+            error("You've hit your 5-hour limit · resets 9pm (Asia/Shanghai)"),
+            [(id.clone(), vec!["codex".to_owned()])]
         );
     }
 

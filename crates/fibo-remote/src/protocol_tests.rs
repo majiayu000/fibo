@@ -322,6 +322,22 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
             on: true,
             request: None,
         },
+        Op::PassOn {
+            session: "s".into(),
+            turn: "1".into(),
+        },
+        Op::PassOnStart {
+            session: "s".into(),
+            turn: "1".into(),
+            to: "codex".into(),
+            text: "go on".into(),
+            request: "r".into(),
+        },
+        Op::Search {
+            query: "parser".into(),
+            before: None,
+            limit: Some(20),
+        },
     ];
     let mut typed_names = BTreeSet::new();
     for sample in samples {

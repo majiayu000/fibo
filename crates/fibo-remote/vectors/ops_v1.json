@@ -56,6 +56,7 @@
       "outcome",
       "outcome_seen",
       "outcome_version",
+      "pass_on",
       "permission",
       "permission_full",
       "phase",
@@ -82,6 +83,18 @@
       "line",
       "ticked"
     ],
+    "Found": [
+      "matches",
+      "next"
+    ],
+    "Handover": [
+      "agents",
+      "text"
+    ],
+    "HandoverAgent": [
+      "id",
+      "name"
+    ],
     "HelloReply": [
       "app_version",
       "machine",
@@ -99,6 +112,18 @@
       "spaces",
       "terminals",
       "todos"
+    ],
+    "Match": [
+      "agent",
+      "agent_name",
+      "at",
+      "cwd",
+      "role",
+      "session",
+      "space",
+      "terminal",
+      "text",
+      "title"
     ],
     "QuotaReport": [
       "agents"
@@ -208,7 +233,10 @@
     "file",
     "transcribe",
     "agents",
-    "continueafter"
+    "continueafter",
+    "passon",
+    "passonstart",
+    "search"
   ],
   "phases": [
     "working",
@@ -264,7 +292,10 @@
     "file",
     "transcribe",
     "agents",
-    "continueafter"
+    "continueafter",
+    "passon",
+    "passonstart",
+    "search"
   ],
   "samples": {
     "agent_choices": {
@@ -325,6 +356,9 @@
       "outcome": "open",
       "outcome_seen": "Open",
       "outcome_version": "ver-42",
+      "pass_on": [
+        "codex"
+      ],
       "permission": "default",
       "permission_full": false,
       "phase": "waiting",
@@ -406,6 +440,32 @@
       "title": null,
       "waiting": null
     },
+    "found": {
+      "matches": [
+        {
+          "agent": "claude",
+          "agent_name": "Claude Code",
+          "at": 1765000000,
+          "cwd": "/Users/dev/project",
+          "role": "agent",
+          "session": "sess-1",
+          "space": "sp-1",
+          "terminal": "term-1",
+          "text": "…the contract tests pass…",
+          "title": "Add contract tests"
+        }
+      ],
+      "next": "cursor"
+    },
+    "handover": {
+      "agents": [
+        {
+          "id": "codex",
+          "name": "Codex"
+        }
+      ],
+      "text": "接手一段对话"
+    },
     "hello_reply": {
       "app_version": "0.1.6",
       "machine": {
@@ -471,7 +531,10 @@
         "file",
         "transcribe",
         "agents",
-        "continueafter"
+        "continueafter",
+        "passon",
+        "passonstart",
+        "search"
       ],
       "os": "macos",
       "relay_migration": "mig-1",
@@ -532,6 +595,9 @@
           "outcome": "open",
           "outcome_seen": "Open",
           "outcome_version": "ver-42",
+          "pass_on": [
+            "codex"
+          ],
           "permission": "default",
           "permission_full": false,
           "phase": "waiting",

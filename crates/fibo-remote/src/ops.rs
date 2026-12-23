@@ -12,6 +12,8 @@
 //! folder, for a chat's file link. `transcribe` turns a phone's recording into text on the
 //! computer; listed only where it can. `agents` lists what a new task can start; without it a
 //! phone offers Claude Code and Codex. `continueafter` ticks a card's `continue_after`.
+//! `passon` and `passonstart` hand a card with `pass_on` to another Agent; `search` finds words
+//! in the messages the machine has saved.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub mod push;
@@ -73,6 +75,9 @@ pub const OPS: &[&str] = &[
     "transcribe",
     "agents",
     "continueafter",
+    "passon",
+    "passonstart",
+    "search",
 ];
 
 /// Capability markers advertised inside `hello.ops` for older-client feature detection;
@@ -558,6 +563,32 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },
+    /// What another Agent would be told to go on with a conversation stopped at its usage
+    /// limit ([`crate::cards::Card::pass_on`]), and which Agents: [`crate::pass_on::Handover`].
+    /// Starts nothing.
+    PassOn {
+        session: String,
+        turn: String,
+    },
+    /// Starts Agent `to` on it with `text`, as `passon` gave it: `{terminal, tab, space}`.
+    /// Refused when the conversation moved on or `text` is no longer what would be said.
+    PassOnStart {
+        session: String,
+        turn: String,
+        to: String,
+        text: String,
+        request: String,
+    },
+    /// Saved messages holding `query` (at most [`crate::search::LONGEST_QUERY`] characters),
+    /// newest first: [`crate::search::Found`]. `before` is a page's `next`; `limit` defaults
+    /// to 20, at most 50.
+    Search {
+        query: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u64>,
+    },
 }
 
 impl Op {
@@ -610,6 +641,9 @@ impl Op {
             Self::Transcribe { .. } => "transcribe",
             Self::Agents => "agents",
             Self::ContinueAfter { .. } => "continueafter",
+            Self::PassOn { .. } => "passon",
+            Self::PassOnStart { .. } => "passonstart",
+            Self::Search { .. } => "search",
         }
     }
 }

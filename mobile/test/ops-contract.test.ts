@@ -13,6 +13,8 @@ import type {
   AgentControls,
   AgentQuota,
   Card,
+  Found,
+  Handover,
   HelloReply,
   ListReply,
   Machine,
@@ -45,6 +47,8 @@ type OpsVector = {
     list_reply: ListReply;
     hello_reply: HelloReply;
     agent_choices: AgentChoices;
+    handover: Handover;
+    found: Found;
   };
 };
 
@@ -153,6 +157,10 @@ describe('ops_v1.json cross-language contract', () => {
       ['ContinueAfter', typesFile, 'ContinueAfter'],
       ['AgentChoices', typesFile, 'AgentChoices'],
       ['AgentChoice', typesFile, 'AgentChoice'],
+      ['Handover', typesFile, 'Handover'],
+      ['HandoverAgent', typesFile, 'HandoverAgent'],
+      ['Found', typesFile, 'Found'],
+      ['Match', typesFile, 'Match'],
       ['QuotaReport', typesFile, 'QuotaReport'],
       ['AgentQuota', typesFile, 'AgentQuota'],
       ['QuotaWindow', typesFile, 'QuotaWindow'],
@@ -193,6 +201,9 @@ describe('ops_v1.json cross-language contract', () => {
     expect(windowQuota.used).toBe(42);
     expect(hello.version).toBe(2);
     expect(card.continue_after).toEqual({ ticked: true, line: '约 15:01 接着做' });
+    expect(card.pass_on).toEqual(['codex']);
+    expect(vector.samples.handover.agents[0].id).toBe('codex');
+    expect(vector.samples.found.matches[0].role).toBe('agent');
     expect(pickAgent(vector.samples.agent_choices)?.id).toBe('codex');
 
     // Feed `list_reply` directly into `readSnapshot` (the real list parser).

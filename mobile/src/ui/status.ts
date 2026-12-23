@@ -74,4 +74,4 @@ export function base(path: string): string {
 }
 
 /** The space a conversation is listed under, by the name you see: one project on two computers is one space. */
-export const spaceName = (m: Machine, c: Card) => m.spaces[c.space] || base(c.cwd) || c.space;
+export const spaceName = (m: Machine, c: Pick<Card, 'space' | 'cwd'>) => m.spaces[c.space] || base(c.cwd) || c.space;

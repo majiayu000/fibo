@@ -59,7 +59,7 @@ const PROMO_SPACES: Record<string, { id: string; name: string; cwd: string }[]> 
   ],
 };
 
-const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'approvalscope', 'agentcontrol', 'ask', 'trust', 'update', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome'];
+const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'approvalscope', 'agentcontrol', 'ask', 'trust', 'update', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome', 'continueafter', 'passon', 'passonstart', 'search'];
 
 const card = (o: Record<string, unknown>) => ({
   space: 's-mooring',
@@ -85,7 +85,7 @@ function cards(machine: string) {
     card({ id: 'a1', column: 'needs', title: '把 main 推到远端', phase: 'waiting', approval: 'Do you want to proceed?', status: 'waiting', status_label: '等你回答', needs_you: true, updated: t - 120 }),
     card({ id: 'a2', column: 'needs', title: '侧栏额度条换成竖条纹', agent: 'codex', cwd: '/Users/demo/code/mooring-quota', phase: 'waiting', waiting: '用竖条纹还是保持平滑？\n❯ 1. 竖条纹\n  2. 保持平滑', status: 'waiting', status_label: '等你回答', needs_you: true, updated: t - 300 }),
     card({ id: 'a3', column: 'needs', title: 'cargo test 失败 3 个用例', cwd: '/Users/demo/code/mooring-pty', status: 'error', status_label: '出错了', needs_you: true, updated: t - 500 }),
-    card({ id: 'a3b', column: 'needs', title: '给侧栏加一个按空间筛选的开关', cwd: '/Users/demo/code/mooring-sidebar', branch: 'feat/sidebar-scope-filter', status: 'error', status_label: '出错了', doing: '额度用完 · 今天 22:20 恢复', needs_you: true, updated: t - 9000 }),
+    card({ id: 'a3b', column: 'needs', title: '给侧栏加一个按空间筛选的开关', cwd: '/Users/demo/code/mooring-sidebar', branch: 'feat/sidebar-scope-filter', status: 'error', status_label: '出错了', doing: '额度用完 · 今天 22:20 恢复', continue_after: { ticked: false, line: '额度预计 22:20 恢复' }, pass_on: ['codex'], needs_you: true, updated: t - 9000 }),
     card({ id: 'a4', column: 'running', title: '手机端键盘挡住输入框', phase: 'working', status: 'running', status_label: '在跑', updated: t - 12 * 60 }),
     card({ id: 'a5', column: 'review', title: '合并 feat/ux-polish', status: 'review', status_label: '等你验收', needs_you: true, updated: t - 3600 }),
     card({ id: 'a6', title: '诊断页取消采样改临时文件', status: 'review', status_label: '等你验收', outcome: 'deferred', updated: t - 7200 }),
@@ -228,6 +228,40 @@ const driver: { cards?: Record<string, unknown>[]; answers: unknown[]; asks?: Re
   card,
 };
 
+const HANDOVER = `接手一段对话：原来是 Claude Code 在做，额度用完停在半路。你在同一台电脑上接着做。
+
+用户最近说的，从旧到新：
+- 给侧栏加一个按空间筛选的开关
+- 开关放在标题右边，别再多一行
+
+它停下前最后说的：
+开关已经画出来，筛选也接上了。还差：切换空间后记住上次的选择，和英文文案。
+
+它改过的文件，最近的在前：
+- src/sidebar/scope.rs
+- src/sidebar/view.rs
+
+原来的完整记录：
+/Users/demo/.claude/projects/mooring-sidebar/3f0c.jsonl
+每行一条 JSON，末尾是停下的地方。可能很大，只看末尾或搜关键词。
+
+先读那份记录的末尾，再核对现状，然后接着做；用户没叫停的就直接做下去，不必先问要不要开始。发消息、部署、合并、付费这类动作可能已经做过，先查清楚，不要重做。`;
+
+function found(machine: string, query: string, older: boolean) {
+  if (query.includes('没有')) return { matches: [] };
+  const hit = (o: Record<string, unknown>) => ({ space: 's-mooring', cwd: '/Users/demo/code/mooring', agent: 'claude', agent_name: 'Claude Code', role: 'agent', at: now() - 5400, ...o });
+  if (machine === 'dev-linux') return { matches: [hit({ session: 'old-b', title: '九月周报', space: 's-blog', cwd: '/home/demo/blog', role: 'user', text: `把${query}这一段写短一点`, at: now() - 40 * 86400 })] };
+  return older
+    ? { matches: [hit({ session: 'old-2', title: '输入框重写', agent: 'codex', agent_name: 'Codex', text: `第一版的${query}只在 iOS 上对`, at: now() - 12 * 86400 })] }
+    : {
+        matches: [
+          hit({ session: 'sess-a4', terminal: 'a4', title: '手机端键盘挡住输入框', text: `…RN 0.88 在 Android 上强制全屏绘制，${query}弹出时窗口不再缩小。偏移量取真实的标题栏高度…` }),
+          hit({ session: 'old-1', title: '修复分屏后画面错位', role: 'user', text: `${query}收起来以后画面还是错的`, at: now() - 3 * 86400 }),
+        ],
+        next: 'older',
+      };
+}
+
 function remote(machine: string) {
   const answer = (op: string, f: Record<string, unknown>): unknown => {
     if (op === 'answer' || op === 'trust' || op === 'update') driver.answers.push({ op, ...f });
@@ -264,6 +298,12 @@ function remote(machine: string) {
         return dirs(f);
       case 'quota':
         return quota();
+      case 'passon':
+        return { agents: [{ id: 'codex', name: 'Codex' }], text: HANDOVER };
+      case 'passonstart':
+        return { terminal: 'a2', tab: 'tab', space: 's-mooring' };
+      case 'search':
+        return found(machine, String(f.query), !!f.before);
       case 'ping':
         return {};
       default:
