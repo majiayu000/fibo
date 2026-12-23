@@ -114,6 +114,7 @@
 "不确定「继续」有没有发到，请看一眼终端" = "Not sure \"Continue\" arrived; please look at the terminal"
 "正在发「继续」，来不及改了" = "\"Continue\" is being sent; too late to change"
 "Agent 又开始了新的一轮，没有勾选；看完这一轮再定" = "The agent has started another turn, so this was not ticked; decide after that turn"
+"这个对话已经是另一轮了，没有取消；看一眼现在的再定" = "This conversation is on another turn now, so nothing was unticked; look at the current one first"
 "这个会话不是因为额度用完停下的，或者没写恢复时间" = "This session did not stop at a usage limit, or it does not say when the limit renews"
 "继续" = "Continue"
 "终端输入框里有没发的字，没有发送" = "There is unsent text in the terminal's input box; nothing was sent"

@@ -98,6 +98,31 @@ pub struct Machine {
     pub name: String,
 }
 
+/// What `agents` answers: every Agent the machine knows, in the order its window offers them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentChoices {
+    pub agents: Vec<AgentChoice>,
+    /// The `id` the machine's own new tasks start with.
+    pub default: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentChoice {
+    /// As `open` and `lastsession` take it.
+    pub id: String,
+    pub name: String,
+    /// None: the machine could not ask its login shell.
+    pub installed: Option<bool>,
+    /// `open` can hand it a first message; without one a phone has no use for starting it.
+    pub message: bool,
+    /// `open` can hand it pictures.
+    pub images: bool,
+    /// `lastsession` can find its conversations.
+    pub last: bool,
+    /// Picking one back up can carry a message.
+    pub last_message: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Hello {
     pub version: u32,

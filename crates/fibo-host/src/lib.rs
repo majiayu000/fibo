@@ -38,7 +38,7 @@ pub mod tool_text;
 pub use agents::calling_conversations;
 pub use agents::hook_token_env;
 pub use agents::hooks;
-pub use agents::launch::launch as agent_launch;
+pub use agents::launch::{launch as agent_launch, takes as agent_takes};
 pub use agents::mirror;
 pub use agents::modes_drive::switches as agent_modes_switch;
 pub use agents::terminal_env;

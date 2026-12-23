@@ -99,6 +99,33 @@ export type Card = {
   permission_full?: boolean | null;
   /** The subagents this conversation started; absent from hosts before 11-18. */
   subagents?: Subagent[];
+  /** 额度恢复后接着做, when there is something to tick or say; absent from hosts before 12-23. */
+  continue_after?: ContinueAfter | null;
+};
+
+/** The computer decides whether it may be ticked and says every word of it. */
+export type ContinueAfter = {
+  /** null: nothing to tick any more. */
+  ticked: boolean | null;
+  line: string | null;
+};
+
+/** What `agents` answers: every Agent the computer knows, and what starting it takes. */
+export type AgentChoices = {
+  agents: AgentChoice[];
+  /** The id its own new tasks start with. */
+  default: string;
+};
+
+export type AgentChoice = {
+  id: string;
+  name: string;
+  /** null: the computer could not tell. */
+  installed: boolean | null;
+  message: boolean;
+  images: boolean;
+  last: boolean;
+  last_message: boolean;
 };
 
 /** A todo you have not closed. Hosts before 11-08 send the first four fields only, and only

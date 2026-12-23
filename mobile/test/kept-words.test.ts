@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 
-test('words said during a send and a task that fails after leaving its page are kept', () => {
+test('words are kept through a send and a failed task, and a new task starts only what its computer has', () => {
   const output = execFileSync(process.execPath, [new URL('./native/kept-words.ts', import.meta.url).pathname], {
     cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8', timeout: 5000,
   });
@@ -10,5 +10,17 @@ test('words said during a send and a task that fails after leaving its page are 
     // The box the person moved on to is not written over.
     task: { handled: true, prompt: 'something else', failed: ['write the report'], told: true },
     offered: ['write the report'],
+    agents: {
+      // Nothing starts on a guess while the computer has not said what it has.
+      reading: { ok: false, writes: [], told: expect.any(String), name: '…' },
+      // It had Codex picked for another computer; this one has only its default.
+      own: {
+        name: 'Gemini CLI', pictures: false, last: false,
+        words: { ok: false, writes: [{ op: 'open', agent: 'gemini' }], told: 'stop here' },
+        picture: { ok: false, writes: [], told: expect.stringContaining('Gemini CLI') },
+      },
+      old: { name: 'Codex', pictures: true, last: true, words: { ok: false, writes: [{ op: 'open', agent: 'codex' }], told: 'stop here' } },
+      flipped: 'claude',
+    },
   });
 });

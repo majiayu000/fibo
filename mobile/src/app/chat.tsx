@@ -23,6 +23,7 @@ import { rowAnswers } from '@/ui/answers';
 import { CmdPreview } from '@/ui/cmdpreview';
 import { type How, queuedControlTarget, sendsNow, steerable } from '@/ui/busy';
 import { Composer } from '@/ui/composer';
+import { ContinueRow } from '@/ui/continuerow';
 import { KeyboardSafe } from '@/ui/keyboard';
 import { LiveWork, type LiveProps } from '@/ui/livework';
 import { cutShort } from '@/ui/toolview';
@@ -736,6 +737,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           onKey={press} onTerminal={term.open}
         />
       )}
+      {online && !!card && <ContinueRow machine={machine} device={device} card={card} can={supports(m, 'continueafter')} />}
       {!!error && <Notice tone="danger" text={error} />}
       {online && !card ? (
         <Notice text={tr('这个终端已经关了')} />
