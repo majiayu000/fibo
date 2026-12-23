@@ -72,6 +72,24 @@ pub(super) fn start(
                 shoot(name, cx);
             }
         }
+        if std::env::var("MOORING_FIXTURE_LIMIT").as_deref() == Ok("1") {
+            for (step, name) in ["remote-limit.png", "remote-limit-ticked.png", "remote-limit-pass-on.png"].iter().enumerate() {
+                let mut there = false;
+                for n in 0..200 {
+                    there = handle.update(cx, |v, window, cx| v.visual_remote_limit(step, n == 0, window, cx)).unwrap();
+                    if there {
+                        break;
+                    }
+                    wait(100).await;
+                }
+                assert!(there, "{name}: never got there");
+                wait(500).await;
+                shoot(name, cx);
+            }
+            eprintln!("remote limit PASS: ticked on its own host, handed over from its own drawer");
+            cx.update(|cx| cx.quit());
+            return;
+        }
         let selected = handle.update(cx, |v, window, cx| v.visual_step_board(window, cx)).unwrap();
         assert_eq!(selected.as_deref(), Some("remote:0:far"), "keyboard skipped far");
         let since = fibo_core::content::now();

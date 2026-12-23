@@ -12,6 +12,8 @@ use fibo_remote::protocol::Card;
 use gpui::App;
 use rustc_hash::FxHashSet;
 
+mod actions;
+
 const PREFIX: &str = "remote:";
 const HISTORY_PREFIX: &str = "remote-session:";
 
@@ -385,15 +387,13 @@ impl Workbench {
         instance: Option<&str>,
         cx: &Context<Self>,
     ) -> Option<(gpui::Stateful<gpui::Div>, Option<gpui::AnyElement>)> {
-        if !crate::ui::pr_checks::enabled(cx) || !card.online || self.machine_quiet(card.index) {
+        if !crate::ui::pr_checks::enabled(cx) {
             return None;
         }
-        let view = self.machine_view(card.index)?;
-        let owner = view.read(cx);
+        let (owner, session, cwd) = self.card_owner(card, instance, cx)?;
         if !owner.host.attached() {
             return None;
         }
-        let (session, cwd) = card.session_source(instance, owner.store.workspace_instance())?;
         let pr = owner.pr_for_card(session, cwd, cx)?;
         Some((
             super::card::RepoLabel::PullRequest(&pr).render(&card.board_id()),
@@ -446,6 +446,7 @@ impl Workbench {
             })
         };
         let (pr, fix) = self.remote_pr_labels(&r, instance.as_deref(), cx).unzip();
+        let limit = self.remote_limit_rows(&r, instance.as_deref(), cx);
         let link = T::color(T::link());
         let (word, state) = remote_badge(r.online, r.column, status, word.as_deref()).unzip();
         let frame = remote_frame(format!("card-{id}").into(), &r.machine, &title, word);
@@ -510,6 +511,7 @@ impl Workbench {
             )
             .child(super::card::title_with_pr(title, pr))
             .when_some(quote, |d, q| d.child(session_quote(r.column, q)))
+            .children(limit)
             .child(
                 div()
                     .flex()

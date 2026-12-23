@@ -36,11 +36,13 @@ fn shown(w: &Workspace, session: &str, now: u64) -> Option<Shown> {
 
 impl Workbench {
     /// The box and its line. `brief`: a board card, which speaks only while there is
-    /// something to tick; the drawer also says what came of it afterwards.
+    /// something to tick; the drawer also says what came of it afterwards. `self` owns the
+    /// session; `host` is its machine when another window shows the card.
     pub(super) fn continue_row(
         &self,
         session: &str,
         brief: bool,
+        host: Option<&str>,
         cx: &Context<Self>,
     ) -> Option<gpui::AnyElement> {
         let content = self.workspace.content.get(session)?;
@@ -50,25 +52,17 @@ impl Workbench {
             return None;
         }
         let turn = content.turn_key.clone();
-        let id = session.to_owned();
+        let (id, host) = (session.to_owned(), host.map(str::to_owned));
         Some(
             div()
                 .flex()
                 .flex_col()
                 .min_w_0()
                 .children(ticked.map(|on| {
-                    let id = id.clone();
                     tick_box("continue-after-quota", on, t!("额度恢复后接着做").into()).on_click(
                         cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.edit(
-                                Edit::ContinueAfterQuota {
-                                    session: id.clone(),
-                                    turn: turn.clone(),
-                                    on: !on,
-                                },
-                                cx,
-                            );
+                            this.continue_after_quota(host.as_deref(), &id, &turn, !on, cx);
                         }),
                     )
                 }))
@@ -83,8 +77,24 @@ impl Workbench {
                 .into_any_element(),
         )
     }
+    /// Ticks or unticks it on the machine that owns the session.
+    pub(super) fn continue_after_quota(
+        &mut self,
+        host: Option<&str>,
+        session: &str,
+        turn: &str,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let (session, turn) = (session.to_owned(), turn.to_owned());
+        self.on_sidebar_owner(host, cx, |owner, cx| {
+            owner.edit(Edit::ContinueAfterQuota { session, turn, on }, cx)
+        });
+    }
 }
 
+#[cfg(all(test, feature = "visual-test"))]
+pub(super) use tests::stopped;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,7 +103,7 @@ mod tests {
     const LIMIT: &str = "You've hit your 5-hour limit · resets 3pm (UTC)";
 
     /// The sample's failed session, stopped by its limit in a live terminal.
-    fn stopped() -> (Workspace, String) {
+    pub(in crate::workbench) fn stopped() -> (Workspace, String) {
         let mut w = fibo_core::sample::every_state();
         w.scheduled = Some(Default::default());
         let live = |w: &Workspace, s: &AgentSession| live_terminal(w, s).is_some();
@@ -102,6 +112,7 @@ mod tests {
             .expect("a live session in the sample");
         let mut s = (*w.agent_sessions[i]).clone();
         s.runtime = Agent::Claude;
+        s.transcript = "/log.jsonl".into();
         let id = s.id.clone();
         w.agent_sessions[i] = s.into();
         let mut c = w
