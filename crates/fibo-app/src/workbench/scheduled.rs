@@ -63,30 +63,3 @@ impl Workbench {
         });
     }
 }
-
-/// The sample's failed session, stopped by its limit in a live terminal.
-#[cfg(all(test, feature = "visual-test"))]
-pub(super) fn stopped() -> (Workspace, String) {
-    let mut w = fibo_core::sample::every_state();
-    w.scheduled = Some(Default::default());
-    let live = |w: &Workspace, s: &AgentSession| live_terminal(w, s).is_some();
-    let i = (w.agent_sessions.iter())
-        .position(|s| s.current && live(&w, s))
-        .expect("a live session in the sample");
-    let mut s = (*w.agent_sessions[i]).clone();
-    s.runtime = Agent::Claude;
-    s.transcript = "/log.jsonl".into();
-    let id = s.id.clone();
-    w.agent_sessions[i] = s.into();
-    let mut c = w
-        .content
-        .get(&id)
-        .map(|c| (**c).clone())
-        .unwrap_or_default();
-    c.turn = fibo_core::content::Turn::Error;
-    c.turn_key = "k".into();
-    c.error = "You've hit your 5-hour limit · resets 3pm (UTC)".into();
-    c.signal_at = 1_797_000_000;
-    w.content.insert(id.clone(), c.into());
-    (w, id)
-}
