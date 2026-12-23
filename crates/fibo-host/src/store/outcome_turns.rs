@@ -43,7 +43,7 @@ fn checkpoint_predecessor(
             "SELECT coalesce(json_extract(c.projection,'$.turn_key'),''),
                     coalesce(c.projection ->> 'turn_started',0)
              FROM session_content c JOIN log_files l USING(path)
-             WHERE l.path=?1 AND l.runtime=?2 AND l.cli_id=?3",
+             WHERE l.path=?1 AND l.runtime=?2 AND l.cli_id=?3 AND json_valid(c.projection)",
         )
         .map_err(db_error)?
         .query_row(

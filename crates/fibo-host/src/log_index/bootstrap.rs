@@ -21,7 +21,7 @@ impl Index {
                 // Content is a newly introduced object. Seed only cached recent identities that
                 // have no projection, once, without another directory walk or replacing cursors.
                 let missing = {
-                    let mut q=self.db.prepare("SELECT runtime,path FROM log_files WHERE updated>=?1 AND NOT EXISTS(SELECT 1 FROM session_content WHERE session_content.path=log_files.path AND json_extract(parser,'$._rules')=?2)").map_err(err)?;
+                    let mut q=self.db.prepare("SELECT runtime,path FROM log_files WHERE updated>=?1 AND NOT EXISTS(SELECT 1 FROM session_content WHERE session_content.path=log_files.path AND CASE WHEN json_valid(parser) THEN json_extract(parser,'$._rules') END=?2)").map_err(err)?;
                     let rows = q
                         .query_map(
                             [
@@ -36,18 +36,26 @@ impl Index {
                     rows.collect::<Result<Vec<_>, _>>().map_err(err)?
                 };
                 for (runtime, path) in missing {
-                    self.update(agent(&runtime)?, Path::new(&path), true)?;
+                    self.update_or_set_aside(agent(&runtime)?, Path::new(&path))?;
                 }
                 return Ok(());
             };
             let agent = agent(&runtime)?;
             self.counts.directories += 1;
             let mut children = vec![];
+            let mut whole = true;
             match fs::read_dir(&path) {
                 Ok(entries) => {
                     for entry in entries {
-                        let entry = entry?;
-                        let kind = entry.file_type()?;
+                        let (entry, kind) = match entry.and_then(|e| Ok((e.file_type()?, e))) {
+                            Ok((kind, entry)) => (entry, kind),
+                            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                            Err(e) if deletion::unreadable(Path::new(&path), &e) => {
+                                whole = false;
+                                break;
+                            }
+                            Err(e) => return Err(e),
+                        };
                         if kind.is_dir() {
                             if crate::agents::adapter(agent).descend(&entry.path()) {
                                 children.push(entry.path());
@@ -55,16 +63,16 @@ impl Index {
                         } else if kind.is_file()
                             && crate::agents::adapter(agent).is_transcript(&entry.path())
                         {
-                            self.update(agent, &entry.path(), true)?;
+                            self.update_or_set_aside(agent, &entry.path())?;
                         }
                     }
                 }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-                Err(e) if deletion::unreadable(Path::new(&path), &e) => {
-                    unreadable.insert(path);
-                    continue;
-                }
+                Err(e) if deletion::no_folder(&e) => (),
+                Err(e) if deletion::unreadable(Path::new(&path), &e) => whole = false,
                 Err(e) => return Err(e),
+            }
+            if !whole {
+                unreadable.insert(path.clone());
             }
             let tx = Self::immediate_tx(&mut self.db)?;
             for child in children {
@@ -74,8 +82,10 @@ impl Index {
                 )
                 .map_err(err)?;
             }
-            tx.execute("DELETE FROM log_scan_dirs WHERE path=?1", [path])
-                .map_err(err)?;
+            if whole {
+                tx.execute("DELETE FROM log_scan_dirs WHERE path=?1", [path])
+                    .map_err(err)?;
+            }
             tx.commit().map_err(err)?;
             self.counts.writes += 1;
             between(self)?;

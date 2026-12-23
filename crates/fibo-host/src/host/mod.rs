@@ -46,6 +46,7 @@ mod shell_watch;
 mod slow;
 mod snapshot;
 mod start_dir;
+mod startup_cards;
 mod status;
 mod status_log;
 mod wait;
@@ -775,3 +776,5 @@ mod shared_rows_tests;
 mod slow_reader_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unread_log_tests;

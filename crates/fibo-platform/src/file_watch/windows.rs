@@ -242,10 +242,9 @@ impl Watch {
             if followed.contains_key(path) {
                 continue;
             }
-            match std::fs::symlink_metadata(path) {
-                Ok(_) => (),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e),
+            // Gone, or not to be looked at: the other logs are still followed.
+            if std::fs::symlink_metadata(path).is_err() {
+                continue;
             }
             followed.insert(path.clone(), stamp(path));
             added.push(path.clone());

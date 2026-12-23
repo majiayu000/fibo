@@ -254,6 +254,13 @@ impl Workbench {
                 .text_color(T::color(T::muted()))
                 .child(text)
         };
+        let unread = &self.store.recognition().unread_logs;
+        if let Some(reason) = unread.get(&session.transcript) {
+            panel = panel.child(note(t!(
+                "这段对话记录现在读不了，显示的是之前读到的，会自动再试：{reason}",
+                reason
+            )));
+        }
         if card.partial_history {
             panel = panel.child(note(
                 t!("仅覆盖已索引的历史尾段与之后的增量；没有证据不等于没做。").into(),

@@ -743,6 +743,7 @@ impl Workbench {
             || previous.workspace_write_error != status.workspace_write_error
             || previous.terminal_hints != status.terminal_hints
             || previous.terminal_notes != status.terminal_notes
+            || previous.unread_logs != status.unread_logs
             || previous.terminal_commands != status.terminal_commands
             || previous.terminal_reports != status.terminal_reports
             || trust_asked(previous) != trust_asked(&status);

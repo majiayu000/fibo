@@ -269,15 +269,17 @@ impl Watch {
             if watches.followed.contains(path) {
                 continue;
             }
-            match std::fs::symlink_metadata(path) {
-                Ok(_) => (),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e),
+            // Gone, or not to be looked at: the other logs are still followed.
+            if std::fs::symlink_metadata(path).is_err() {
+                continue;
             }
             // A watched directory already says when a file in it is written to, at once.
             let parent = path.parent().unwrap_or(path);
             if !watches.paths.values().any(|p| p == parent) {
-                watches.add(path, FILE)?;
+                match watches.add(path, FILE) {
+                    Err(e) if gone(&e) || closed(&e) => continue,
+                    added => added?,
+                }
             }
             watches.followed.insert(path.clone());
             added.push(path.clone());

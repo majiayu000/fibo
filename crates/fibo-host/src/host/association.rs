@@ -505,7 +505,7 @@ pub(super) fn follow_associated(
     // Register first, then close the read/register race using the existing cursor.
     for path in watch.follow(&associated)? {
         if let Some(runtime) = index.runtime(&path) {
-            let changed = index.update(runtime, &path, true)?;
+            let changed = index.update_or_set_aside(runtime, &path)?;
             let mut found = index.take_touched();
             if let Some(t) = changed {
                 found.insert(0, t);
@@ -616,7 +616,12 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                             };
                             match watch.rx.recv_timeout(due) {
                                 Ok(batch) => break batch,
-                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => index.flush()?,
+                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                                    index.flush()?;
+                                    if !index.unread_due()?.is_empty() {
+                                        break fibo_platform::file_watch::Batch { events: vec![] };
+                                    }
+                                }
                                 Err(e) => return Err(io::Error::other(e)),
                             }
                         },
@@ -710,6 +715,7 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                             paths.insert(event.path);
                         }
                     }
+                    paths.extend(index.unread_due()?);
                     let transcripts = index.update_many(paths, event_id)?;
                     Association::apply_removals(&shared, &index)?;
                     if let Err(error) = association.apply(&shared, &index, &transcripts) {

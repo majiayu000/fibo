@@ -14,18 +14,13 @@ const KEPT_BY_PATH: [&str; 7] = [
 
 impl Index {
     /// An unavailable log root cannot tell us which of its transcripts were removed.
-    pub(super) fn can_confirm_absence(&self, path: &Path) -> io::Result<bool> {
+    pub(super) fn can_confirm_absence(&self, path: &Path) -> bool {
         let root = self
             .roots
             .iter()
             .find_map(|(_, root)| path.starts_with(root).then_some(root.as_path()))
             .or_else(|| path.parent());
-        let Some(root) = root else { return Ok(false) };
-        match fs::symlink_metadata(root) {
-            Ok(meta) => Ok(meta.is_dir()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(error),
-        }
+        root.is_some_and(|root| fs::symlink_metadata(root).is_ok_and(|meta| meta.is_dir()))
     }
 
     pub(super) fn delete_log(&mut self, held: &mut Held, path: &str) -> io::Result<()> {
@@ -90,9 +85,7 @@ impl Index {
         let gate = self.gate.clone();
         for path in paths {
             let log = Path::new(&path);
-            if !matches!(regular_file(log), Ok(None))
-                || !matches!(self.can_confirm_absence(log), Ok(true))
-            {
+            if !matches!(regular_file(log), Ok(None)) || !self.can_confirm_absence(log) {
                 continue;
             }
             let mut held = gate
@@ -144,24 +137,30 @@ impl Index {
 
 /// The log's metadata while a regular file is at `path`, `None` once nothing or something
 /// else is. The last component is never followed through a symlink.
-/// Whether `error` says this user may not look at `path`, which is then passed over and
-/// logged: a folder `sudo claude` made, say, must not stop every other session from being
-/// read. It is not proof that what was indexed under it is gone.
+/// Whether `error` is only about the folder `path`, which is then passed over and logged:
+/// one `sudo claude` made, or on a failing disk, must not stop every other session from
+/// being read. It is not proof that what was indexed under it is gone.
 pub(super) fn unreadable(path: &Path, error: &io::Error) -> bool {
-    let denied = denied(error);
-    if denied {
-        log::warn!("没有权限读，已跳过 {}：{error}", path.display());
+    let here = !unread::everywhere(error);
+    if here {
+        log::warn!("目录读不了，已跳过 {}：{error}", path.display());
     }
-    denied
+    here
 }
 
-fn denied(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::PermissionDenied
+/// No folder is there, or a file took its place: nothing in it is waiting to be read.
+pub(super) fn no_folder(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
 }
 
-/// Whether listing `dir` is refused right now.
+/// Whether `dir` is there but cannot be listed to its end right now.
 pub(super) fn closed(dir: &Path) -> bool {
-    fs::read_dir(dir).is_err_and(|e| denied(&e))
+    fs::read_dir(dir)
+        .and_then(|mut entries| entries.try_for_each(|e| e.map(drop)))
+        .is_err_and(|e| !no_folder(&e))
 }
 
 pub(super) fn regular_file(path: &Path) -> io::Result<Option<fs::Metadata>> {
@@ -172,12 +171,9 @@ pub(super) fn regular_file(path: &Path) -> io::Result<Option<fs::Metadata>> {
     }
 }
 
-/// Whether the log is known not to be there. One that may not be looked at is not.
-pub(super) fn confirmed_gone(path: &Path) -> io::Result<bool> {
-    match regular_file(path) {
-        Err(e) if denied(&e) => Ok(false),
-        meta => Ok(meta?.is_none()),
-    }
+/// Whether the log is known not to be there. One that cannot be looked at is not.
+pub(super) fn confirmed_gone(path: &Path) -> bool {
+    matches!(regular_file(path), Ok(None))
 }
 
 pub(super) fn indexed_inode(

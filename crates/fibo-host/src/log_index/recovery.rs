@@ -8,7 +8,7 @@ use std::{fs, io, path::PathBuf, time::Duration};
 /// file cursor logic still skips old bodies. No global scan and no retry timer.
 pub struct Recovery {
     queue: std::collections::VecDeque<(Agent, PathBuf)>,
-    current: Option<(Agent, fs::ReadDir)>,
+    current: Option<(Agent, PathBuf, fs::ReadDir)>,
 }
 impl Recovery {
     pub fn new(index: &Index, scopes: &[PathBuf]) -> Self {
@@ -36,8 +36,8 @@ impl Recovery {
                 }
                 index.counts.directories += 1;
                 match fs::read_dir(&path) {
-                    Ok(entries) => self.current = Some((runtime, entries)),
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                    Ok(entries) => self.current = Some((runtime, path, entries)),
+                    Err(e) if deletion::no_folder(&e) => continue,
                     Err(e) if deletion::unreadable(&path, &e) => {
                         index.queue_recovery(&[path])?;
                         continue;
@@ -45,18 +45,26 @@ impl Recovery {
                     Err(e) => return Err(e),
                 }
             }
-            let (runtime, entries) = self.current.as_mut().unwrap();
+            let (runtime, dir, entries) = self.current.as_mut().unwrap();
             match entries.next() {
                 Some(entry) => {
-                    let entry = entry?;
-                    let ty = entry.file_type()?;
+                    let (entry, ty) = match entry.and_then(|e| Ok((e.file_type()?, e))) {
+                        Ok((ty, entry)) => (entry, ty),
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                        Err(e) if deletion::unreadable(dir, &e) => {
+                            index.queue_recovery(std::slice::from_ref(dir))?;
+                            self.current = None;
+                            continue;
+                        }
+                        Err(e) => return Err(e),
+                    };
                     let adapter = crate::agents::adapter(*runtime);
                     if ty.is_dir() {
                         if adapter.descend(&entry.path()) {
                             self.queue.push_back((*runtime, entry.path()));
                         }
                     } else if ty.is_file() && adapter.is_transcript(&entry.path()) {
-                        if let Some(t) = index.update(*runtime, &entry.path(), true)? {
+                        if let Some(t) = index.update_or_set_aside(*runtime, &entry.path())? {
                             transcripts.push(t);
                         }
                     }

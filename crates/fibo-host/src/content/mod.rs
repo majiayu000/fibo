@@ -23,7 +23,7 @@ pub mod prompt_unread;
 mod result;
 mod rules;
 pub use children::{children, link_child, ChildDialog, Children, CHILD_SIGNAL};
-pub use db::{card, load, save, save_records, save_state, schema};
+pub use db::{card, damaged, load, save, save_records, save_state, schema};
 use rules::*;
 pub(crate) use rules::{claims_done, claude_input, preview_ports, re, user_text};
 // A session_meta line may exceed the 16 KiB head budget because of base_instructions.
@@ -148,7 +148,8 @@ pub fn seconds(v: &Value) -> u64 {
     v.as_str()
         .and_then(|s| s.parse::<jiff::Timestamp>().ok())
         .map(|d| d.as_second().max(0) as u64)
-        .or_else(|| v.as_u64())
+        // One no column can hold is no time at all, and would fail the write of its log.
+        .or_else(|| v.as_u64().filter(|n| i64::try_from(*n).is_ok()))
         .unwrap_or(0)
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]

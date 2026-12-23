@@ -23,6 +23,7 @@ mod recovery;
 mod search;
 mod tools;
 mod touch;
+mod unread;
 mod update;
 
 use elide::Elide;
@@ -375,7 +376,7 @@ impl Index {
     /// nothing wrong: it stays that way for as long as that CLI is not installed.
     pub fn lost_logs(&self, scopes: &[PathBuf]) -> io::Result<bool> {
         for scope in scopes.iter().filter(|p| !p.exists()) {
-            if self.can_confirm_absence(scope)? && !self.logs_under(scope)?.is_empty() {
+            if self.can_confirm_absence(scope) && !self.logs_under(scope)?.is_empty() {
                 return Ok(true);
             }
         }
@@ -386,11 +387,11 @@ impl Index {
         // Check filesystem existence off-lock first; only take `gate.write()` for actual deletes.
         let mut missing = Vec::new();
         for scope in scopes {
-            if !self.can_confirm_absence(scope)? {
+            if !self.can_confirm_absence(scope) {
                 continue;
             }
             for path in self.logs_under(scope)? {
-                if deletion::confirmed_gone(Path::new(&path))? {
+                if deletion::confirmed_gone(Path::new(&path)) {
                     missing.push(path);
                 }
             }
@@ -401,7 +402,7 @@ impl Index {
                 .write()
                 .map_err(|_| io::Error::other("log cursor lock poisoned"))?;
             for path in missing {
-                if !deletion::confirmed_gone(Path::new(&path))? {
+                if !deletion::confirmed_gone(Path::new(&path)) {
                     continue;
                 }
                 if let Err(error) = self.delete_log(&mut held, &path) {
@@ -661,7 +662,14 @@ impl Index {
                         && e.cursor.identity.as_ref().is_some_and(|(key, _)| key == id)
                 })
                 .then(|| e.parser.card.clone()),
-            None => crate::content::card(db, path, owner)?,
+            None => match crate::content::card(db, path, owner) {
+                Err(e) if crate::content::damaged(&e) => {
+                    drop(held);
+                    self.damaged(path, &e)?;
+                    return Ok(None);
+                }
+                card => card?,
+            },
         };
         drop(held);
         if let Some(c) = card.as_mut().filter(|c| c.name.is_empty()) {
