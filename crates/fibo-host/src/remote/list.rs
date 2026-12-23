@@ -114,11 +114,15 @@ fn todo(w: &Workspace, t: &Task, now: u64, can_settle: bool) -> rp::Todo {
     let state = status::task_state(w, t, now);
     let log = w.task_logs.get(&t.id);
     let waiting = status::todo_waiting(w, &t.id, now);
-    let working =
-        (w.agent_sessions.iter().map(|s| &**s)).filter(|s| s.task.as_ref() == Some(&t.id));
-    let terminal = (waiting.iter().copied().chain(working))
+    let of = |s: &&AgentSession| s.task.as_ref() == Some(&t.id);
+    let working = (w.agent_sessions.iter().map(|s| &**s)).filter(of);
+    let mut ours = waiting.iter().copied().chain(working);
+    let terminal = (ours.clone())
         .find_map(|s| status::live_terminal(w, s))
         .map(|term| term.id.clone());
+    let behind = (terminal.is_none())
+        .then(|| ours.find(|s| w.background_job(s).is_some()))
+        .flatten();
     // A closed one keeps its day but is late for nothing, as `due_tasks`.
     let due = w.task_due(&t.id).filter(|_| !state.closed());
     let days = due.and_then(|day| days_until(day, now));
@@ -143,6 +147,7 @@ fn todo(w: &Workspace, t: &Task, now: u64, can_settle: bool) -> rp::Todo {
             .collect(),
         created: log.and_then(|l| l.created),
         terminal,
+        session: behind.map(|s| s.id.clone()),
         due: due.map(str::to_owned),
         due_label: due.map(|day| due_label(day, now)),
         overdue: days.is_some_and(|d| d < 0),
@@ -280,6 +285,20 @@ mod tests {
             t.state_label.as_deref(),
             Some(status::task_state(&w, w.tasks.last().unwrap(), now).label())
         );
+        assert_eq!(t.session, None);
+        // In the background there is no terminal: its own id, so 开始 makes no second Agent.
+        let s = w.agent_sessions[session].clone();
+        for t in &mut w.terminals {
+            t.state = ProcessState::Exited;
+        }
+        assert_eq!(todo(&w, w.tasks.last().unwrap(), now, true).session, None);
+        w.background_jobs.push(BackgroundJob {
+            id: "job".into(),
+            runtime: s.runtime,
+            cli_session_id: s.cli_session_id.clone(),
+        });
+        let t = todo(&w, w.tasks.last().unwrap(), now, true);
+        assert_eq!((t.terminal, t.session), (None, Some(s.id.clone())));
     }
 
     /// The phone's cards say what the window says, on every sample case.

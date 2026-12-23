@@ -36,7 +36,8 @@ pub fn quiet_space_waiting(w: &Workspace, space: &str, now: u64) -> usize {
             || (w.lost_agents.values().flatten()).any(|lost| *lost == s.id)
     };
     (w.agent_sessions.iter())
-        .filter(|s| w.session_home(s) == Some(space) && asks_for_you(w, s, now) && open(s))
+        // The space last: finding it can walk every folder, and few conversations wait.
+        .filter(|s| asks_for_you(w, s, now) && open(s) && w.session_home(s) == Some(space))
         .count()
 }
 

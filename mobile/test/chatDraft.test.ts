@@ -8,6 +8,7 @@ import {
   chatDraft,
   editDraftText,
   forgetChatDraft,
+  gatherChatDraft,
   keepChatDraft,
   sendDraft,
   takeSavedDraft,
@@ -250,4 +251,14 @@ test('forgetChatDraft clears only the targeted machine', () => {
   expect(chatDraft(a2).text).toBe('');
   expect(chatDraft(b1).text).toBe('stay');
   forgetChatDraft('forget-b');
+});
+
+test('words for a conversation follow it from every terminal it has left, and no other', () => {
+  const at = (terminal: string, session: string | null = 'gone') => ({ machine: 'follows', device: 'pair', terminal, session });
+  keepChatDraft(at('old'), (d) => ({ ...d, text: 'half' }));
+  keepChatDraft(at('old', 'else'), (d) => ({ ...d, text: 'not mine' }));
+  gatherChatDraft(at('new'));
+  expect(chatDraft(at('new')).text).toBe('half');
+  expect(chatDraft(at('old')).text).toBe('');
+  expect(chatDraft(at('old', 'else')).text).toBe('not mine');
 });

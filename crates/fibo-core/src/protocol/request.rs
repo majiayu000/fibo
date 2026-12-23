@@ -290,6 +290,10 @@ pub enum Request {
         query: String,
         sessions: Vec<String>,
         before: Option<MessagePosition>,
+        /// For a phone: secrets are hidden in the whole message before its passage is cut out,
+        /// and one that matches only inside a secret is left out.
+        #[serde(default)]
+        redacted: bool,
     },
     /// Open the exact saved message selected in the desktop search results.
     ReadSearchMessage {

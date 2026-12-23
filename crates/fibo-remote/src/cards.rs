@@ -93,6 +93,10 @@ pub struct Todo {
     /// One that needs you comes before the others.
     #[serde(default)]
     pub terminal: Option<String>,
+    /// With no such terminal, one its CLI runs in the background: a page to open instead of
+    /// starting a second Agent on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
     /// The day to look at it again, `YYYY-MM-DD` as stored, and how the window says it
     /// (`已到期 3 天`). This and the rest are absent from hosts before 12-24.
     #[serde(default, skip_serializing_if = "Option::is_none")]

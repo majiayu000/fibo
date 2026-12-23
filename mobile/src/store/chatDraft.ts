@@ -134,6 +134,17 @@ export function moveChatDraft(from: ChatDraftTarget, to: ChatDraftTarget) {
   changed();
 }
 
+/** Everything written for this conversation while it was in other terminals. */
+export function gatherChatDraft(to: ChatDraftTarget) {
+  if (!to.device || to.session === null) return;
+  for (const key of [...all.keys()]) {
+    const [machine, device, terminal, session] = JSON.parse(key) as [string, string, string, string | null];
+    if (machine === to.machine && device === to.device && session === to.session && terminal !== to.terminal) {
+      moveChatDraft({ machine, device, terminal, session }, to);
+    }
+  }
+}
+
 /** Drops every in-memory draft belonging to a forgotten computer. */
 export function forgetChatDraft(machine: string) {
   let removed = false;

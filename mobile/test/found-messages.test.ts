@@ -29,7 +29,7 @@ test('交给另一个 Agent shows all of it first, sends back what was read, and
     sameId: true,
     // Refused, or other words: another start.
     newAfterRefusal: true,
-    newForOtherWords: true,
+    newForOtherWords: true, sameStart: true,
     sent: { session: 's', turn: 'k1', to: 'codex', text: 'all of it' },
     options: { device: 'pair', capability: 'passonstart' },
     terminal: 't9',

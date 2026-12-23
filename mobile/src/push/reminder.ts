@@ -17,9 +17,10 @@ export function reminderRings(m: Machine, status: Status, notify: Settings['noti
     && !(notify.quiet && (minute < 8 * 60 || minute >= 23 * 60));
 }
 
-export function deferredWords(m: Machine, status: Status, notify: Settings['notify'], now = Date.now()): string {
+/** `inTerminal`: the computer rings only for a conversation in a running terminal. */
+export function deferredWords(m: Machine, status: Status, notify: Settings['notify'], inTerminal: boolean, now = Date.now()): string {
   const then = new Date(now + HOUR * 1000);
-  return reminderRings(m, status, notify, then.getHours() * 60 + then.getMinutes())
+  return inTerminal && reminderRings(m, status, notify, then.getHours() * 60 + then.getMinutes())
     ? tr('一小时后再提醒你')
     : tr('先放一边，一小时后回到首页，不会响');
 }

@@ -9,7 +9,7 @@ import { FlatList, type LayoutChangeEvent, type ListRenderItemInfo, Platform, Pr
 import { BlurTargetView } from 'expo-blur';
 import { approve, canAnswer, canMarkDone, canSettle, deny, oops, settle } from '@/actions';
 import { tr } from '@/i18n';
-import { type Card, type HubState, type Machine, lastSnapshotAt, reconnect, supports } from '@/remote/hub';
+import { type HubState, type Machine, lastSnapshotAt, reconnect, supports } from '@/remote/hub';
 import { useHubSelector } from '@/remote/selectors';
 import { usePush } from '@/push/provider';
 import { deferredWords } from '@/push/reminder';
@@ -150,7 +150,7 @@ function ApprovalRow({ m, c, t, place, named }: Item & { t: Theme; place: string
   );
 }
 
-type Settler = (m: Machine, c: Card, outcome: 'done' | 'deferred') => Promise<void>;
+type Settler = (m: Machine, c: Shown, outcome: 'done' | 'deferred') => Promise<void>;
 
 function completion({ m, c }: Item, onSettle: Settler) {
   // On a row, the button is for what waits on your word; the rest is swiped, or marked inside.
@@ -190,7 +190,8 @@ function Swiped({ m, c, t, last, nth, named, boxed, onSettle }: Item & { t: Them
       {can ? (
         <Swipe
           left={{ label: tr('标记完成'), color: t.okBg, fg: t.ok, run: () => onSettle(m, c, 'done') }}
-          right={{ label: tr('稍后提醒'), color: t.waitBg, fg: t.wait, run: () => onSettle(m, c, 'deferred') }}
+          // An ended one does not come back in an hour: nothing would put it before you again.
+          right={c.other === 'ended' ? undefined : { label: tr('稍后提醒'), color: t.waitBg, fg: t.wait, run: () => onSettle(m, c, 'deferred') }}
         >
           {body}
         </Swipe>
@@ -272,7 +273,7 @@ export default function Inbox() {
     return settle(m, c, next).then((receipt) => {
       if (!receipt || !mounted.current) return;
       clearTimeout(undoTimer.current);
-      const text = outcome === 'done' ? tr('已标记完成') : deferredWords(m, push.current.status(m), settings.get().notify);
+      const text = outcome === 'done' ? tr('已标记完成') : deferredWords(m, push.current.status(m), settings.get().notify, !c.other);
       setUndo({ text, back: () => run(settle(m, { ...c, outcome_seen: receipt.after, outcome_version: receipt.version }, receipt.before)) });
       undoTimer.current = setTimeout(() => {
         if (mounted.current) setUndo(null);

@@ -259,8 +259,10 @@ test('a swipe to 稍后提醒 promises a ring only when one will come', () => {
   expect([7 * 60 + 59, 8 * 60, 22 * 60 + 59, 23 * 60].map((at) => reminderRings(m, 'registered', quiet, at))).toEqual([false, true, true, false]);
   // Quiet hours count from when it comes back, an hour on, not from the swipe.
   const evening = new Date(2026, 11, 24, 22, 30).getTime();
-  expect(deferredWords(m, 'registered', quiet, evening)).toBe('先放一边，一小时后回到首页，不会响');
-  expect(deferredWords(m, 'registered', on, evening)).toBe('一小时后再提醒你');
+  expect(deferredWords(m, 'registered', quiet, true, evening)).toBe('先放一边，一小时后回到首页，不会响');
+  expect(deferredWords(m, 'registered', on, true, evening)).toBe('一小时后再提醒你');
+  // One in no terminal: the computer has nothing to ring for.
+  expect(deferredWords(m, 'registered', on, false, evening)).toBe('先放一边，一小时后回到首页，不会响');
 });
 
 test('an unauthenticated proof, disabled pairing or insufficient permission never resolves a notice', async () => {

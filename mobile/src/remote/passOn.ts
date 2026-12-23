@@ -11,20 +11,22 @@ export async function readHandover(machine: string, session: string, turn: strin
   return (await remote(machine)?.request<Handover>('passon', { session, turn }, READ_TIMEOUT_MS)) ?? null;
 }
 
-/** A start that may have arrived keeps its id, also when the page is left and opened again: the
- *  same words to the same Agent then get the first one's terminal, never a second. */
-const unsure = new Map<string, string>();
+/** A start that may have arrived is sent again as it was, words and all, also when the page is
+ *  left and opened again: it then gets the first one's terminal, never a second. The words read
+ *  since may differ, as the new Agent writes its progress on the same todo. */
+const unsure = new Map<string, { request: string; text: string }>();
 
 export async function startHandover(
   machine: string,
   device: string | undefined,
   start: { session: string; turn: string; to: string; text: string },
 ): Promise<string | undefined> {
-  const key = JSON.stringify([machine, device, start]);
-  const request = unsure.get(key) ?? requestId();
-  unsure.set(key, request);
+  const { session, turn, to } = start;
+  const key = JSON.stringify([machine, device, session, turn, to]);
+  const sent = unsure.get(key) ?? { request: requestId(), text: start.text };
+  unsure.set(key, sent);
   try {
-    const ok = await write<{ terminal?: string }>(machine, 'passonstart', { ...start, request }, { device, capability: 'passonstart' });
+    const ok = await write<{ terminal?: string }>(machine, 'passonstart', { ...start, ...sent }, { device, capability: 'passonstart' });
     unsure.delete(key);
     return ok?.terminal;
   } catch (e) {

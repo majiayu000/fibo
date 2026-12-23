@@ -85,7 +85,8 @@ export function retry(id: string) {
       if (x.id !== id) return x;
       if (x.spent) return { ...x, id: newId(), tried: 0, how: undefined, was: undefined, spent: undefined, error: undefined, held: undefined, draft: undefined };
       // Held back is not a refusal: the same answer again says nothing about the id.
-      return { ...x, was: x.held === undefined ? x.error : undefined, error: undefined, held: undefined };
+      // Nor does a yes to sending both outlast the words it was given for: look again.
+      return { ...x, was: x.held === undefined ? x.error : undefined, error: undefined, held: undefined, draft: undefined };
     }),
   }));
 }
@@ -101,6 +102,22 @@ export function hold(id: string, words: string, error: string) {
 export function join(id: string) {
   return box.set((v) => ({
     items: v.items.map((x) => (x.id === id && x.held !== undefined ? { ...x, draft: 'join', error: undefined, held: undefined } : x)),
+  }));
+}
+
+/**
+ * The conversation runs in another terminal now. One never typed goes there as new: the
+ * computer ties an id to its terminal. One that may have arrived waits for the person.
+ */
+export async function rehome(of: { machine: string; device: string; session: string }, terminal: string) {
+  const left = (x: Unsent) => x.machine === of.machine && x.device === of.device && x.session === of.session && x.terminal !== terminal;
+  if (!box.get().items.some(left)) return;
+  await box.set((v) => ({
+    items: v.items.map((x) => {
+      if (!left(x)) return x;
+      if (x.tried === 0) return { ...x, terminal, id: newId(), held: undefined, how: undefined, was: undefined, spent: undefined, draft: undefined };
+      return { ...x, terminal, spent: true, was: undefined, draft: undefined, error: x.error ?? tr('对话换了终端，不确定这句之前发出去没有。请先看一眼再决定要不要重发') };
+    }),
   }));
 }
 

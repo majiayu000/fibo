@@ -48,7 +48,7 @@ function TodoDetail({ m, machine, id, named }: { m?: Machine; machine: string; i
   const bottom = useBottom();
   const device = m?.link.device;
   // A computer that knows `todoadd` also starts a todo when asked to open one.
-  const starts = !!live && !live.terminal && supports(m, 'open') && supports(m, 'todoadd');
+  const starts = !!live && !live.terminal && !live.session && supports(m, 'open') && supports(m, 'todoadd');
   // An older computer cannot say which Agents it has.
   const asks = starts && supports(m, 'agents');
   const { choices, failed: unread } = useAgentChoices(asks ? m : undefined);
@@ -64,7 +64,8 @@ function TodoDetail({ m, machine, id, named }: { m?: Machine; machine: string; i
     );
   }
   const canClose = !!live && supports(m, 'todooutcome');
-  const canStart = starts || !!live?.terminal;
+  const goesOn = !!live && !!(live.terminal || live.session);
+  const canStart = starts || goesOn;
   const notes = [...(todo.notes ?? [])].reverse();
 
   async function settle() {
@@ -91,6 +92,7 @@ function TodoDetail({ m, machine, id, named }: { m?: Machine; machine: string; i
   function work() {
     if (!live || !visit.current || !currentPairing()) return;
     if (live.terminal) router.push({ pathname: '/chat', params: { machine, terminal: live.terminal } });
+    else if (live.session) router.push({ pathname: '/chat', params: { machine, session: live.session } });
     // With no list to choose from it is the todo's own Agent, which the button names.
     else if (asks && !unread) setChoosing(true);
     else start();
@@ -180,7 +182,7 @@ function TodoDetail({ m, machine, id, named }: { m?: Machine; machine: string; i
             )}
             {canStart && (
               <View style={{ flex: 1 }}>
-                <Wide label={live?.terminal ? tr('接着做') : !asks || unread ? tr('用 {agent} 开始', { agent: agentName(todo) }) : tr('开始')} disabled={busy || (choosing && !choices)} onPress={work} />
+                <Wide label={goesOn ? tr('接着做') : !asks || unread ? tr('用 {agent} 开始', { agent: agentName(todo) }) : tr('开始')} disabled={busy || (choosing && !choices)} onPress={work} />
               </View>
             )}
           </View>

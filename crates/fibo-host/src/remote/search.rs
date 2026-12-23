@@ -29,6 +29,7 @@ pub(super) fn search(socket: &Path, request: &Value) -> io::Result<Value> {
         query: query.to_owned(),
         sessions: sessions.keys().map(|id| (*id).to_owned()).collect(),
         before,
+        redacted: true,
     };
     let Reply::MessageMatches { messages, next } = rpc(socket, &ask)? else {
         return Err(io::Error::other("unexpected reply"));
@@ -84,6 +85,7 @@ fn hit(w: &Workspace, s: &AgentSession, m: &MessageMatch) -> rp::Match {
         } else {
             rp::Speaker::Agent
         },
+        // Again here: a host from before `redacted` sends the passage as it is saved.
         text: redact(&m.text).into_owned(),
     }
 }

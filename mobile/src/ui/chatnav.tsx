@@ -26,7 +26,7 @@ export function ChatNav({ m, c, live, named, onDiff, onTerminal }: { m?: Machine
           </Text>
           {c && live && (
             <>
-              <Text style={{ fontSize: 12, color: t.dim }}> · </Text>
+              <Text style={{ fontSize: 12, color: t.dim, flexShrink: 0, marginHorizontal: 3 }}>·</Text>
               <RunningWord c={c} color={statusColor(c, t)} style={{ fontSize: 12, flexShrink: 0 }} />
             </>
           )}

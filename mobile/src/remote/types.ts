@@ -243,6 +243,8 @@ export type Todo = {
   created?: number | null;
   /** The open terminal of a conversation working on it, one that needs you first. */
   terminal?: string | null;
+  /** With none, one that runs in the background: opened by its own id. */
+  session?: string | null;
   /** The day to look at it again and how the computer says it; absent from hosts before 12-24,
    *  as is everything below. Whether that day has passed or is today goes by its calendar. */
   due?: string | null;

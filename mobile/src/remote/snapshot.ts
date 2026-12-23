@@ -74,7 +74,7 @@ export async function readSnapshot(
       fields: {
         cards: list.terminals,
         others: list.others ?? [],
-        ...listed({ ...list, spaces: list.spaces ?? [], todos: list.todos ?? [], warnings: list.warnings ?? [] }, name, current),
+        ...listed({ ...list, spaces: list.spaces ?? [], todos: list.todos ?? [], warnings: list.warnings ?? [], others_more: list.others_more ?? 0 }, name, current),
       },
     };
   }
@@ -89,7 +89,7 @@ export async function readSnapshot(
     if (!previous) throw new Error('invalid full cards response');
     return null;
   }
-  // A whole reply without warnings is from a host that has none to say: one it replaced may have.
-  const all = previous ? reply : { ...reply, warnings: reply.warnings ?? [] };
+  // A whole reply without these is from a host that has none to say: one it replaced may have.
+  const all = previous ? reply : { ...reply, warnings: reply.warnings ?? [], others_more: reply.others_more ?? 0 };
   return { rev: reply.rev, fields: { cards, others, ...listed(all, name, current) } };
 }

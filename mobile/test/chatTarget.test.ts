@@ -32,7 +32,7 @@ test('its Agent leaves the terminal: the page keeps the conversation and says so
   const after = see(m);
   expect(after).toMatchObject({ state: 'ended', terminal: 't', session: 'A', pane: { id: 't' } });
   expect(after.card).toBeUndefined();
-  expect(closedWords(after, m)).toBe('Agent 已退出');
+  expect(closedWords(after, m, true)).toBe('Agent 已退出');
 });
 
 test('its terminal closes: the same, with no terminal to look at', () => {
@@ -42,7 +42,7 @@ test('its terminal closes: the same, with no terminal to look at', () => {
   const after = see(m);
   expect(after).toMatchObject({ state: 'ended', session: 'A', other: { resumable: true } });
   expect(after.pane).toBeUndefined();
-  expect(closedWords(after, m)).toBe('终端已关闭');
+  expect(closedWords(after, m, true)).toBe('终端已关闭');
 });
 
 test('another conversation in its terminal is offered, not mixed in', () => {
@@ -94,7 +94,7 @@ test('opened by session alone: its terminal while one runs it, else read-only', 
   const m = machine([], { others: [bg] });
   const at = visit({ session: 'A' })(m);
   expect(at).toMatchObject({ state: 'ended', terminal: '', session: 'A' });
-  expect(closedWords(at, m)).toBe('它在电脑后台里跑，没有终端；接着聊会把它接到一个终端里\n等你回答 · 用哪个？');
+  expect(closedWords(at, m, true)).toBe('它在电脑后台里跑，没有终端；接着聊会把它接到一个终端里\n等你回答 · 用哪个？');
   // Even one the computer no longer lists can be read.
   expect(visit({ session: 'gone' })(machine([]))).toMatchObject({ state: 'ended', session: 'gone' });
 });
@@ -115,7 +115,7 @@ test('接着聊 waits on its own conversation while the Agent starts, and says w
   const m = machine([launch('failed')], { others: [ended('A')] });
   const failed = see(m);
   expect(failed).toMatchObject({ state: 'ended', session: 'A', other: { resumable: true } });
-  expect(closedWords(failed, m)).toContain('没启动起来');
+  expect(closedWords(failed, m, true)).toContain('没启动起来');
 });
 
 test('away, the page is what it was', () => {
@@ -132,7 +132,7 @@ test('an old computer sends no others: the messages stay and nothing it cannot d
   const at = see(m);
   expect(at).toMatchObject({ state: 'ended', session: 'A' });
   expect(at.other).toBeUndefined();
-  expect(closedWords(at, m)).toBe('这个终端已经关了');
+  expect(closedWords(at, m, true)).toBe('这个终端已经关了');
 });
 
 test('a draft goes with its conversation to the terminal it is picked up in, and to no other', () => {

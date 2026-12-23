@@ -41,7 +41,11 @@ function PassOnDetail({ machine, session, turn, to }: Params) {
     if (!wanted) return;
     let live = true;
     readHandover(machine, session, turn)
-      .then((h) => { if (live && h) setRead(h); })
+      .then((h) => {
+        if (!live || !h) return;
+        setRead(h);
+        setError('');
+      })
       .catch((e: Error) => { if (live) setError(e.message); });
     return () => { live = false; };
   }, [wanted, machine, session, turn, attempt]);

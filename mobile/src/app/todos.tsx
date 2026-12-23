@@ -58,6 +58,7 @@ function Row({ item, t, named }: { item: TodoItem; t: Theme; named: boolean }) {
               // As it is now: the list does not redraw for each conversation's change.
               const terminal = waitingTerminal(getMachine(m.id), todo);
               if (terminal) router.push({ pathname: '/chat', params: { machine: m.id, terminal } });
+              else if (todo.waiting && !todo.terminal && todo.session) router.push({ pathname: '/chat', params: { machine: m.id, session: todo.session } });
               else show();
             }}
             style={{ marginLeft: 'auto' }}

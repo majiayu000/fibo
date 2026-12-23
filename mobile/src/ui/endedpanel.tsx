@@ -64,7 +64,7 @@ export function EndedPanel({ m, target, draft }: { m?: Machine; target: Target; 
   const can = online && !!other?.resumable && supports(m, 'open');
   const unsent = !!text || pictures.length > 0;
   return (
-    <Panel text={closedWords(target, m)} more={unsent ? (can ? tr('没发的话还留着，接着聊时带过去：{text}', { text }) : tr('没发的话还留着：{text}', { text })) : undefined}>
+    <Panel text={closedWords(target, m, can)} more={unsent ? (can ? tr('没发的话还留着，接着聊时带过去：{text}', { text }) : tr('没发的话还留着：{text}', { text })) : undefined}>
       {can && <Btn primary disabled={busy} label={tr('接着聊')} onPress={() => void run(resume)} />}
       {taken && <Btn label={tr('去看这个终端里的「{title}」', { title: cardTitle(taken) })} onPress={() => router.replace({ pathname: '/chat', params: { machine: m.id, terminal: taken.id } })} />}
     </Panel>

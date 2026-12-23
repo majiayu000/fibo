@@ -282,6 +282,7 @@ export const chat: Record<string, Entry> = {
   '再发一次？': 'Send it again?',
   '再发一次': 'Send again',
   '电脑没有确认上一次的结果，这句话可能已经发出去了。请先看一眼对话，再发可能会重复。': "The computer never confirmed the last attempt, so this message may already be there. Check the conversation first; sending again could repeat it.",
+  '对话换了终端，不确定这句之前发出去没有。请先看一眼再决定要不要重发': "The conversation moved to another terminal, so it's unclear whether this was sent. Check before resending",
   '隔了一天以上，不确定之前发出去没有。请先看一眼原对话再决定要不要重发': "It's been over a day, so it's unclear whether this was sent. Check the original conversation before resending",
   '上一条还在发送，刚说的话已放进输入框': 'Still sending the last message. What you just said is in the box',
   '「{name}」先不管了，里面的对话不在手机上列出。这段对话没有关。': "“{name}” is put aside, so its conversations aren't listed on the phone. This one isn't closed.",

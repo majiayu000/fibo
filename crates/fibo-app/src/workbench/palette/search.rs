@@ -303,6 +303,7 @@ impl Workbench {
                     query: query.clone(),
                     sessions,
                     before: trail.last().cloned(),
+                    redacted: false,
                 })
             });
             let Ok(asked) = asked else {

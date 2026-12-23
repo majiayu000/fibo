@@ -66,6 +66,13 @@ await attempt();
 await attempt();
 await attempt({ text: 'other' });
 const [a, b, c, d, e] = ids();
+// The new Agent wrote on the todo meanwhile, so the page reads other words: still the first start.
+fail = new UnknownWrite('?');
+await attempt();
+fail = null;
+await attempt({ text: 'with its progress' });
+const [lost, again] = calls.slice(-2).map((x) => x.fields);
+const sameStart = lost.request === again.request && again.text === start.text;
 const { request: _request, ...sent } = calls[1].fields;
 fail = null;
 
@@ -100,6 +107,7 @@ console.log(JSON.stringify({
   sameId: a === b,
   newAfterRefusal: b !== c && c !== d,
   newForOtherWords: d !== e,
+  sameStart,
   sent,
   options: calls[1].options,
   terminal,

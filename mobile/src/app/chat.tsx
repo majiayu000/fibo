@@ -29,7 +29,7 @@ import { ChatFactsView } from '@/ui/chatfacts';
 import { ChatCompletion } from '@/ui/completion';
 import { Composer } from '@/ui/composer';
 import { EndedPanel, LaunchPanel } from '@/ui/endedpanel';
-import { type Shown, otherCard, otherId } from '@/ui/others';
+import { type Shown, otherCard, otherId, runsElsewhere } from '@/ui/others';
 import { chatFacts } from '@/ui/facts';
 import { AfterLimit } from '@/ui/afterlimit';
 import { KeyboardSafe } from '@/ui/keyboard';
@@ -54,6 +54,7 @@ import { ModeSheet } from '@/ui/modesheet';
 import { agentName } from '@/ui/status';
 import { UnsentLine } from '@/ui/unsentLine';
 import { useStopUnsure } from '@/ui/useStopUnsure';
+import { useWordsFollow } from '@/ui/useWordsFollow';
 import { sendTarget } from '@/ui/sent';
 import { UserLine } from '@/ui/userLine';
 import { useTheme } from '@/ui/theme';
@@ -142,6 +143,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
     () => unsentItems.filter((u) => u.machine === machine && u.terminal === terminal && u.session === draftSession),
     [unsentItems, machine, terminal, draftSession],
   );
+  useWordsFollow(draftTarget, target.state === 'live' && !!card?.session && card.session === draftSession);
   const pending = usePending(draftTarget);
   const focused = useIsFocused();
   useLayoutEffect(() => {
@@ -565,7 +567,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
   const canLast = readsTools && supports(m, 'toolslast');
   const workflowLines = card?.workflows?.join('\n') ?? '';
   // Stopped before it answered: what it did has no answer to fold above, so it stays here.
-  const stopped = !!online && canLast && cutShort(messages, !!running, card?.phase === 'waiting' || !!card?.approval);
+  const stopped = !!online && canLast && cutShort(messages, !!running, card?.phase === 'waiting' || !!card?.approval || runsElsewhere(target.other));
   const live: LiveProps | null = useMemo(
     () =>
       session && (workflowLines || (running && (card?.doing || canList)) || stopped)

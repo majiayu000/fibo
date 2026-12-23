@@ -503,12 +503,13 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             query,
             sessions,
             before,
+            redacted,
         } => {
-            let index = { lock(shared)?.index.forker()? };
-            let (messages, next) =
-                index
-                    .open()?
-                    .search_messages(&query, &sessions, before.as_ref())?;
+            let index = { lock(shared)?.index.forker()? }.open()?;
+            let (mut messages, next) = index.search_messages(&query, &sessions, before.as_ref())?;
+            if redacted {
+                messages = index.hide_secrets(&query, messages)?;
+            }
             Ok(Reply::MessageMatches { messages, next })
         }
         Request::ReadSearchMessage {

@@ -30,3 +30,6 @@ export const chatParams = (machine: string, c: Shown): { machine: string; termin
 export const launchShown = (c: Card) => !!c.launch && (c.launch.state !== 'exited' || !!c.launch.prompt);
 /** Its start went wrong or is taking too long. */
 export const launchTrouble = (c: Card) => c.launch?.state === 'failed' || c.launch?.state === 'late';
+
+/** Under way with no terminal here: its last open call is not where it stopped. */
+export const runsElsewhere = (o: Other | undefined): boolean => !!o && o.kind !== 'ended' && o.phase !== 'idle';

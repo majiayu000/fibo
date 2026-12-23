@@ -209,6 +209,7 @@ fn sample_todo() -> Todo {
         }],
         created: Some(1_765_000_000),
         terminal: Some("term-1".into()),
+        session: Some("sess-9".into()),
         due: Some("2025-12-04".into()),
         due_label: Some("已到期 2 天".into()),
         overdue: true,
