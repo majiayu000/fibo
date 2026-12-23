@@ -149,9 +149,30 @@ export function useVoiceMemo(
     else if (now - lastRead.current >= PARTIAL_MS) ask(mine, false);
   }
 
-  async function start() {
-    if (!transcribe) return;
+  // One start at a time: there is one recorder, and preparing it twice throws. The bar listens from
+  // the moment it is touched (holdtalk.tsx), so a tap let go while the recorder is still being
+  // prepared, then a hold, is an everyday thing; that hold waits here for the tap to give it back.
+  const starting = useRef<Promise<void>>(Promise.resolve());
+
+  function start(): Promise<void> {
+    if (!transcribe) return Promise.resolve();
     const mine = ++turn.current;
+    const run = starting.current.then(() => begin(mine));
+    starting.current = run.catch(() => undefined);
+    return run;
+  }
+
+  /** Let go while it was being prepared: left prepared it would refuse the next hold (「录不了音」). */
+  async function giveBack() {
+    try {
+      await recorder.stop();
+    } catch {
+      // Already released with the page.
+    }
+  }
+
+  async function begin(mine: number) {
+    if (mine !== turn.current) return;
     const got = await requestRecordingPermissionsAsync().catch(() => null);
     if (mine !== turn.current) return;
     if (!got?.granted) return onError?.(tr('没有麦克风权限，到系统设置里给 Fibo 打开'));
@@ -159,7 +180,7 @@ export function useVoiceMemo(
     try {
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await recorder.prepareToRecordAsync();
-      if (mine !== turn.current) return;
+      if (mine !== turn.current) return void (await giveBack());
       recorder.record();
       recordingRef.current = true;
       kept.current = '';
