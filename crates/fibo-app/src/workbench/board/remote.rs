@@ -326,8 +326,8 @@ impl Workbench {
         })
     }
     /// One column's ids and workspace index hints, sorting local sessions and remote cards
-    /// together once (avoiding sorting local sessions twice and skipping `needs_attention`
-    /// for columns whose order does not depend on it).
+    /// together once (avoiding sorting local sessions twice and skipping the state for
+    /// columns whose order does not depend on it).
     pub(in crate::workbench) fn mixed_ids_indexed(
         &self,
         column: Column,
@@ -336,11 +336,15 @@ impl Workbench {
     ) -> (Vec<String>, Vec<Option<usize>>, usize) {
         let mut active = local.len();
         let needs_col = column == Column::Needs;
-        let mut keyed: Vec<(bool, u64, String, Option<usize>)> = Vec::with_capacity(local.len());
+        let mut keyed: Vec<(usize, u64, String, Option<usize>)> = Vec::with_capacity(local.len());
         for &(ws_idx, s) in local {
-            let asks = needs_col && needs_attention(&self.workspace, s);
+            let tier = if needs_col {
+                needs_order(status_of(&self.workspace, s))
+            } else {
+                0
+            };
             keyed.push((
-                asks,
+                tier,
                 board_time(&self.workspace, s, column),
                 s.id.clone(),
                 Some(ws_idx),
@@ -348,9 +352,9 @@ impl Workbench {
         }
         for r in remote.iter().filter(|r| r.column == column) {
             active += usize::from(r.online);
-            let (asks, at) = match &r.target {
+            let (tier, at) = match &r.target {
                 Target::Terminal(card) => (
-                    needs_col && (card.approval.is_some() || card.waiting.is_some()),
+                    card_tier(card),
                     if column == Column::Running {
                         card.running_since
                     } else {
@@ -358,9 +362,9 @@ impl Workbench {
                     }
                     .unwrap_or(0),
                 ),
-                Target::Session(s) => (needs_col && s.needs_you, s.at),
+                Target::Session(s) => (needs_order(s.status), s.at),
             };
-            keyed.push((asks, at, r.board_id(), None));
+            keyed.push((tier, at, r.board_id(), None));
         }
         order_indexed(column, &mut keyed);
         let mut ids = Vec::with_capacity(keyed.len());

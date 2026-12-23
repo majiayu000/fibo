@@ -336,6 +336,7 @@ impl Workbench {
         }
         let terminal = id.to_owned();
         let accept = ShownSession::capture(&self.workspace, s);
+        let keycap = crate::keymap::keycap(cx, crate::keymap::Action::Complete);
         let open = self.turn_changes_shown(id);
         let toggle = id.to_owned();
         let shown = s.id.clone();
@@ -383,6 +384,12 @@ impl Workbench {
                 )
                 .h(px(T::PANE_ACTION))
                 .px(px(T::S10))
+                .when(!keycap.is_empty(), |d| {
+                    d.tooltip(move |_, cx| {
+                        cx.new(|_| super::render::TextTip(keycap.clone().into()))
+                            .into()
+                    })
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.complete_pane(terminal.clone(), &accept, cx);
                 })),

@@ -137,9 +137,9 @@ fn a_running_card_says_what_its_turn_is_at() {
 #[test]
 fn mixed_columns_keep_one_order() {
     let mut keyed = vec![
-        (false, 30, "local-new".into(), None),
-        (true, 50, "remote-asks".into(), None),
-        (false, 10, "remote-old".into(), None),
+        (2, 30, "local-new".into(), None),
+        (0, 50, "remote-asks".into(), None),
+        (2, 10, "remote-old".into(), None),
     ];
     order_indexed(Column::Needs, &mut keyed);
     let ids: Vec<_> = keyed.iter().map(|k| k.2.as_str()).collect();
@@ -178,9 +178,9 @@ fn running_board_keeps_turn_order_as_output_arrives() {
         let at = board_time(&w, &s, Column::Running);
         assert_eq!(at, 100);
         let mut cards = vec![
-            (false, at, "local".to_owned(), Some(1)),
-            (false, 200, "remote".to_owned(), None),
-            (false, 100, "another".to_owned(), Some(0)),
+            (0, at, "local".to_owned(), Some(1)),
+            (0, 200, "remote".to_owned(), None),
+            (0, 100, "another".to_owned(), Some(0)),
         ];
         order_indexed(Column::Running, &mut cards);
         assert_eq!(
@@ -189,4 +189,43 @@ fn running_board_keeps_turn_order_as_output_arrives() {
         );
         assert_eq!(cards[2].3, Some(1));
     }
+}
+
+/// 要你处理 put the one question under two finished turns that had waited longer (12-23),
+/// while the sidebar and ⌘J had it first.
+#[test]
+fn what_blocks_an_agent_comes_first_in_needs_whichever_machine_has_it() {
+    let card = |status: Option<&str>, waiting: Option<&str>| {
+        card_tier(
+            &serde_json::from_value(serde_json::json!({
+                "id":"t", "space":"s", "tab":"tab", "cwd":"/", "phase":"idle",
+                "status": status, "waiting": waiting,
+            }))
+            .unwrap(),
+        )
+    };
+    let mut keyed = vec![
+        (needs_order(Status::Review), 10, "finished".into(), None),
+        (
+            card(Some("review"), None),
+            20,
+            "remote-finished".into(),
+            None,
+        ),
+        (needs_order(Status::Error), 30, "failed".into(), None),
+        (card(None, Some("?")), 40, "remote-asks".into(), None),
+        (needs_order(Status::Waiting), 50, "asks".into(), None),
+    ];
+    order_indexed(Column::Needs, &mut keyed);
+    let ids: Vec<_> = keyed.iter().map(|k| k.2.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "remote-asks",
+            "asks",
+            "failed",
+            "finished",
+            "remote-finished"
+        ]
+    );
 }
