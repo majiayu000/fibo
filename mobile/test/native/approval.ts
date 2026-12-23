@@ -69,10 +69,14 @@ test('the visible completion action belongs to a writable review, never a live p
   expect(sent).toHaveLength(1);
   expect(sent[0].fields).toMatchObject({ session: 's', turn: 'one', next_outcome: 'Completed' });
   for (const change of [
-    { status: 'running' }, { status: 'paused' }, { phase: 'working' }, { phase: 'waiting' },
+    { status: 'running' }, { status: 'waiting' }, { status: null }, { phase: 'working' }, { phase: 'waiting' },
     { approval: 'allow?' }, { status: 'closed', outcome_seen: 'Completed' },
     { session: null }, { outcome_seen: undefined }, { outcome_version: null },
   ] satisfies Partial<Card>[]) expect(completion(machine, { ...review, ...change })).toBeUndefined();
+  // Everything else the computer's own panes offer it on (`Status::offers_complete`).
+  for (const status of ['error', 'paused', 'stale', 'fresh', 'background', 'deferred']) {
+    expect(completion(machine, { ...review, status })?.accessibilityLabel).toBe('标记完成');
+  }
   expect(completion({ ...machine, status: 'offline' }, review)).toBeUndefined();
   expect(completion({ ...machine, role: 'view', ops: [] }, review)).toBeUndefined();
 });
@@ -167,6 +171,16 @@ test('the exact conversation, turn, prompt and scope travel with the answer', as
       subject: 'notes.txt', detail: 'new note', always: true, always_label: 'remember choice',
     },
   }]);
+});
+
+test('an approval whose last read failed stays to look at and cannot be answered', async () => {
+  const { unanswerable } = await import('../../src/remote/askRead');
+  expect(canAnswer(machine, card, ask)).toBe(true);
+  const shown = unanswerable({ ...ask, subject: 'rm notes.txt' });
+  expect(shown.subject).toBe('rm notes.txt');
+  expect(canAnswer(machine, card, shown)).toBe(false);
+  await expect(approve('m', card, shown)).rejects.toThrow('审批所属');
+  expect(sent).toHaveLength(0);
 });
 
 test('no fallback to text or a bare approval when the observation is missing', async () => {

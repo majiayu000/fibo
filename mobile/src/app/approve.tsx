@@ -8,11 +8,11 @@ import type { Ask } from '@/ui/parse';
 import { approve, canAnswer, deny, oops, saveExplanation } from '@/actions';
 import { type Card, type Machine, NOT_YET, remote, supports, useHub } from '@/remote/hub';
 import { approvalScope } from '@/remote/agentControl';
-import { useAsk } from '@/remote/useAsk';
+import { useAskRead } from '@/remote/useAsk';
 import { PAGE_ANSWERS } from '@/ui/answers';
 import { cardTitle } from '@/ui/format';
 import { SpaceMark } from '@/ui/icons';
-import { Nav, Notice, TITLE_WEIGHT, Wide, mono, useBottom } from '@/ui/kit';
+import { Btn, Nav, Notice, TITLE_WEIGHT, Wide, mono, useBottom } from '@/ui/kit';
 import { spaceName } from '@/ui/row';
 import { agentName } from '@/ui/status';
 import { SayDialog } from '@/ui/sheets';
@@ -81,7 +81,7 @@ function Approval({ machine, terminal, m, card, onTell }: {
   const t = useTheme();
   const bottom = useBottom();
   const online = m?.status === 'online';
-  const ask = useAsk(machine, card, online, m?.link.device);
+  const { ask, why, retry } = useAskRead(machine, card, online, m?.link.device);
   const [said, setSaid] = useState('');
   const [busy, setBusy] = useState(false);
   const answering = useRef(false);
@@ -191,6 +191,11 @@ function Approval({ machine, terminal, m, card, onTell }: {
                     )}
                   </View>
                 ))}
+              </View>
+            ) : online && why && card.wait_instance && supports(m, 'answer') && supports(m, 'approvalscope') ? (
+              <View style={{ gap: 10 }}>
+                <Notice text={tr('没读到审批内容：{why}。读到之前不能在这里回答，会自动再试。', { why })} />
+                <Btn label={tr('现在再试')} onPress={retry} />
               </View>
             ) : online && (
               <Notice text={!supports(m, 'answer') ? tr('这台手机的权限是「只看」，不能答审批')

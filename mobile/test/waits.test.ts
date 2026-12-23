@@ -179,6 +179,17 @@ test('a first prompt the host cannot identify only offers a computer handoff', (
   expect(starting({ ...base, phase: 'shell', agent: 'codex' })?.computer).toContain('电脑');
 });
 
+test('an Agent whose conversation cannot be read says why, never that it has not started', () => {
+  const working = { id: 'q', space: 's', cwd: '/test', tab: '', phase: 'shell' as const, agent: 'claude', note: 'claude · 没有保存记录' };
+  const told = starting({ ...working, note_why: '关掉这个终端重开' })!;
+  expect([told.text, told.computer]).toEqual([working.note, '关掉这个终端重开']);
+  // A computer that sends the note alone: still no claim about when it started.
+  const older = starting(working)!;
+  expect(older.text).toBe(working.note);
+  expect(older.computer).toContain('终端');
+  expect(starting({ ...working, note: null })?.text).toBe('Agent 还没开始对话');
+});
+
 test('a folded Codex question keeps the main prompt open for an explicit message', () => {
   const title = 'Codex 提出了一个问题';
   const view = waitView(title, 'queued_question')!;

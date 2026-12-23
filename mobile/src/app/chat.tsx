@@ -7,7 +7,7 @@ import { ActivityIndicator, FlatList, Keyboard, Pressable, Text, View } from 're
 import { approve, canAnswer, deny, oops, pressWaitKey } from '@/actions';
 import { type ControlTarget, approvalScope, stopTurn, writeAgentControl } from '@/remote/agentControl';
 import { Hole } from '@/remote/gap';
-import { type HistoryPage, mergeChat as merge, readChatPage } from '@/remote/chatHistory';
+import { type HistoryPage, mergeChat as merge, pageLines, readChatPage } from '@/remote/chatHistory';
 import { type Card, type Machine, getMachine, refresh, remote, speaksV2, supports, transcribe, useHub, write } from '@/remote/hub';
 import { UNSURE } from '@/remote/named';
 import { useAsk } from '@/remote/useAsk';
@@ -31,6 +31,8 @@ import { type Shown, otherCard, otherId } from '@/ui/others';
 import { ContinueRow } from '@/ui/continuerow';
 import { KeyboardSafe } from '@/ui/keyboard';
 import { LiveWork, type LiveProps } from '@/ui/livework';
+import { FirstAsk } from '@/ui/firstAsk';
+import { StopLine } from '@/ui/stopLine';
 import { cutShort } from '@/ui/toolview';
 import { QueuedSheet } from '@/ui/queuedsheet';
 import type { Picture } from '@/ui/pictures';
@@ -46,9 +48,8 @@ import { TerminalSheet } from '@/ui/sheets';
 import { hasEffort, type ModeKind } from '@/ui/modes';
 import { ModeSheet } from '@/ui/modesheet';
 import { agentName } from '@/ui/status';
-import { TrustAsk } from '@/ui/trust';
 import { UnsentLine } from '@/ui/unsentLine';
-import { UpdateAsk } from '@/ui/update';
+import { useStopUnsure } from '@/ui/useStopUnsure';
 import { sendTarget } from '@/ui/sent';
 import { UserLine } from '@/ui/userLine';
 import { useTheme } from '@/ui/theme';
@@ -129,6 +130,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
   const paging = useRef(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const clearError = useCallback(() => setError(''), []);
   const draftSession = sendTarget(session, online, target.state === 'live' ? card?.session : cardSession);
   const draftTarget = useMemo(() => ({ machine, device, terminal, session: draftSession }), [machine, device, terminal, draftSession]);
   const outbox = useMemo(
@@ -284,7 +286,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
           async (after, limit) => {
             if (!stillCurrent()) return [];
             const p = await r.request<HistoryPage<Message>>('chat', { session: page.session, after, limit, ...extra });
-            return p.generation === page.generation ? p.messages : [];
+            return p.generation === page.generation ? pageLines(p) : [];
           },
           had, page.messages[0]?.seq, page.more, stillCurrent,
         );
@@ -517,6 +519,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
     }
   }
 
+  useStopUnsure(online && !turnActive, error, clearError);
   async function stop() {
     if (!card || !displayedSession || !displayedTurn) return;
     try {
@@ -552,8 +555,10 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
     for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === 'agent') return messages[i].at;
     return 0;
   }, [messages]);
-  const canList = supports(m, 'toolcalls');
-  const canLast = supports(m, 'toolslast');
+  // Nothing here opens what the computer cannot list for this Agent; an older one does not say.
+  const readsTools = card?.controls?.tools !== false;
+  const canList = readsTools && supports(m, 'toolcalls');
+  const canLast = readsTools && supports(m, 'toolslast');
   const workflowLines = card?.workflows?.join('\n') ?? '';
   // Stopped before it answered: what it did has no answer to fold above, so it stays here.
   const stopped = !!online && canLast && cutShort(messages, !!running, card?.phase === 'waiting' || !!card?.approval);
@@ -619,14 +624,14 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
       ) : l.kind === 'msg' ? (
         l.m.role === 'user' ? (
           <UserLine m={l.m} sentPictures={sentPictures} machine={machine} terminal={terminal} session={session} />
-        ) : (
-          <Theirs m={l.m} agent={agent} onTools={toTools} onFile={pane ? toFile : undefined} />
+        ) : l.m.role === 'stop' ? <StopLine m={l.m} onTools={readsTools ? toTools : undefined} /> : (
+          <Theirs m={l.m} agent={agent} onTools={readsTools ? toTools : undefined} onFile={pane ? toFile : undefined} />
         )
       ) : (
         <UnsentLine item={l.item} device={device} onHoldChange={(held) => setHeldOutbox(held ? outbox : null)} />
       );
     },
-    [agent, card?.controls, toTools, toFile, pane, canSendNow, openQueued, sentPictures, machine, terminal, session, device, running, awaitingReply, displayedTurn, outbox],
+    [agent, card?.controls, readsTools, toTools, toFile, pane, canSendNow, openQueued, sentPictures, machine, terminal, session, device, running, awaitingReply, displayedTurn, outbox],
   );
 
   const offlineNotice = online ? '' : target.state !== 'live' ? (m?.status === 'connecting' ? tr('正在连接…') : m?.error ?? tr('电脑没连上')) : answering
@@ -698,16 +703,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
           </View>
         </View>
       )}
-      {!!card?.trust && online && (
-        <View style={{ marginHorizontal: 12, marginBottom: 10, padding: 14, borderRadius: 20, borderWidth: 1.5, borderColor: t.wait, backgroundColor: t.card }}>
-          <TrustAsk machine={machine} device={device} card={card} can={supports(m, 'trust')} />
-        </View>
-      )}
-      {!card?.trust && !!card?.update && online && (
-        <View style={{ marginHorizontal: 12, marginBottom: 10, padding: 14, borderRadius: 20, borderWidth: 1.5, borderColor: t.wait, backgroundColor: t.card }}>
-          <UpdateAsk machine={machine} device={device} card={card} can={supports(m, 'update')} />
-        </View>
-      )}
+      {m && card && <FirstAsk m={m} card={card} />}
       {!!view && (
         <WaitPanel
           key={JSON.stringify([machine, device, terminal, ...approvalScope(card)])}

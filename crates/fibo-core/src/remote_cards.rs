@@ -99,6 +99,10 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
         (seen.terminal_update.get(&t.id).map(|p| p.note()))
             .or_else(|| seen.terminal_notes.get(&t.id).map(|n| n.note.clone()))
     });
+    // An update offer says it all in its own words; `why` belongs to the note beside it.
+    let note_why = (note.is_some() && update.is_none())
+        .then(|| said(&seen.terminal_notes.get(&t.id)?.why))
+        .flatten();
     let agent = agent(w, seen, &t.id);
     // The space the window lists the conversation under; a shell's own.
     let space = (session.and_then(|s| w.session_space(s)))
@@ -145,6 +149,7 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
             .and_then(|s| status_group::column(w, s, now))
             .map(|c| c.key().to_owned()),
         note,
+        note_why,
         turn: content
             .map(|c| c.turn_key.clone())
             .filter(|t| !t.is_empty()),

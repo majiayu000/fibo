@@ -16,7 +16,7 @@ import { HEARTBEAT_MS, Remote, RemoteError, TRANSCRIBE_TIMEOUT_MS } from './clie
 import { Close, closeOutcome } from './close';
 import { deepEqual } from './equal';
 import { type Link, relaysOf } from './link';
-import { named, UnknownWrite, UNSURE } from './named';
+import { named, UnknownWrite, unsure } from './named';
 import { type Snapshot, readSnapshot } from './snapshot';
 import type { CardShelf, HelloReply, Machine, SavedCards } from './types';
 
@@ -703,7 +703,7 @@ export function write<T = unknown>(
     // The host's deduplication key includes this device. A new pairing cannot
     // safely replay an operation that could have taken under the previous one.
     const current = get(machine);
-    if (current?.link.device !== device) throw new UnknownWrite(tr(UNSURE));
+    if (current?.link.device !== device) throw new UnknownWrite(unsure(op));
     const link = remotes.get(machine);
     if (current?.status !== 'online') return undefined;
     if (options.capability && link && !link.ended) {

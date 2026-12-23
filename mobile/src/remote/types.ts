@@ -15,6 +15,8 @@ export type AgentControls = {
   effort: boolean;
   suggestion?: boolean;
   busy_input?: 'queue' | 'steer' | null;
+  /** Whether `toolcalls` can read its calls back; absent from hosts before 12-24. */
+  tools?: boolean;
 };
 
 export type WorkflowStep = {
@@ -76,6 +78,8 @@ export type Card = {
   column?: string | null;
   /** An Agent runs but no conversation is tied to it, in the user's words. */
   note?: string | null;
+  /** Why, and what to do about it; absent from hosts before 12-24. */
+  note_why?: string | null;
   /** The conversation's current turn, for `outcome`. */
   turn?: string | null;
   /** open, done, deferred or abandoned. */

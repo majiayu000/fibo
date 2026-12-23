@@ -29,7 +29,8 @@
       "effort",
       "send_now",
       "steer",
-      "suggestion"
+      "suggestion",
+      "tools"
     ],
     "AgentQuota": [
       "agent",
@@ -55,6 +56,7 @@
       "model",
       "needs_you",
       "note",
+      "note_why",
       "outcome",
       "outcome_seen",
       "outcome_version",
@@ -79,6 +81,14 @@
       "wait_kind",
       "waiting",
       "workflows"
+    ],
+    "Chat": [
+      "generation",
+      "messages",
+      "more",
+      "partial",
+      "session",
+      "stops"
     ],
     "ContinueAfter": [
       "line",
@@ -113,6 +123,13 @@
       "terminals",
       "todos"
     ],
+    "Message": [
+      "at",
+      "role",
+      "seq",
+      "text",
+      "tools"
+    ],
     "Other": [
       "agent",
       "agent_name",
@@ -142,6 +159,12 @@
       "resets_at",
       "used"
     ],
+    "Stop": [
+      "at",
+      "label",
+      "seq",
+      "tools"
+    ],
     "Subagent": [
       "ended",
       "foreground",
@@ -170,6 +193,12 @@
     "TodoNote": [
       "at",
       "text"
+    ],
+    "Tools": [
+      "calls",
+      "commands",
+      "files",
+      "took"
     ],
     "Workflow": [
       "detailed",
@@ -347,7 +376,8 @@
         "effort": true,
         "send_now": true,
         "steer": true,
-        "suggestion": true
+        "suggestion": true,
+        "tools": true
       },
       "cwd": "/Users/dev/project",
       "doing": "cargo test",
@@ -365,6 +395,7 @@
       "model": "claude-opus-4",
       "needs_you": true,
       "note": "Shared daemon",
+      "note_why": "Send the first message to link it",
       "outcome": "open",
       "outcome_seen": "Open",
       "outcome_version": "ver-42",
@@ -448,6 +479,51 @@
       "tab": "tab-legacy",
       "title": null,
       "waiting": null
+    },
+    "chat": {
+      "generation": "gen-1",
+      "messages": [
+        {
+          "at": 1765000000,
+          "role": "agent",
+          "seq": 4097,
+          "text": "Starting",
+          "tools": {
+            "calls": 2,
+            "commands": 1,
+            "files": [
+              {
+                "added": 3,
+                "path": "src/lib.rs",
+                "removed": 1
+              }
+            ],
+            "took": 42
+          }
+        }
+      ],
+      "more": true,
+      "partial": true,
+      "session": "sess-1",
+      "stops": [
+        {
+          "at": 1765000060,
+          "label": "停下了",
+          "seq": 12289,
+          "tools": {
+            "calls": 2,
+            "commands": 1,
+            "files": [
+              {
+                "added": 3,
+                "path": "src/lib.rs",
+                "removed": 1
+              }
+            ],
+            "took": 42
+          }
+        }
+      ]
     },
     "hello_reply": {
       "app_version": "0.1.6",
@@ -587,7 +663,8 @@
             "effort": true,
             "send_now": true,
             "steer": true,
-            "suggestion": true
+            "suggestion": true,
+            "tools": true
           },
           "cwd": "/Users/dev/project",
           "doing": "cargo test",
@@ -605,6 +682,7 @@
           "model": "claude-opus-4",
           "needs_you": true,
           "note": "Shared daemon",
+          "note_why": "Send the first message to link it",
           "outcome": "open",
           "outcome_seen": "Open",
           "outcome_version": "ver-42",

@@ -266,6 +266,9 @@ pub enum Reply {
         more: bool,
         #[serde(default)]
         partial: bool,
+        /// Asked for with `tools`: where this stretch's turns were stopped, oldest first.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        stops: Vec<ChatStop>,
     },
     /// [`Request::Backfill`]: messages found; `done` once the log is read back to its start.
     Backfilled {
@@ -364,6 +367,17 @@ pub struct ChatTools {
     /// Every tool call in it, whatever kind: a stretch of reading has no command or edit.
     #[serde(default)]
     pub calls: u32,
+}
+
+/// Where a turn was stopped before it was done. What it did since the Agent's last message
+/// leads to no message, so it is counted here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatStop {
+    /// Its place among the messages' own `seq`; asks for its calls (`Request::ToolCalls`).
+    pub seq: i64,
+    /// Seconds since the epoch.
+    pub at: u64,
+    pub tools: ChatTools,
 }
 
 pub use crate::tool_rows::{ToolLog, ToolResultRow, ToolRow};

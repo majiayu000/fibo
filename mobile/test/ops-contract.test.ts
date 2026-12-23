@@ -6,6 +6,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import ts from 'typescript';
 import { patch } from '../src/remote/cards';
+import { type HistoryMessage, type HistoryPage, pageLines } from '../src/remote/chatHistory';
 import type { Remote } from '../src/remote/client';
 import { readSnapshot } from '../src/remote/snapshot';
 import type {
@@ -27,6 +28,7 @@ import type {
 } from '../src/remote/types';
 import { pickAgent } from '../src/ui/agentPick';
 import { arrange, shelve } from '../src/ui/inbox';
+import { offersComplete } from '../src/ui/status';
 import { shelveTodos } from '../src/ui/todos';
 
 type OpsVector = {
@@ -45,6 +47,7 @@ type OpsVector = {
     list_reply: ListReply;
     hello_reply: HelloReply;
     agent_choices: AgentChoices;
+    chat: HistoryPage<HistoryMessage>;
   };
 };
 
@@ -139,6 +142,7 @@ describe('ops_v1.json cross-language contract', () => {
 
   test('TS DTO field definitions match Rust serialized wire fields 100%', () => {
     const typesFile = readSource(join(SRC_ROOT, 'remote/types.ts'));
+    const chatFile = readSource(join(SRC_ROOT, 'remote/chatHistory.ts'));
     const quotaFile = readSource(join(SRC_ROOT, 'store/quota.ts'));
 
     const checkedPairs: [string, ts.SourceFile, string][] = [
@@ -153,6 +157,9 @@ describe('ops_v1.json cross-language contract', () => {
       ['Other', typesFile, 'Other'],
       ['Launch', typesFile, 'Launch'],
       ['ContinueAfter', typesFile, 'ContinueAfter'],
+      ['Chat', chatFile, 'HistoryPage'],
+      ['Stop', chatFile, 'Stop'],
+      ['Tools', chatFile, 'Tools'],
       ['AgentChoices', typesFile, 'AgentChoices'],
       ['AgentChoice', typesFile, 'AgentChoice'],
       ['QuotaReport', typesFile, 'QuotaReport'],
@@ -196,6 +203,8 @@ describe('ops_v1.json cross-language contract', () => {
     expect(hello.version).toBe(2);
     expect(card.continue_after).toEqual({ ticked: true, line: '约 15:01 接着做' });
     expect(pickAgent(vector.samples.agent_choices)?.id).toBe('codex');
+    expect(controls?.tools).toBe(true);
+    expect(pageLines(vector.samples.chat).map((l) => l.role)).toEqual(['agent', 'stop']);
 
     // Feed `list_reply` directly into `readSnapshot` (the real list parser).
     const fakeRemote = {
@@ -244,6 +253,15 @@ describe('ops_v1.json cross-language contract', () => {
     const todos = shelveTodos([machine], null);
     expect(todos.total).toBe(1);
     expect(todos.groups[0]?.items[0]?.todo.id).toBe(todo.id);
+  });
+
+  test('done is offered in the states the computer offers it in', () => {
+    const core = readFileSync(join(import.meta.dir, '../../crates/fibo-core/src/status.rs'), 'utf8');
+    const never = /fn offers_complete[^{]*\{\s*!matches!\(self, ([^)]*)\)/.exec(core)?.[1].match(/\w+(?= *\||$)/g);
+    const states = [...core.matchAll(/Self::(\w+) => "([a-z]+)",/g)].map(([, name, key]) => ({ name, key }));
+    expect(never).toHaveLength(3);
+    expect(states.length).toBeGreaterThanOrEqual(10);
+    for (const { name, key } of states) expect([key, offersComplete({ status: key })]).toEqual([key, !never!.includes(name)]);
   });
 
   test('every RPC op and capability literal used across mobile/src/ exists in ops_v1.json', () => {

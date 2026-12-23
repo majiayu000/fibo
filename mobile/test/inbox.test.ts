@@ -141,6 +141,15 @@ describe('inbox lists', () => {
     expect(where(plain({ outcome: 'deferred', approval: 'Proceed?' }))).toBe('inbox');
   });
 
+  test('a turn under way shows as running whatever was decided before it, as on the computer', () => {
+    // 2026-12-24 audit: swiped to done, a conversation still changing files read 已标记完成.
+    for (const outcome of ['done', 'deferred', 'abandoned']) {
+      const c = plain({ outcome, status: 'running', phase: 'working', needs_you: false });
+      expect(where(c)).toBe('inbox');
+      expect(shelve(arrange([machine([c])], []), null).running.map((i) => i.c.id)).toEqual(['c']);
+    }
+  });
+
   test('recognized unbound Agents stay visible, ordinary shells stay hidden', () => {
     expect(where(plain({ phase: 'shell', agent: null }))).toBe('none');
     const unbound = plain({ phase: 'shell', agent: 'codex', session: null, title: 'codex · 未关联对话' });

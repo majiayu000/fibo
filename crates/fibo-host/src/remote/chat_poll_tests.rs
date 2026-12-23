@@ -49,6 +49,15 @@ fn polling_chat_needs_only_its_chat_reply() {
                     generation: "history-1".into(),
                     more,
                     partial,
+                    stops: vec![ChatStop {
+                        seq: 43,
+                        at: 7,
+                        tools: ChatTools {
+                            commands: 2,
+                            calls: 2,
+                            ..Default::default()
+                        },
+                    }],
                 },
             )
             .unwrap();
@@ -65,5 +74,10 @@ fn polling_chat_needs_only_its_chat_reply() {
         assert_eq!(page.generation, "history-1");
         assert_eq!(page.more, more);
         assert_eq!(page.partial, partial && !more);
+        let [stop] = &page.stops[..] else {
+            panic!("{:?}", page.stops)
+        };
+        assert_eq!((stop.seq, stop.at, stop.tools.commands), (43, 7, 2));
+        assert_eq!(stop.label, fibo_core::status::Status::Paused.label());
     }
 }
