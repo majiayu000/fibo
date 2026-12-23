@@ -31,15 +31,13 @@ fn isolated() -> Vec<(&'static str, &'static Path)> {
 
 /// A `git` first on PATH that leaves `marker` behind, to see whether git ran at all.
 fn marking_git(h: &Host, marker: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let bin = scratch(h, "marking-bin");
     let git = bin.join("git");
     let script = format!(
         "#!/bin/sh\n/usr/bin/touch '{}'\nexec /usr/bin/git \"$@\"\n",
         marker.display()
     );
-    fs::write(&git, script).unwrap();
-    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    fibo_core::test_program::write(&git, script);
     bin
 }
 

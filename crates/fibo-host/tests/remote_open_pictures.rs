@@ -8,7 +8,6 @@ use fibo_core::model::shell_quote;
 use serde_json::json;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 const PNG: &str = "iVBORw0KGgo=";
@@ -20,8 +19,7 @@ fn fake(bin: &Path, name: &str, said: &Path) {
         "#!/bin/sh\nprintf '%s\\n' \"$@\" > {}\necho STARTED\nexec sleep 60\n",
         shell_quote(&said.to_string_lossy())
     );
-    fs::write(&path, script).unwrap();
-    Command::new("chmod").arg("+x").arg(&path).status().unwrap();
+    fibo_core::test_program::write(&path, script);
 }
 
 fn read(said: &Path) -> String {
@@ -44,19 +42,10 @@ fn a_new_task_hands_its_pictures_to_the_agent_as_its_cli_takes_them() {
     fake(&bin, "claude", &claude_said);
     fake(&bin, "codex", &codex_said);
     let shell = bin.join("fake-shell");
-    fs::write(
-        &shell,
-        format!(
+    fibo_core::test_program::write(&shell, format!(
             "#!/bin/sh\nwhile [ \"$1\" = -l ] || [ \"$1\" = -i ]; do shift; done\nPATH={}:$PATH exec /bin/sh \"$@\"\n",
             shell_quote(&bin.to_string_lossy())
-        ),
-    )
-    .unwrap();
-    Command::new("chmod")
-        .arg("+x")
-        .arg(&shell)
-        .status()
-        .unwrap();
+        ));
     let mut r = Remote::open(&h, None, &[("SHELL", shell.as_path())]);
     assert!(
         r.ops().iter().any(|o| o == "openimages"),

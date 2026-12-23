@@ -57,6 +57,9 @@ pub mod status_group;
 pub mod subagents;
 #[cfg(feature = "terminal")]
 pub mod terminal;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_program;
 pub mod text_search;
 pub mod theme;
 pub mod time;

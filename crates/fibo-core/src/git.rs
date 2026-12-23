@@ -11,7 +11,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn native_and_plugin_inspection_never_run_repository_fsmonitor() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("fibo-git-safe-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert!(
@@ -23,12 +22,10 @@ mod tests {
         );
         let script = dir.join("watcher.sh");
         let marker = dir.join("executed");
-        std::fs::write(
+        crate::test_program::write(
             &script,
             format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        );
         assert!(
             command(&dir)
                 .args(["config", "core.fsmonitor"])

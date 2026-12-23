@@ -391,7 +391,6 @@ fn quiet_agent_screen_with_an_approval_waits_on_the_user_until_they_answer() {
 
 #[test]
 fn a_dialog_gone_from_the_screen_is_settled_by_claude_official_status() {
-    use std::os::unix::fs::PermissionsExt;
     let h = Host::start();
     h.setup();
     let logs = h.root.join("logs/claude");
@@ -414,15 +413,10 @@ fn a_dialog_gone_from_the_screen_is_settled_by_claude_official_status() {
     // Claude Code says the session sits at its prompt: the dialog was closed with Esc.
     let calls = h.root.join("agents-calls");
     let agents = h.root.join("claude-agents");
-    fs::write(
-        &agents,
-        format!(
+    fibo_core::test_program::write(&agents, format!(
             "#!/bin/sh\necho x >> {}\nprintf '%s' '[{{\"pid\":1,\"kind\":\"interactive\",\"sessionId\":\"{id}\",\"status\":\"idle\"}}]'\n",
             shell_quote(&calls.to_string_lossy())
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&agents, fs::Permissions::from_mode(0o755)).unwrap();
+        ));
     // The screen never shows the question; one quiet screen is enough, the hold re-checks.
     // That screen check runs once per output burst, so the burst waits for the logged
     // question: a check that ran before the log was indexed would find nothing to settle.

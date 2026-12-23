@@ -3,10 +3,7 @@ use fibo_core::model::{Edit, Space};
 use fibo_core::protocol::{read_frame, write_frame, Reply, Request};
 use serde_json::{json, Value};
 use std::fs;
-use std::os::unix::{
-    fs::PermissionsExt,
-    net::{UnixListener, UnixStream},
-};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::{Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -31,8 +28,7 @@ fn concurrent_first_opens_share_one_space_and_replay_the_same_tab() {
         let cwd = scratch(&h, "first-project");
         let runtime = scratch(&h, "p");
         let shell = runtime.join("fixture-shell");
-        fs::write(&shell, "#!/bin/sh\nexec sleep 60\n").unwrap();
-        fs::set_permissions(&shell, fs::Permissions::from_mode(0o700)).unwrap();
+        fibo_core::test_program::write(&shell, "#!/bin/sh\nexec sleep 60\n");
         let listener = UnixListener::bind(runtime.join("workbench.sock")).unwrap();
         listener.set_nonblocking(true).unwrap();
         let host = h.socket();
@@ -156,12 +152,10 @@ fn phone_worktree_open_replays_once_and_stays_in_the_selected_space() {
         .unwrap();
     }
     let shell = h.root.join("fixture-shell");
-    fs::write(
+    fibo_core::test_program::write(
         &shell,
         "#!/bin/sh\nhere=$(pwd -P)\nprintf 'CWD %s\\n' \"${here##*/}\"\nexec sleep 60\n",
-    )
-    .unwrap();
-    fs::set_permissions(&shell, fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let env = [("SHELL", shell.as_path())];
     let mut full = Remote::open(&h, None, &env);
     let mut view = Remote::open(&h, Some("view"), &env);
@@ -202,13 +196,12 @@ fn phone_worktree_open_replays_once_and_stays_in_the_selected_space() {
     eprintln!("worktree open refused lower role, removed space and checkout or Git metadata outside the selected space before any new branch was written");
 
     let hook = hooks.join("post-checkout");
-    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+    fibo_core::test_program::write(&hook, "#!/bin/sh\nexit 1\n");
     let attempted = open("repo", &repo, "git-failed-after-start");
     let interrupted = json!({ "interrupted": true });
     assert_eq!(await_worktree(&mut full, &attempted)["ok"], interrupted);
 
-    fs::write(&hook, "#!/bin/sh\nsleep 11\n").unwrap();
+    fibo_core::test_program::write(&hook, "#!/bin/sh\nsleep 11\n");
     assert_eq!(full.ok(attempted), interrupted);
     assert!(!siblings.exists());
     assert!(!repo.join(".git/refs/heads/fibo/isolated-task").exists());
@@ -335,19 +328,17 @@ fn a_slow_worktree_checkout_does_not_block_ordinary_launch_or_cleanup() {
         h.root.join("git-hook-release"),
     );
     let hook = hooks.join("post-checkout");
-    fs::write(&hook, format!(
+    fibo_core::test_program::write(&hook, format!(
         "#!/bin/sh\n: > {ready}\ni=0\nwhile [ ! -f {release} ] && [ \"$i\" -lt 400 ]; do sleep 0.05; i=$((i + 1)); done\ntest -f {release}\n",
         ready = shell_quote(ready.to_str().unwrap()),
         release = shell_quote(release.to_str().unwrap()),
-    )).unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+    ));
     git(
         &repo,
         &["config", "core.hooksPath", hooks.to_str().unwrap()],
     );
     let shell = h.root.join("fixture-shell");
-    fs::write(&shell, "#!/bin/sh\necho ORDINARY-PTY\nexec sleep 60\n").unwrap();
-    fs::set_permissions(&shell, fs::Permissions::from_mode(0o700)).unwrap();
+    fibo_core::test_program::write(&shell, "#!/bin/sh\necho ORDINARY-PTY\nexec sleep 60\n");
     let env = [("SHELL", shell.as_path())];
     let request = json!({
         "op": "open", "space": "slow", "cwd": repo, "agent": "claude",
@@ -472,7 +463,7 @@ fn remote_open_initializes_the_pty_with_the_destination_spaces_colors() {
     })
     .unwrap();
     let shell = h.root.join("palette-probe");
-    fs::write(
+    fibo_core::test_program::write(
         &shell,
         r#"#!/usr/bin/env python3
 import os, select, tty
@@ -485,9 +476,7 @@ while select.select([0], [], [], 0.3)[0]:
 os.write(1, b"\r\nPALETTE " + os.environ["COLORFGBG"].encode() + b" "
          + answer.hex().encode() + b" END\r\n")
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(&shell, fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let mut remote = Remote::open(&h, None, &[("SHELL", &shell)]);
     let mut open = |space: &str, request: &str, env: &str, osc: &[u8]| {
         let result = remote.ok(json!({

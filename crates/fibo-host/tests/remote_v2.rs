@@ -10,7 +10,6 @@ use common::*;
 use fibo_core::model::*;
 use serde_json::json;
 use std::fs;
-use std::process::Command;
 use std::time::Duration;
 
 #[test]
@@ -330,26 +329,21 @@ fn remote_open_runs_an_agent_with_its_first_message_as_one_argument() {
     // A Claude that writes what it was given and waits; a shell that finds it on PATH
     // (a real login shell's profile could put an installed Claude first).
     let claude = bin.join("claude");
-    fs::write(
+    fibo_core::test_program::write(
         &claude,
         format!(
             "#!/bin/sh\nprintf '%s\\n' \"$#\" \"$@\" >> {}\necho FAKE-CLAUDE-READY\nexec sleep 60\n",
             shell_quote(&said.to_string_lossy())
         ),
-    )
-    .unwrap();
+    );
     let shell = bin.join("fake-shell");
-    fs::write(
+    fibo_core::test_program::write(
         &shell,
         format!(
             "#!/bin/sh\nwhile [ \"$1\" = -l ] || [ \"$1\" = -i ]; do shift; done\nPATH={}:$PATH exec /bin/sh \"$@\"\n",
             shell_quote(&bin.to_string_lossy())
         ),
-    )
-    .unwrap();
-    for f in [&claude, &shell] {
-        Command::new("chmod").arg("+x").arg(f).status().unwrap();
-    }
+    );
     let mut r = Remote::open(&h, None, &[("SHELL", shell.as_path())]);
     let prompt = format!(
         "it's \"quoted\" $(touch {}) `id`; echo hi\nsecond line",

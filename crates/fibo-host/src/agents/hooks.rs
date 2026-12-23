@@ -483,16 +483,13 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn a_terminal_from_before_the_rename_still_reports() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("kl-hookcall-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         let (fake, got) = (dir.join("fake-host"), dir.join("got"));
-        fs::write(
+        fibo_core::test_program::write(
             &fake,
             format!("#!/bin/sh\necho \"$@\" > '{}'\n", got.display()),
-        )
-        .unwrap();
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         // Only MOORING_HOOK, as in a terminal a host from before 11-09 opened.
         let out = std::process::Command::new("/bin/sh")
             .args(["-c", &command(Agent::Claude)])

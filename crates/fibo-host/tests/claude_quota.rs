@@ -122,8 +122,7 @@ impl Drop for Sandbox {
     }
 }
 fn write_script(path: &Path, body: &str) {
-    std::fs::write(path, format!("#!/bin/sh\n{body}")).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fibo_core::test_program::write(path, format!("#!/bin/sh\n{body}"));
 }
 fn mode(path: &Path) -> u32 {
     std::fs::metadata(path).unwrap().permissions().mode() & 0o777

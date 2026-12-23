@@ -6,13 +6,11 @@ use common::*;
 use fibo_core::model::shell_quote;
 use serde_json::{json, Value};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 fn script(path: &Path, body: &str) {
-    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    fibo_core::test_program::write(path, format!("#!/bin/sh\n{body}\n"));
 }
 
 /// A login shell that finds only what is in `bin`: the host asks its own, so it is put in this

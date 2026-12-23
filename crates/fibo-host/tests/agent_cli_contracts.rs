@@ -301,7 +301,6 @@ fn default_and_overridden_roots_are_isolated_per_process() {
 #[cfg(unix)]
 #[test]
 fn launch_and_resume_reach_the_executable_with_literal_arguments() {
-    use std::os::unix::fs::PermissionsExt;
     // Plugin installation is process-global too. This child runs this test alone.
     if std::env::var_os("MOORING_COMMAND_CHILD").is_none() {
         let output = Command::new(std::env::current_exe().unwrap())
@@ -332,8 +331,7 @@ fn launch_and_resume_reach_the_executable_with_literal_arguments() {
     for agent in Agent::all() {
         let bin = tmp.0.join(agent.executable());
         let source = "#!/bin/sh\nprintf '%s\\0' \"$@\"\n";
-        fs::write(&bin, source).unwrap();
-        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        fibo_core::test_program::write(&bin, source);
         let run = |command: &str| {
             let out = Command::new("/bin/sh")
                 .args(["-c", command])

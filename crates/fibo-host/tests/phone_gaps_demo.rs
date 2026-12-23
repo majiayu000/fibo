@@ -305,23 +305,18 @@ fn phone_gaps_demo() {
     );
     let bin = scratch(&h, "bin");
     let claude = bin.join("claude");
-    fs::write(
+    fibo_core::test_program::write(
         &claude,
         "#!/bin/sh\necho \"fake claude: $*\"\nexec sleep 3600\n",
-    )
-    .unwrap();
+    );
     let shell = bin.join("fake-shell");
-    fs::write(
+    fibo_core::test_program::write(
         &shell,
         format!(
             "#!/bin/sh\nwhile [ \"$1\" = -l ] || [ \"$1\" = -i ]; do shift; done\nPATH={}:$PATH exec /bin/sh \"$@\"\n",
             shell_quote(&bin.to_string_lossy())
         ),
-    )
-    .unwrap();
-    for f in [&claude, &shell] {
-        Command::new("chmod").arg("+x").arg(f).status().unwrap();
-    }
+    );
 
     let (ready, bound) = std::sync::mpsc::channel();
     std::thread::spawn(move || {

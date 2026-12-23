@@ -1,5 +1,4 @@
 use super::*;
-use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn a_listed_detached_claude_question_reaches_the_workspace_without_a_pane() {
@@ -19,12 +18,10 @@ fn a_listed_detached_claude_question_reaches_the_workspace_without_a_pane() {
 
     let listing = serde_json::json!([{"kind":"background", "sessionId":id, "id":"fixture"}]);
     let program = h.root.join("claude-agents");
-    fs::write(
+    fibo_core::test_program::write(
         &program,
         format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", listing),
-    )
-    .unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     fs::write(registry.join("fixture.json"), "{}").unwrap();
     wait_for(&h, "detached background session was not indexed", |w| {
         w.agent_sessions

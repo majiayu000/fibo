@@ -114,7 +114,7 @@ fn claude_open_files_bind_same_cwd_without_hooks_and_append_without_probes() {
     // macOS hides a platform binary's environment, so /bin/sh would always look clean;
     // a re-signed copy reads like the real CLI.
     let cli = h.root.join("claude");
-    fs::copy("/bin/bash", &cli).unwrap();
+    fibo_core::test_program::copy("/bin/bash", &cli);
     resign(&cli);
     for i in 0..2 {
         let path = logs.join(format!("claude-{i}.jsonl"));
@@ -262,7 +262,6 @@ fn claude_explicit_id_binds_closed_log_and_tracks_exit_without_hooks() {
 /// keeps its log closed; `claude agents --json` lists it by pid once it has logged.
 #[test]
 fn a_plain_claude_is_named_by_its_pid_from_the_official_session_list() {
-    use std::os::unix::fs::PermissionsExt;
     let h = Host::start();
     h.setup();
     let logs = h.root.join("logs/claude");
@@ -277,15 +276,10 @@ fn a_plain_claude_is_named_by_its_pid_from_the_official_session_list() {
     // Claude Code lists the live session with its pid, as `claude agents --json` does.
     let pid_file = h.root.join("claude-pid");
     let agents = h.root.join("claude-agents");
-    fs::write(
-        &agents,
-        format!(
+    fibo_core::test_program::write(&agents, format!(
             "#!/bin/sh\nprintf '[{{\"pid\":%s,\"kind\":\"interactive\",\"sessionId\":\"{id}\",\"status\":\"idle\"}}]' \"$(cat {})\"\n",
             shell_quote(&pid_file.to_string_lossy())
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&agents, fs::Permissions::from_mode(0o755)).unwrap();
+        ));
     // Closed log, no id in argv, prompt not on screen: only the pid can name it.
     let script = format!(
         "echo $$ > {}; cat {} > {}; read -r line",
@@ -402,7 +396,7 @@ fn claude_without_a_transcript_says_so_until_it_exits() {
     // macOS hides a platform binary's environment, so /bin/sh would always look clean;
     // a re-signed copy reads like the real CLI.
     let cli = h.root.join("claude");
-    fs::copy("/bin/bash", &cli).unwrap();
+    fibo_core::test_program::copy("/bin/bash", &cli);
     resign(&cli);
     let cli = shell_quote(&cli.to_string_lossy());
     // Two lines: the first is the Enter that prompts a scan, the second ends the CLI.
