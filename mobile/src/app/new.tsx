@@ -339,6 +339,7 @@ export default function NewTask() {
           agent={agentName}
           // As a conversation's tag: the model, once the computer says which.
           model={models ? modelLabel(agent, draft.model) : undefined}
+          level={effort}
           // Only the two there always were: a tap on the name is the other one.
           onModel={choices === LEGACY ? () => setDraft({ agent: agent?.id === 'claude' ? 'codex' : 'claude' }) : choices ? () => setChoosing(true) : undefined}
           running={false}

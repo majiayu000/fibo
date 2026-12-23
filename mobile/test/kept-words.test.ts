@@ -24,7 +24,7 @@ test('words are kept through a send and a failed task, and a new task starts onl
     },
     models: {
       unsaid: ['Sol', [{ op: 'open', agent: 'codex' }]],
-      picked: ['Luna', [{ op: 'open', agent: 'codex', model: 'luna', effort: 'low' }]],
+      picked: ['Luna · low', [{ op: 'open', agent: 'codex', model: 'luna', effort: 'low' }]],
       foreign: ['Sol', [{ op: 'open', agent: 'codex' }]],
       resumed: [null, [{ op: 'open' }]],
       older: [null, [{ op: 'open', agent: 'codex' }]],

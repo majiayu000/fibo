@@ -123,7 +123,7 @@ const own = { name: page().agent, pictures: page().canAttach, last: !!page().onR
 // The model picked goes with it; the computer's default goes unsaid, and so does one picked for another Agent.
 const sol = { key: 'sol', label: 'Sol', detail: '', efforts: ['low'], older: false };
 choices = { default: 'codex', agents: [{ ...one, id: 'codex', name: 'Codex', models: [sol, { ...sol, key: 'luna', label: 'Luna' }], default_model: 'sol' }] };
-const tag = () => page().model;
+const tag = () => (page().level ? `${page().model} · ${page().level}` : page().model);
 machine.ops = [...machine.ops, 'openmodel'];
 const models: Record<string, unknown> = { unsaid: [tag(), (await send()).writes] };
 setDraft({ model: 'luna', effort: 'low' });

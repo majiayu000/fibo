@@ -36,6 +36,23 @@ export const pickedEffort = (agent: AgentChoice | undefined, model?: string, eff
 export const modelLabel = (agent: AgentChoice | undefined, wanted?: string): string | null =>
   startsOn(agent, wanted)?.label ?? (agent?.models?.length && agent.default_model ? modelName(agent.default_model) : null);
 
+/** A row to pick. No `key`: whatever the computer's settings say, which is what its default is. */
+export type ModelRow = { key?: string; label: string; detail: string; byDefault: boolean; on: boolean };
+
+/**
+ * The rows of the model sheet, and how many earlier models are held back. The computer's default
+ * is marked on its own row; only one the list has not gets a row for itself, named by the page.
+ */
+export function modelRows(agent: AgentChoice, wanted: string | undefined, older: boolean): { rows: ModelRow[]; hidden: number } {
+  const models = agent.models ?? [];
+  const usual = pickModel(agent, agent.default_model ?? undefined);
+  const now = startsOn(agent, wanted);
+  const shown = models.filter((m) => older || !m.older || m === usual || m === now);
+  const rows = shown.map((m) => ({ key: m === usual ? undefined : m.key, label: m.label, detail: m.detail, byDefault: m === usual, on: m === now }));
+  if (!usual) rows.unshift({ key: undefined, label: '', detail: modelLabel(agent) ?? '', byDefault: true, on: !now });
+  return { rows, hidden: models.length - shown.length };
+}
+
 /** Those that can be picked first, each half in the computer's order. */
 export const listed = (choices: AgentChoices): AgentChoice[] => [
   ...choices.agents.filter((a) => !cannotStart(a)),

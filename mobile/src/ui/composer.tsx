@@ -30,6 +30,7 @@ const mode = remembered('composer.mode', { talk: false });
 export function Composer({
   agent,
   model,
+  level,
   permission,
   permissionFull,
   running,
@@ -62,6 +63,8 @@ export function Composer({
   agent: string;
   /** What the computer says is on. */
   model?: string | null;
+  /** How hard it was picked to think, beside the model; the new-session page says it. */
+  level?: string;
   permission?: string | null;
   permissionFull?: boolean | null;
   /** Each tag opens what can be picked; a computer that cannot change them leaves it a fact. */
@@ -316,15 +319,17 @@ export function Composer({
             disabled={!onModel}
             onPress={onModel}
             accessibilityRole={onModel ? 'button' : undefined}
-            accessibilityLabel={tr('模型：{m}', { m: model ? modelName(model) : agent })}
-            style={({ pressed }) => [s.model, { backgroundColor: t.well }, pressed && { opacity: 0.6 }]}
+            accessibilityLabel={tr('模型：{m}', { m: (model ? modelName(model) : agent) + (level ? ` · ${level}` : '') })}
+            style={({ pressed }) => [s.model, !!level && s.levelled, { backgroundColor: t.well }, pressed && { opacity: 0.6 }]}
           >
             <Text numberOfLines={1} style={{ color: t.text, fontSize: 13, flexShrink: 1 }}>
               {model ? modelName(model) : agent}
             </Text>
+            {/* Never cut: on a 360 dp phone the model's name gives way first. */}
+            {!!level && <Text numberOfLines={1} style={{ color: t.dim, fontSize: 12, flexShrink: 0, marginLeft: 4 }}>{`· ${level}`}</Text>}
           </Pressable>
         )}
-        <View style={{ flex: 1 }} />
+        <View style={s.space} />
         {canTalk && (
           <Pressable
             accessibilityRole="button"
@@ -404,7 +409,10 @@ const s = StyleSheet.create({
   input: { fontSize: 15, minHeight: 24, maxHeight: 140, paddingHorizontal: 4, paddingVertical: 2 },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   round: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  model: { height: 36, borderRadius: 18, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', flexShrink: 1 },
+  model: { height: 36, borderRadius: 18, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexShrink: 1 },
+  levelled: { paddingHorizontal: 10 },
+  // Takes back the row's gap on one side: with nothing to spare it is no wider than one gap.
+  space: { flex: 1, marginLeft: -8 },
   pictures: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 4, paddingRight: 4 },
   thumb: { width: 56, height: 56, borderRadius: 12 },
   unpick: { position: 'absolute', top: -5, right: -5, width: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },

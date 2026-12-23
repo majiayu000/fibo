@@ -224,10 +224,12 @@ export const chat: Record<string, Entry> = {
   // The new-task page's Agents, and going on by itself after a usage limit
   '选 Agent': 'Choose an agent',
   选模型: 'Choose a model',
+  完成: 'Done',
   默认: 'Default',
   'Agent：{agent}，点这里换': 'Agent: {agent}. Tap to change',
   换: 'Change',
   '{label}，已选': '{label}, selected',
+  '{label}，默认': '{label}, default',
   电脑上的默认: 'Computer’s default',
   '更早的型号（{n}）': 'Earlier models ({n})',
   这台电脑没装: 'Not installed on this computer',
