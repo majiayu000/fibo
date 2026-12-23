@@ -2,6 +2,7 @@
 pattern lists their workflows really hold and git faked or in a throwaway repository."""
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ SCRIPT = Path(__file__).with_name("ci-path-filter.py")
 LINUX, WINDOWS = "platform-linux.yml", "platform-windows.yml"
 # The ruleset `main requires CI` requires these by name.
 CHECKS = {LINUX: "Shared crates on Linux", WINDOWS: "Shared crates on Windows"}
+PHONE = "Phone app tests and typecheck"
 
 
 def patterns(workflow):
@@ -115,6 +117,19 @@ class Wiring(unittest.TestCase):
                 # A failed selection starts the check and fails it; a newer commit's cancel stops it.
                 self.assertIn("if: ${{ !cancelled() && needs.changes.outputs.run != 'false' }}", text)
                 self.assertIn("if: needs.changes.result != 'success'", text)
+
+    def test_the_phone_check_reports_on_every_pull_request(self):
+        """Required since 2026-12-23: it takes no path filter, and a dispatched run writes its result."""
+        text = (WORKFLOWS / "ci.yml").read_text()
+        triggers = text.split("\non:\n", 1)[1].split("\nconcurrency:", 1)[0]
+        self.assertNotIn("paths", triggers)
+        jobs = dict(zip(*[iter(re.split(r"(?m)^  ([\w-]+):\n", text.split("\njobs:\n", 1)[1])[1:])] * 2))
+        self.assertIn(f"    name: {PHONE}\n", jobs["mobile"])
+        self.assertNotRegex(jobs["mobile"], r"(?m)^    (if|needs):")
+        self.assertNotIn("statuses: write", jobs["mobile"], "npm packages run in this job")
+        self.assertIn("needs: mobile\n", jobs["mobile-status"])
+        self.assertIn("if: github.event_name == 'workflow_dispatch'\n", jobs["mobile-status"])
+        self.assertIn(f'context="{PHONE}"', jobs["mobile-status"])
 
 
 if __name__ == "__main__":
