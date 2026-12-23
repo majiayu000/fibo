@@ -175,6 +175,7 @@
 "这个会话已经不是停在额度上的那一轮了，没有交接" = "This session is no longer on the turn that hit the usage limit; nothing was handed over"
 "读不到原来的完整记录，交接内容不够接着做" = "The full record of that session cannot be read, and without it there is not enough to go on"
 "正在向原来的对话发「继续」，先看它有没有接着做" = "\"Continue\" is being sent to the original session; see first whether it goes on"
+"交接内容和你看到的不一样了，没有交接，请重新看一遍" = "What would be handed over is no longer what you read. Nothing was handed over; read it again"
 "原来的目录不在了，没有交接" = "Its folder is gone; nothing was handed over"
 "后台没有回话" = "The background service didn't answer"
 "还没有空间" = "There are no spaces yet"

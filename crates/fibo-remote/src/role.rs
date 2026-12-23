@@ -40,6 +40,10 @@ impl Role {
             }
             // The machine types 继续 later because of it: what sending a message needs.
             "continueafter" => self == Self::Full,
+            // Only of use to start it, and starting types nothing less than `open` does.
+            "passon" | "passonstart" => self == Self::Full,
+            // Words `chat` would give this role, found rather than paged to.
+            "search" => true,
             // A file's whole text, though only in a conversation's folder: as `diff`'s patches.
             "file" => self == Self::Full,
             // Words `hello` lists to say what an op also takes: each goes with its op.
@@ -81,6 +85,7 @@ pub fn acts(op: &str) -> bool {
             | "image"
             | "sendnow"
             | "continueafter"
+            | "passonstart"
     )
 }
 
@@ -118,6 +123,7 @@ mod tests {
             "backfill",
             "suggestion",
             "ask",
+            "search",
         ] {
             assert!(Role::View.allows(op));
         }
@@ -143,6 +149,8 @@ mod tests {
             "transcribe",
             "agents",
             "continueafter",
+            "passon",
+            "passonstart",
         ] {
             assert!(!Role::Answer.allows(op) && Role::Full.allows(op), "{op}");
         }
@@ -160,6 +168,7 @@ mod tests {
         assert!(acts("keys") && acts("mkdir") && acts("addspace") && !acts("watch"));
         assert!(acts("todoadd") && acts("todooutcome") && acts("image") && acts("sendnow"));
         assert!(acts("continueafter") && !acts("agents"));
+        assert!(acts("passonstart") && !acts("passon") && !acts("search"));
         assert!(!acts("diff") && !acts("dirs") && !acts("quota") && !acts("usage"));
         assert!(!acts("toolcalls") && !acts("toolcall") && !acts("suggestion") && !acts("file"));
     }

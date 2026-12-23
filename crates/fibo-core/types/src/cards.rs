@@ -134,6 +134,10 @@ pub struct Card {
     /// The Agent it was opened to start, while no conversation is known; from hosts since 12-24.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch: Option<crate::others::Launch>,
+    /// The Agents this conversation, stopped at its usage limit, can be handed to (as `agent`
+    /// spells them); none when it is not offered, and from hosts before 12-24.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pass_on: Vec<String>,
 }
 
 /// 额度恢复后接着做 as a card shows it: the box, and what will happen, what holds it back or

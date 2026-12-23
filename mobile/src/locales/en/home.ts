@@ -67,7 +67,7 @@ export const home: Record<string, Entry> = {
 
   // Search
   搜索会话: 'Search sessions',
-  '搜标题、空间或目录': 'Search titles, spaces or folders',
+  '搜标题、目录或消息': 'Search titles, folders or messages',
   清空: 'Clear',
   取消: 'Cancel',
   '找到 {n} 个': (a) => `${a.n} found`,

@@ -29,8 +29,8 @@ import { ChatCompletion } from '@/ui/completion';
 import { Composer } from '@/ui/composer';
 import { EndedPanel, LaunchPanel } from '@/ui/endedpanel';
 import { type Shown, otherCard, otherId } from '@/ui/others';
-import { ContinueRow } from '@/ui/continuerow';
 import { chatFacts } from '@/ui/facts';
+import { AfterLimit } from '@/ui/afterlimit';
 import { KeyboardSafe } from '@/ui/keyboard';
 import { LiveWork, type LiveProps } from '@/ui/livework';
 import { FirstAsk } from '@/ui/firstAsk';
@@ -716,7 +716,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
           onKey={press} onTerminal={term.open}
         />
       )}
-      {online && !!card && <ContinueRow machine={machine} device={device} card={card} can={supports(m, 'continueafter')} />}
+      <AfterLimit m={m} card={card} />
       {m && card && displayedSession && !pending.length && !outbox.length && <ChatCompletion key={displayedTurn} m={m} c={card} />}
       {!!error && <Notice tone="danger" text={error} />}
       {m && card?.launch && online && <LaunchPanel m={m} device={device} card={card} onTerminal={term.open} />}

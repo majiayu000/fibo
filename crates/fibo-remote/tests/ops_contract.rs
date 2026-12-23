@@ -5,11 +5,13 @@ use fibo_remote::{
     asks::{TrustAsk, UpdateAsk},
     cards::{AgentControls, ContinueAfter, Todo, TodoNote, WaitKind},
     ops::{is_capability, is_rpc_op, CAPABILITIES, OPS},
+    pass_on::{Handover, HandoverAgent},
     protocol::{
         AgentChoice, AgentChoices, Card, Chat, FileLines, Hello, Launch, LaunchState, List,
         Machine, Message, Other, OtherKind, Phase, Space, Speaker, Stop, Tools, VERSION,
     },
     role::Role,
+    search::{Found, Match},
     subagent::{Subagent, Workflow, WorkflowStep},
     usage::{AgentQuota, QuotaWindow, Quotas},
 };
@@ -158,6 +160,7 @@ fn sample_card() -> Card {
             prompt: Some("Add contract tests".into()),
             session: Some("sess-0".into()),
         }),
+        pass_on: vec!["codex".into()],
     }
 }
 
@@ -305,6 +308,34 @@ fn sample_chat() -> Chat {
     }
 }
 
+fn sample_handover() -> Handover {
+    Handover {
+        agents: vec![HandoverAgent {
+            id: "codex".into(),
+            name: "Codex".into(),
+        }],
+        text: "接手一段对话".into(),
+    }
+}
+
+fn sample_found() -> Found {
+    Found {
+        matches: vec![Match {
+            session: "sess-1".into(),
+            title: "Add contract tests".into(),
+            terminal: Some("term-1".into()),
+            space: "sp-1".into(),
+            cwd: "/Users/dev/project".into(),
+            agent: "claude".into(),
+            agent_name: "Claude Code".into(),
+            at: 1_765_000_000,
+            role: Speaker::Agent,
+            text: "…the contract tests pass…".into(),
+        }],
+        next: Some("cursor".into()),
+    }
+}
+
 fn sample_hello_reply() -> Hello {
     Hello {
         version: VERSION,
@@ -342,6 +373,8 @@ fn build_contract() -> Value {
     let hello_val = serde_json::to_value(&hello).unwrap();
     let chat_val = serde_json::to_value(sample_chat()).unwrap();
     let choices_val = serde_json::to_value(sample_agent_choices()).unwrap();
+    let handover_val = serde_json::to_value(sample_handover()).unwrap();
+    let found_val = serde_json::to_value(sample_found()).unwrap();
 
     let wait_kinds = [
         WaitKind::Browser,
@@ -379,6 +412,10 @@ fn build_contract() -> Value {
         "Tools": keys_of(&chat_val["stops"][0]["tools"]),
         "AgentChoices": keys_of(&choices_val),
         "AgentChoice": keys_of(&choices_val["agents"][0]),
+        "Handover": keys_of(&handover_val),
+        "HandoverAgent": keys_of(&handover_val["agents"][0]),
+        "Found": keys_of(&found_val),
+        "Match": keys_of(&found_val["matches"][0]),
     });
 
     json!({
@@ -399,6 +436,8 @@ fn build_contract() -> Value {
             "hello_reply": hello_val,
             "agent_choices": choices_val,
             "chat": chat_val,
+            "handover": handover_val,
+            "found": found_val,
         }
     })
 }
@@ -534,6 +573,10 @@ fn dto_top_level_fields_and_samples_match_contract() {
     let parsed_choices: AgentChoices =
         serde_json::from_value(vector["samples"]["agent_choices"].clone()).unwrap();
     assert_eq!(parsed_choices, sample_agent_choices());
+    let handover: Handover = serde_json::from_value(vector["samples"]["handover"].clone()).unwrap();
+    assert_eq!(handover, sample_handover());
+    let found: Found = serde_json::from_value(vector["samples"]["found"].clone()).unwrap();
+    assert_eq!(found, sample_found());
 
     for kind in vector["wait_kinds"].as_array().unwrap() {
         let decoded: WaitKind = serde_json::from_value(kind.clone()).unwrap();

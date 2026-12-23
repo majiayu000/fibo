@@ -683,3 +683,7 @@
 "换新版本之前" = "before a new build"
 "没有叫 {name} 的备份" = "There is no backup called {name}"
 "后台还在运行，它的终端还活着，不能换库；先退出后台再试" = "The background service is still running with live terminals, so the database cannot be replaced; quit it first"
+
+# A phone's search page (`search`)
+"要搜的字太长了" = "That is too long to search for"
+"这一页已经失效，请重新搜" = "This page of results no longer stands; search again"

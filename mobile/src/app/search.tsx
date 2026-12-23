@@ -1,10 +1,15 @@
 // Finding a conversation: words in its title, space or directory, and the spaces to narrow to,
 // the same filter the home screen has. 稍后提醒, 已标记完成 and the ended ones are found too.
+// Under them, the messages holding the words, closed conversations' included, as each computer
+// finds them.
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { tr } from '@/i18n';
 import { type Machine, useHub } from '@/remote/hub';
+import { LONGEST_QUERY, worthAsking } from '@/remote/messageSearch';
+import { useMessageSearch } from '@/remote/useMessageSearch';
+import { FoundMessages } from '@/ui/foundMessages';
 import { Icon } from '@/ui/icons';
 import { arrange, itemKey, namesComputer, searchCards, shelve } from '@/ui/inbox';
 import { type Shown, chatParams } from '@/ui/others';
@@ -27,6 +32,8 @@ export default function Search() {
   const found = useMemo(() => searchCards(a, query, filter), [a, query, filter]);
   const asked = query.trim().length > 0 || filter !== null;
   const named = namesComputer(machines);
+  const messages = useMessageSearch(query);
+  const inMessages = worthAsking(query) && machines.length > 0;
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <View style={[s.head, { paddingTop: top + 9 }]}>
@@ -37,7 +44,8 @@ export default function Search() {
             autoFocus
             value={query}
             onChangeText={setQuery}
-            placeholder={tr('搜标题、空间或目录')}
+            maxLength={LONGEST_QUERY}
+            placeholder={tr('搜标题、目录或消息')}
             placeholderTextColor={t.dim}
             returnKeyType="search"
             style={[s.input, { color: t.text }, noOutline]}
@@ -54,8 +62,11 @@ export default function Search() {
       </View>
       <SpaceChips chips={chips} filter={filter} onPick={setSpace} />
       <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingBottom: bottom + 16 }}>
-        {asked && <Text style={[s.count, { color: t.dim }]}>{found.length > 0 ? tr('找到 {n} 个', { n: found.length }) : tr('没有找到')}</Text>}
+        {asked && <Text style={[s.count, { color: t.dim }]}>{found.length > 0 ? tr('找到 {n} 个', { n: found.length }) : inMessages ? tr('标题和目录里没有找到') : tr('没有找到')}</Text>}
         {asked && found.map((i, n) => <Row key={itemKey(i)} m={i.m} c={i.c} named={named} last={n === found.length - 1} onPress={() => open(i.m, i.c)} />)}
+        {inMessages && machines.map((m) => (
+          <FoundMessages key={m.id} m={m} place={messages.place(m)} query={query} space={filter} named={machines.length > 1} onMore={() => messages.more(m)} />
+        ))}
       </ScrollView>
     </View>
   );

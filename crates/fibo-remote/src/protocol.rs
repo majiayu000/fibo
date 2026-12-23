@@ -12,6 +12,8 @@ pub use crate::asks::*;
 pub use crate::cards::*;
 pub use crate::chat::*;
 pub use crate::ops::{is_capability, is_rpc_op, Op, Request, CAPABILITIES, OPS};
+pub use crate::pass_on::*;
+pub use crate::search::*;
 pub use crate::tools::*;
 pub use crate::usage::*;
 pub use fibo_core_types::{

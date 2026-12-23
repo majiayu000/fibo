@@ -33,7 +33,7 @@ mock.module('../../src/remote/hub', () => ({
 mock.module('../../src/actions', () => ({ oops: () => undefined }));
 mock.module('../../src/ui/kit', () => ({ Nav: 'nav', Notice: 'notice', Wide: 'wide', useBottom: () => 0 }));
 mock.module('../../src/ui/theme', () => ({ useTheme: () => ({}), ago: () => '' }));
-mock.module('../../src/ui/todoWord', () => ({ StateWord: 'state' }));
+mock.module('../../src/ui/todoWord', () => ({ StateWord: 'state', DueWord: 'due' }));
 mock.module('../../src/ui/agentsheet', () => ({ AgentSheet: 'sheet' }));
 const one = { installed: true, message: true, images: true, last: true, last_message: true };
 let read: unknown = { failed: false, choices: { default: 'claude', agents: [{ ...one, id: 'codex', name: 'Codex' }, { ...one, id: 'claude', name: 'Claude' }] } };

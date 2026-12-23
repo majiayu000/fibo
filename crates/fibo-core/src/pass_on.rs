@@ -4,7 +4,7 @@
 //! Tried on real stopped conversations first: the text alone was never enough, the log it
 //! names was (docs/decisions/2026-12-22-pass-on.md).
 use crate::model::{Agent, Outcome, Workspace};
-use crate::protocol::ChatMessage;
+use crate::protocol::{ChatMessage, RequestId};
 use crate::reason::fit;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
@@ -20,6 +20,16 @@ pub enum PassOn {
         agent: Agent,
         text: String,
         terminal: String,
+    },
+    /// The same from a phone, as `Reply::RemoteOpened`. `request` starts it once and gets the
+    /// first reply again. Refused when `text` is no longer what `Read` says: it was read a
+    /// link away, perhaps minutes ago.
+    StartNamed {
+        request: RequestId,
+        session: String,
+        turn: String,
+        agent: Agent,
+        text: String,
     },
 }
 

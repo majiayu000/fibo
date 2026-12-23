@@ -115,6 +115,9 @@ export type Card = {
   home?: string | null;
   /** Absent from hosts before 12-24. */
   launch?: Launch | null;
+  /** The Agents it can be handed to (交给另一个 Agent 接着做), as `agent` spells them; absent
+   *  when it is not offered, and from hosts before 12-24. */
+  pass_on?: string[];
 };
 
 /** Why a conversation has no running terminal: it ended, its CLI runs it in the background, or
@@ -164,6 +167,29 @@ export type ContinueAfter = {
   /** null: nothing to tick any more. */
   ticked: boolean | null;
   line: string | null;
+};
+
+/** What `passon` answers: who can take the conversation, and all they would be told. */
+export type Handover = { agents: HandoverAgent[]; text: string };
+
+export type HandoverAgent = { id: string; name: string };
+
+/** What `search` answers, newest first; `next` asks for older ones as `before`. */
+export type Found = { matches: Match[]; next?: string | null };
+
+/** A saved message holding the words, and the conversation it was said in. */
+export type Match = {
+  session: string;
+  title: string;
+  /** Still running in it when asked; absent once it does not. */
+  terminal?: string | null;
+  space: string;
+  cwd: string;
+  agent: string;
+  agent_name: string;
+  at: number;
+  role: 'user' | 'agent';
+  text: string;
 };
 
 /** What `agents` answers: every Agent the computer knows, and what starting it takes. */

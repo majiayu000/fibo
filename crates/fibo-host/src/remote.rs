@@ -31,8 +31,10 @@ pub(crate) mod held;
 mod images;
 mod list;
 mod modes;
+mod pass_on;
 mod quota;
 mod resume;
+mod search;
 mod todos;
 mod tools;
 mod transcribe;
@@ -500,6 +502,7 @@ fn unary(
         "addspace" => writes::add_space(socket, request, client),
         "spacequiet" => writes::space_quiet(socket, request, client),
         "continueafter" => writes::continue_after(socket, request, client),
+        "passonstart" => pass_on::start(socket, request, client),
         "mkdir" => writes::mkdir(request),
         "stop" => writes::stop(socket, request, client),
         "open" => writes::open(socket, request, client, access),
