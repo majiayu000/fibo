@@ -229,3 +229,6 @@
 "{day} 到期" = "due {day}"
 "到期日看不懂：{due}" = "unreadable due day: {due}"
 "到期日不是 YYYY-MM-DD：{day}" = "Due day is not YYYY-MM-DD: {day}"
+"等 {n} 个子代理" = "waiting for {n} {n|sub-agent|sub-agents}"
+"后台处理意外中断：{why}" = "A host operation was interrupted: {why}"
+"工作区保存失败：{why}" = "Workspace could not be saved: {why}"

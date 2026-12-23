@@ -160,6 +160,10 @@ pub struct List {
     /// What the board's 待办 holds; absent from hosts before 11-05.
     #[serde(default)]
     pub todos: Vec<Todo>,
+    /// What the window's warning strips say of this machine's background program, a line
+    /// each: with one, the states here may be old. Absent from hosts before 12-24.
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

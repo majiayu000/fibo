@@ -11,6 +11,7 @@ pub(super) struct Listed {
     spaces: Value,
     quiet: Value,
     todos: Value,
+    warnings: Value,
     order: Vec<String>,
     cards: HashMap<String, Value>,
 }
@@ -42,6 +43,8 @@ impl Listed {
         same("spaces", &mut self.spaces, full["spaces"].take(), &mut out);
         same("quiet", &mut self.quiet, full["quiet"].take(), &mut out);
         same("todos", &mut self.todos, full["todos"].take(), &mut out);
+        let warnings = full["warnings"].take();
+        same("warnings", &mut self.warnings, warnings, &mut out);
         let terminals = match full["terminals"].take() {
             Value::Array(all) => all,
             _ => vec![],
@@ -74,7 +77,7 @@ mod tests {
         json!({ "id": id, "doing": doing })
     }
     fn full(cards: Vec<Value>) -> Value {
-        json!({ "machine": { "name": "m" }, "spaces": [{ "id": "s" }], "todos": [], "terminals": cards })
+        json!({ "machine": { "name": "m" }, "spaces": [{ "id": "s" }], "todos": [], "warnings": [], "terminals": cards })
     }
 
     /// Replays replies the way the phone does (`mobile/src/remote/cards.ts`).
@@ -129,6 +132,22 @@ mod tests {
         assert_eq!(aside, json!({ "rev": 2, "quiet": [{ "id": "q" }] }));
         let back = l.reply(with(json!([])), Some(2));
         assert_eq!(back, json!({ "rev": 3, "quiet": [] }));
+    }
+
+    #[test]
+    fn a_warning_comes_once_and_is_taken_back() {
+        let mut l = Listed::default();
+        let with = |warnings: Value| {
+            let mut f = full(vec![card("a", "")]);
+            f["warnings"] = warnings;
+            f
+        };
+        assert_eq!(l.reply(with(json!([])), None)["warnings"], json!([]));
+        let broken = l.reply(with(json!(["w"])), Some(1));
+        assert_eq!(broken, json!({ "rev": 2, "warnings": ["w"] }));
+        assert_eq!(l.reply(with(json!(["w"])), Some(2)), json!({ "rev": 3 }));
+        let over = l.reply(with(json!([])), Some(3));
+        assert_eq!(over, json!({ "rev": 4, "warnings": [] }));
     }
 
     #[test]

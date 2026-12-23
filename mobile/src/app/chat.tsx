@@ -22,9 +22,12 @@ import { suggestionStats } from '@/store/suggestions';
 import { rowAnswers } from '@/ui/answers';
 import { CmdPreview } from '@/ui/cmdpreview';
 import { type How, queuedControlTarget, sendsNow, steerable } from '@/ui/busy';
+import { ChatFactsView } from '@/ui/chatfacts';
 import { ChatCompletion } from '@/ui/completion';
 import { Composer } from '@/ui/composer';
 import { ContinueRow } from '@/ui/continuerow';
+import { Elsewhere } from '@/ui/elsewhere';
+import { chatFacts } from '@/ui/facts';
 import { KeyboardSafe } from '@/ui/keyboard';
 import { LiveWork, type LiveProps } from '@/ui/livework';
 import { cutShort } from '@/ui/toolview';
@@ -616,6 +619,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     [agent, card?.controls, toTools, toFile, canSendNow, openQueued, sentPictures, machine, terminal, session, device, running, awaitingReply, displayedTurn, outbox],
   );
 
+  const facts = chatFacts(card, !!online);
   const offlineNotice = online ? '' : answering
     ? tr('电脑没连上，答案会留在输入框。重连后请核对题目再提交。')
     : m?.status === 'connecting'
@@ -651,17 +655,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           />
         }
       />
-      {!!elsewhere && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${elsewhere.text} · ${elsewhere.go}`}
-          onPress={() => (elsewhere.one ? router.push({ pathname: '/chat', params: { machine: elsewhere.one.m.id, terminal: elsewhere.one.c.id } }) : router.dismissTo('/'))}
-          style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingHorizontal: 18, borderBottomWidth: 1, borderColor: t.sep }, pressed && { backgroundColor: t.well }]}
-        >
-          <Text numberOfLines={1} style={{ fontSize: 14, flex: 1, color: t.wait }}>{elsewhere.text}</Text>
-          <Text style={{ fontSize: 13, color: t.dim }}>{elsewhere.go}</Text>
-        </Pressable>
-      )}
+      {!!elsewhere && <Elsewhere line={elsewhere} />}
       {!!offlineNotice && <Notice text={offlineNotice} />}
       {loading && online && !messages.length ? (
         <ActivityIndicator style={{ marginTop: 40 }} />
@@ -681,6 +675,8 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           onEndReached={canReadBack && readFailed ? undefined : older}
           onEndReachedThreshold={0.3}
           contentContainerStyle={{ paddingHorizontal: 18, paddingVertical: 14, gap: 10 }}
+          // Inverted: its header is what stands under the last message.
+          ListHeaderComponent={facts ? <ChatFactsView facts={facts} /> : undefined}
           ListFooterComponent={
             canReadBack && messages.length > 0 ? (
               <Pressable accessibilityRole="button" disabled={readingBack} onPress={older} style={{ paddingVertical: 8 }}>

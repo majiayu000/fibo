@@ -124,11 +124,8 @@ impl Workbench {
                         d.child(div().min_w_0().truncate().when_else(
                             needs > 0,
                             |d| {
-                                d.text_color(Status::Waiting.colors().1).child(t!(
-                                    "{needs} 个{needs_you_word}",
-                                    needs,
-                                    needs_you_word = fibo_core::status::needs_you_word()
-                                ))
+                                d.text_color(Status::Waiting.colors().1)
+                                    .child(fibo_core::status::needs_you_count(needs))
                             },
                             |d| {
                                 d.text_color(T::color(T::secondary()))

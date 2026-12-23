@@ -10,6 +10,7 @@ import {
   offlineRows,
   runningShown,
 } from './inbox';
+import { warned } from './warned';
 
 export type HomeGroupKind = 'review' | 'running' | 'behind' | 'cached' | 'unsent' | 'later' | 'done';
 
@@ -17,6 +18,7 @@ export type HomeRow =
   | { kind: 'empty'; key: 'empty' }
   | { kind: 'pinned'; key: string; item: Item; index: number }
   | { kind: 'offline'; key: string; machine: Machine }
+  | { kind: 'warning'; key: string; machine: Machine }
   | { kind: 'elsewhere'; key: 'elsewhere'; asks: string; runs: string }
   | { kind: 'ahead'; key: string; item: Item }
   | {
@@ -62,7 +64,7 @@ export const homeRowKey = (row: HomeRow): string => row.key;
  * Flattens all home screen sections into a single ordered array for FlatList along with the
  * exact indices of its sticky section headers.
  * Order (docs/decisions/2026-11-08-review-above-running.md):
- * empty -> pinned -> offline -> elsewhere -> ahead -> review -> running -> behind -> cached
+ * empty -> pinned -> offline -> warning -> elsewhere -> ahead -> review -> running -> behind -> cached
  * -> nothing -> unsent -> later -> done -> quiet.
  */
 export function buildHomeRows(input: HomeRowInput): HomeList {
@@ -86,6 +88,11 @@ export function buildHomeRows(input: HomeRowInput): HomeList {
 
   offlineRows(machines).forEach((machine) => {
     rows.push({ kind: 'offline', key: `offline:${machine.id}`, machine });
+  });
+
+  // Reachable, but part of its background program is down: what it lists may be old.
+  machines.filter((m) => warned(m).length > 0).forEach((machine) => {
+    rows.push({ kind: 'warning', key: `warning:${machine.id}`, machine });
   });
 
   const away = elsewhereLine(shelf);

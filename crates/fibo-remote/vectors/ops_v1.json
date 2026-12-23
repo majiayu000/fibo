@@ -8,7 +8,8 @@
     "agentcontrol",
     "toolslast",
     "openimages",
-    "openworktree"
+    "openworktree",
+    "pushreminder"
   ],
   "fields": {
     "AgentChoice": [
@@ -49,6 +50,7 @@
       "controls",
       "cwd",
       "doing",
+      "error",
       "id",
       "model",
       "needs_you",
@@ -67,6 +69,7 @@
       "status",
       "status_label",
       "subagents",
+      "subagents_line",
       "tab",
       "title",
       "trust",
@@ -98,7 +101,8 @@
       "quiet",
       "spaces",
       "terminals",
-      "todos"
+      "todos",
+      "warnings"
     ],
     "QuotaReport": [
       "agents"
@@ -108,6 +112,12 @@
       "minutes",
       "resets_at",
       "used"
+    ],
+    "Space": [
+      "cwd",
+      "id",
+      "name",
+      "waiting"
     ],
     "Subagent": [
       "ended",
@@ -123,16 +133,22 @@
       "agent",
       "agent_name",
       "created",
+      "due",
+      "due_label",
+      "due_today",
       "id",
       "notes",
       "outcome_seen",
       "outcome_version",
+      "overdue",
       "said",
       "space",
       "state",
       "state_label",
       "terminal",
-      "title"
+      "title",
+      "waiting",
+      "waiting_label"
     ],
     "TodoNote": [
       "at",
@@ -208,7 +224,8 @@
     "file",
     "transcribe",
     "agents",
-    "continueafter"
+    "continueafter",
+    "pushreminder"
   ],
   "phases": [
     "working",
@@ -318,6 +335,7 @@
       },
       "cwd": "/Users/dev/project",
       "doing": "cargo test",
+      "error": "API Error: 529 Overloaded",
       "id": "term-1",
       "model": "claude-opus-4",
       "needs_you": true,
@@ -370,6 +388,7 @@
           }
         }
       ],
+      "subagents_line": "子代理 1 完成",
       "tab": "tab-1",
       "title": "Add contract tests",
       "trust": {
@@ -471,7 +490,8 @@
         "file",
         "transcribe",
         "agents",
-        "continueafter"
+        "continueafter",
+        "pushreminder"
       ],
       "os": "macos",
       "relay_migration": "mig-1",
@@ -495,7 +515,8 @@
         {
           "cwd": "/Users/dev/archive",
           "id": "sp-2",
-          "name": "archive"
+          "name": "archive",
+          "waiting": 2
         }
       ],
       "spaces": [
@@ -525,6 +546,7 @@
           },
           "cwd": "/Users/dev/project",
           "doing": "cargo test",
+          "error": "API Error: 529 Overloaded",
           "id": "term-1",
           "model": "claude-opus-4",
           "needs_you": true,
@@ -577,6 +599,7 @@
               }
             }
           ],
+          "subagents_line": "子代理 1 完成",
           "tab": "tab-1",
           "title": "Add contract tests",
           "trust": {
@@ -605,6 +628,9 @@
           "agent": "codex",
           "agent_name": "Codex",
           "created": 1765000000,
+          "due": "2025-12-04",
+          "due_label": "已到期 2 天",
+          "due_today": false,
           "id": "todo-1",
           "notes": [
             {
@@ -614,13 +640,19 @@
           ],
           "outcome_seen": "Open",
           "outcome_version": "todo-ver-1",
+          "overdue": true,
           "said": "Keep Rust and TS in sync",
           "space": "sp-1",
           "state": "working",
           "state_label": "在跑",
           "terminal": "term-1",
-          "title": "Verify mobile contract"
+          "title": "Verify mobile contract",
+          "waiting": 1,
+          "waiting_label": "1 个要你处理"
         }
+      ],
+      "warnings": [
+        "工作区保存失败：disk full"
       ]
     },
     "quota_report": {
@@ -650,6 +682,9 @@
       "agent": "codex",
       "agent_name": "Codex",
       "created": 1765000000,
+      "due": "2025-12-04",
+      "due_label": "已到期 2 天",
+      "due_today": false,
       "id": "todo-1",
       "notes": [
         {
@@ -659,12 +694,15 @@
       ],
       "outcome_seen": "Open",
       "outcome_version": "todo-ver-1",
+      "overdue": true,
       "said": "Keep Rust and TS in sync",
       "space": "sp-1",
       "state": "working",
       "state_label": "在跑",
       "terminal": "term-1",
-      "title": "Verify mobile contract"
+      "title": "Verify mobile contract",
+      "waiting": 1,
+      "waiting_label": "1 个要你处理"
     }
   },
   "wait_kinds": [

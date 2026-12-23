@@ -11,7 +11,7 @@ import { Nav, Notice, Wide, useBottom } from '@/ui/kit';
 import { agentName } from '@/ui/status';
 import { ago, useTheme } from '@/ui/theme';
 import { todoSpace } from '@/ui/todos';
-import { StateWord } from '@/ui/todoWord';
+import { DueWord, StateWord } from '@/ui/todoWord';
 
 export default function TodoScreen() {
   const { machine, id } = useLocalSearchParams<{ machine: string; id: string }>();
@@ -113,6 +113,10 @@ function TodoDetail({ m, machine, id, named }: { m?: Machine; machine: string; i
           <Text style={{ fontSize: 13, color: t.dim }}>
             {[todoSpace(m, todo), agentName(todo), todo.created ? tr('记于 {when}', { when: ago(todo.created) }) : ''].filter(Boolean).join(' · ')}
           </Text>
+          <DueWord todo={todo} t={t} />
+          {m.status === 'online' && !!live?.waiting_label && (
+            <Text style={{ fontSize: 13, fontWeight: '600', color: t.wait }}>{live.waiting_label}</Text>
+          )}
         </View>
         {!!todo.said && (
           <>

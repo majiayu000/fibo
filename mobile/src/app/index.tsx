@@ -8,19 +8,23 @@ import { type ComponentRef, type ReactNode, useCallback, useContext, useEffect, 
 import { FlatList, type LayoutChangeEvent, type ListRenderItemInfo, Platform, Pressable, type StyleProp, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { BlurTargetView } from 'expo-blur';
 import { approve, canAnswer, canMarkDone, canSettle, deny, oops, settle } from '@/actions';
-import { tk, tr } from '@/i18n';
+import { tr } from '@/i18n';
 import { type Card, type HubState, type Machine, lastSnapshotAt, reconnect, supports } from '@/remote/hub';
 import { useHubSelector } from '@/remote/selectors';
+import { usePush } from '@/push/provider';
+import { deferredWords } from '@/push/reminder';
 import { SNOOZE } from '@/remote/outcome';
 import { approvalScope } from '@/remote/agentControl';
 import { useAsk } from '@/remote/useAsk';
 import { setInboxView, useInboxView } from '@/store/inboxView';
 import { drop, useOutbox } from '@/store/outbox';
+import { settings } from '@/store/settings';
 import { rowAnswers } from '@/ui/answers';
 import { BlurTop } from '@/ui/blurtop';
 import { CmdPreview } from '@/ui/cmdpreview';
 import { CompletionButton } from '@/ui/completion';
 import { cardTitle } from '@/ui/format';
+import { sameHomeHub } from '@/ui/homeHub';
 import { type HomeRow, buildHomeRows, homeRowKey } from '@/ui/homeRows';
 import { SpaceMark } from '@/ui/icons';
 import { Btn, Group, Round, TITLE_WEIGHT, Wide, mono, useTop } from '@/ui/kit';
@@ -39,6 +43,7 @@ import { TrustAsk } from '@/ui/trust';
 import { UpdateAsk } from '@/ui/update';
 import { ago, type Theme, useTheme } from '@/ui/theme';
 import { useHold, useSettled } from '@/ui/useHold';
+import { Warnings } from '@/ui/warnings';
 
 const open = (m: Machine, c: Card) => {
   if (!justSwiped()) router.push({ pathname: '/chat', params: { machine: m.id, terminal: c.id } });
@@ -52,37 +57,6 @@ function run(p: Promise<unknown>) {
 }
 
 const selectHomeHub = (state: HubState): HubState => state;
-
-function sameHomeMachine(a: Machine, b: Machine): boolean {
-  if (a === b) return true;
-  return (
-    a.id === b.id &&
-    a.name === b.name &&
-    a.status === b.status &&
-    a.error === b.error &&
-    a.role === b.role &&
-    a.link === b.link &&
-    a.ops === b.ops &&
-    a.cards === b.cards &&
-    a.spaces === b.spaces &&
-    a.spaceDirs === b.spaceDirs &&
-    a.spaceList === b.spaceList &&
-    a.quietSpaces === b.quietSpaces &&
-    a.agentNames === b.agentNames &&
-    a.os === b.os &&
-    a.seen === b.seen
-  );
-}
-
-/** Ignores todos-only and appVersion-only updates that the home screen never renders. */
-function sameHomeHub(a: HubState, b: HubState): boolean {
-  if (a === b) return true;
-  if (a.loaded !== b.loaded || a.machines.length !== b.machines.length) return false;
-  for (let i = 0; i < a.machines.length; i++) {
-    if (!sameHomeMachine(a.machines[i], b.machines[i])) return false;
-  }
-  return true;
-}
 
 type WebStickyCellProps = Readonly<{
   cellKey: string;
@@ -243,8 +217,6 @@ function Offline({ m, t }: { m: Machine; t: Theme }) {
 /** How long 撤销 stays. */
 const UNDO_MS = 7000;
 
-const UNDO_WORDS = { done: tk('已标记完成'), deferred: tk('一小时后再提醒你') } as const;
-
 export default function Inbox() {
   const t = useTheme();
   const top = useTop();
@@ -287,12 +259,17 @@ export default function Inbox() {
     },
     [],
   );
+  // Read when a swipe lands: it must not redraw the list, whose rows hold `onSettle`.
+  const alerts = usePush();
+  const push = useRef(alerts);
+  push.current = alerts;
   const onSettle: Settler = useCallback((m, c, outcome) => {
     const next = outcome === 'done' ? 'Completed' : SNOOZE;
     return settle(m, c, next).then((receipt) => {
       if (!receipt || !mounted.current) return;
       clearTimeout(undoTimer.current);
-      setUndo({ text: tr(UNDO_WORDS[outcome]), back: () => run(settle(m, { ...c, outcome_seen: receipt.after, outcome_version: receipt.version }, receipt.before)) });
+      const text = outcome === 'done' ? tr('已标记完成') : deferredWords(m, push.current.status(m), settings.get().notify);
+      setUndo({ text, back: () => run(settle(m, { ...c, outcome_seen: receipt.after, outcome_version: receipt.version }, receipt.before)) });
       undoTimer.current = setTimeout(() => {
         if (mounted.current) setUndo(null);
       }, UNDO_MS);
@@ -334,6 +311,8 @@ export default function Inbox() {
           return <Swiped m={row.item.m} c={row.item.c} t={t} nth={String(row.index)} named={named} boxed onSettle={onSettle} />;
         case 'offline':
           return <Offline m={row.machine} t={t} />;
+        case 'warning':
+          return <View style={s.warning}><Warnings m={row.machine} named={named} /></View>;
         case 'elsewhere':
           return (
             <Pressable
@@ -556,6 +535,7 @@ const s = StyleSheet.create({
   cmd: { fontFamily: mono, fontSize: 13, borderRadius: 10, paddingVertical: 9, paddingHorizontal: 11, marginTop: 6, overflow: 'hidden' },
   act: { flexDirection: 'row', gap: 8, marginTop: 8 },
   offline: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 18, paddingVertical: 10, borderBottomWidth: 1 },
+  warning: { paddingHorizontal: 12, paddingVertical: 8 },
   dotSmall: { width: 8, height: 8, borderRadius: 4 },
   unsent: { gap: 3, paddingVertical: 12, paddingHorizontal: 18, borderBottomWidth: 1 },
   empty: { alignItems: 'center', gap: 12, paddingTop: 80, paddingHorizontal: 24 },

@@ -8,6 +8,10 @@ pub struct Space {
     pub id: String,
     pub name: String,
     pub cwd: String,
+    /// How many conversations wait for you in it, only on a space put aside: they are not
+    /// listed. None elsewhere and from hosts before 12-24.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<u32>,
 }
 
 /// A running terminal and what its Agent is doing.
@@ -88,11 +92,16 @@ pub struct Card {
     /// When the turn began, in Unix seconds, while the state is running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running_since: Option<u64>,
-    /// While running, what the log says it does now (`运行 cargo test`, `改 chat.tsx`); on a
-    /// finished turn, what it left running; on a failed one, what it stopped on (`额度用完 ·
-    /// 今天 22:20 恢复`), none when the host does not know the error or is from before 12-24.
+    /// While running, what the log says it does now (`运行 cargo test`, `改 chat.tsx`) or the
+    /// subagents it waits for; on a finished or stopped turn, what it left running; in the
+    /// background, what will wake it; on a failed one, what it stopped on (`额度用完 · 今天
+    /// 22:20 恢复`), none when the host does not know the error or is from before 12-24.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doing: Option<String>,
+    /// The whole error a failed turn ended on, secrets hidden and cut to a bound. Only while
+    /// the state is 出错了; none from hosts before 12-24.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
     /// Host-rendered workflow summaries; one line per run, no phone-side parsing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workflows: Vec<String>,
@@ -108,6 +117,10 @@ pub struct Card {
     /// The subagents its sidebar row lists; none from hosts before 11-18.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subagents: Vec<crate::subagent::Subagent>,
+    /// How many of them run, stopped and ended, in the words of the sidebar's own line; none
+    /// without any, and from hosts before 12-24.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagents_line: Option<String>,
     /// 额度恢复后接着做, when there is something to tick or say; none from hosts before 12-23.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continue_after: Option<ContinueAfter>,

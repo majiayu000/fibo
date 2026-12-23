@@ -20,6 +20,8 @@ export const home: Record<string, Entry> = {
   '会话快照：{when}': 'Conversation snapshot: {when}',
   没连上: 'Not connected',
   一小时后再提醒你: "You'll be reminded in an hour",
+  '先放一边，一小时后回到首页，不会响': 'Set aside. Back on the home screen in an hour, without a sound',
+  '{n} 个在等': '{n} waiting',
   搜索: 'Search',
   新会话: 'New session',
   还没有配对电脑: 'No computers paired yet',

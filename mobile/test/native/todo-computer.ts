@@ -42,7 +42,7 @@ mock.module('../../src/ui/kit', () => ({
 mock.module('../../src/ui/tabs', () => ({ TabBar: 'tabs' }));
 mock.module('../../src/ui/icons', () => ({ SpaceDot: 'dot' }));
 mock.module('../../src/ui/theme', () => ({ useTheme: () => ({}), ago: () => '' }));
-mock.module('../../src/ui/todoWord', () => ({ StateWord: 'state' }));
+mock.module('../../src/ui/todoWord', () => ({ StateWord: 'state', DueWord: 'due' }));
 const { default: Todos } = await import('../../src/app/todos');
 const { default: TodoScreen } = await import('../../src/app/todo');
 

@@ -10,6 +10,7 @@ import { type Machine, forget, reconnect, relayFor, useHub, useLatency } from '@
 import { Btn, Label, Nav, Round, Wide, useBottom } from '@/ui/kit';
 import { relayPlace } from '@/ui/parse';
 import { type Theme, ago, useTheme } from '@/ui/theme';
+import { Warnings } from '@/ui/warnings';
 
 const ROLE = { view: tk('只看'), answer: tk('能答审批'), full: tk('完全控制') } as const;
 const OS: Record<string, string> = { macos: 'macOS', linux: 'Linux', windows: 'Windows' };
@@ -66,6 +67,7 @@ function MachineCard({ m, t }: { m: Machine; t: Theme }) {
           {online ? tr('在线') : m.status === 'connecting' ? tr('正在连接') : m.status === 'syncing' ? tr('正在同步会话…') : m.seen ? tr('{when}在线', { when: ago(m.seen) }) : tr('不在线')}
         </Text>
       </View>
+      <Warnings m={m} />
       {online ? (
         <>
           <View style={{ flexDirection: 'row', gap: 8 }}>

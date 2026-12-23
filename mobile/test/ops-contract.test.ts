@@ -149,6 +149,7 @@ describe('ops_v1.json cross-language contract', () => {
       ['WorkflowStep', typesFile, 'WorkflowStep'],
       ['Todo', typesFile, 'Todo'],
       ['ListReply', typesFile, 'ListReply'],
+      ['Space', typesFile, 'ListedSpace'],
       ['HelloReply', typesFile, 'HelloReply'],
       ['ContinueAfter', typesFile, 'ContinueAfter'],
       ['AgentChoices', typesFile, 'AgentChoices'],
@@ -207,7 +208,8 @@ describe('ops_v1.json cross-language contract', () => {
     expect(snap!.fields.name).toBe('Studio Mac');
     expect(snap!.fields.cards).toHaveLength(1);
     expect(snap!.fields.spaces).toEqual({ 'sp-1': 'fibo' });
-    expect(snap!.fields.quietSpaces).toEqual([{ id: 'sp-2', name: 'archive', cwd: '/Users/dev/archive' }]);
+    expect(snap!.fields.quietSpaces).toEqual([{ id: 'sp-2', name: 'archive', cwd: '/Users/dev/archive', waiting: 2 }]);
+    expect(snap!.fields.warnings).toEqual(['工作区保存失败：disk full']);
     expect(snap!.fields.todos).toHaveLength(1);
     expect(snap!.fields.agentNames).toEqual({ claude: 'Claude Code', codex: 'Codex' });
 

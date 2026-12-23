@@ -39,6 +39,9 @@ pub struct Cards {
     pub quiet: Option<Vec<Space>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub todos: Option<Vec<Todo>>,
+    /// [`List::warnings`]. Empty when they are over; absent from hosts before 12-24 too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<String>>,
     /// Every running terminal in order, when the set or its order changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<Vec<String>>,
@@ -79,8 +82,27 @@ pub struct Todo {
     #[serde(default)]
     pub created: Option<u64>,
     /// The open terminal of a conversation working on it, to go to instead of starting one.
+    /// One that needs you comes before the others.
     #[serde(default)]
     pub terminal: Option<String>,
+    /// The day to look at it again, `YYYY-MM-DD` as stored, and how the window says it
+    /// (`已到期 3 天`). This and the rest are absent from hosts before 12-24.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_label: Option<String>,
+    /// Past its day, or on it, by the calendar of the machine that holds it: a phone's own
+    /// may be in another time zone.
+    #[serde(default)]
+    pub overdue: bool,
+    #[serde(default)]
+    pub due_today: bool,
+    /// How many of its conversations need you, as its card on the board counts them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<u32>,
+    /// That count in the card's own words (`1 个要你处理`); none when nothing does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

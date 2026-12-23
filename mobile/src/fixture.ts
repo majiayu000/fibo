@@ -84,10 +84,10 @@ function cards(machine: string) {
   return [
     card({ id: 'a1', column: 'needs', title: '把 main 推到远端', phase: 'waiting', approval: 'Do you want to proceed?', status: 'waiting', status_label: '等你回答', needs_you: true, updated: t - 120 }),
     card({ id: 'a2', column: 'needs', title: '侧栏额度条换成竖条纹', agent: 'codex', cwd: '/Users/demo/code/mooring-quota', phase: 'waiting', waiting: '用竖条纹还是保持平滑？\n❯ 1. 竖条纹\n  2. 保持平滑', status: 'waiting', status_label: '等你回答', needs_you: true, updated: t - 300 }),
-    card({ id: 'a3', column: 'needs', title: 'cargo test 失败 3 个用例', cwd: '/Users/demo/code/mooring-pty', status: 'error', status_label: '出错了', needs_you: true, updated: t - 500 }),
+    card({ id: 'a3', column: 'needs', title: 'cargo test 失败 3 个用例', cwd: '/Users/demo/code/mooring-pty', status: 'error', status_label: '出错了', needs_you: true, updated: t - 500, error: 'API Error: 529 {"type":"overloaded_error","message":"Overloaded"}\n' + Array.from({ length: 12 }, (_, i) => `    at retry (client.ts:${i + 40})`).join('\n') }),
     card({ id: 'a3b', column: 'needs', title: '给侧栏加一个按空间筛选的开关', cwd: '/Users/demo/code/mooring-sidebar', branch: 'feat/sidebar-scope-filter', status: 'error', status_label: '出错了', doing: '额度用完 · 今天 22:20 恢复', needs_you: true, updated: t - 9000 }),
-    card({ id: 'a4', column: 'running', title: '手机端键盘挡住输入框', phase: 'working', status: 'running', status_label: '在跑', updated: t - 12 * 60 }),
-    card({ id: 'a5', column: 'review', title: '合并 feat/ux-polish', status: 'review', status_label: '等你验收', needs_you: true, updated: t - 3600 }),
+    card({ id: 'a4', column: 'running', title: '手机端键盘挡住输入框', phase: 'working', status: 'running', status_label: '在跑', doing: '等 2 个子代理', subagents_line: '子代理 2 在跑 · 1 中断 · 1 完成', subagents: [['查键盘事件', 300, null], ['读 RN 源码', 90, null], ['跑真机', 400, 60, true], ['看截图', 500, 45]].map(([name, ago, took, stopped], i) => ({ id: `sub-${i}`, name, started: t - Number(ago), ended: took === null ? null : t - Number(ago) + Number(took), foreground: true, stopped: !!stopped })), updated: t - 12 * 60 }),
+    card({ id: 'a5', column: 'review', title: '合并 feat/ux-polish', status: 'review', status_label: '等你验收', needs_you: true, doing: '后台留着 1 个服务', updated: t - 3600 }),
     card({ id: 'a6', title: '诊断页取消采样改临时文件', status: 'review', status_label: '等你验收', outcome: 'deferred', updated: t - 7200 }),
     card({ id: 'a7', title: '中继加心跳和断线重连', agent: 'codex', status: 'review', status_label: '等你验收', outcome: 'deferred', updated: t - 9000 }),
     ...['配对链接带上电脑名', '审批条显示终端最后几行', '图标全集加第 12 轮', '修 CI 的 rustfmt', '侧栏分组标题上色'].map((title, i) =>
@@ -214,8 +214,8 @@ const TODOS = () => {
   const todo = (o: Record<string, unknown>) => ({ space: 's-mooring', agent: 'claude', said: '', acceptance: [], notes: [], ...o });
   return [
     todo({ id: 'td1', title: '侧栏：在跑全在屏幕下方时要不要加底部提示', state: 'settled', state_label: '会话都做完了', created: t - 3 * 86400, notes: [{ at: t - 20 * 3600, text: '已修三种布局整列滚动；底部提示要不要加，等你看过再定。' }] }),
-    todo({ id: 'td2', title: '完成开源项目 Search Console 收录验证，并在上线 2–4 周后复查搜索数据', state: 'working', state_label: '进行中', terminal: 'a1', created: t - 86400, said: '站点上线了，先让 Google 收录，过两周看搜索数据。', acceptance: ['Search Console 显示已验证', '两周后有一次搜索数据复查'], notes: [{ at: t - 86400, text: '先在本地生成 sitemap。' }, { at: t - 2 * 3600, text: '站点已提交，等 Google 验证通过。' }] }),
-    todo({ id: 'td3', title: '11-20 复盘手机下一句建议，并决定收尾卡片做不做', state: 'not_started', state_label: '未开始', created: t - 2 * 86400 }),
+    todo({ id: 'td2', title: '完成开源项目 Search Console 收录验证，并在上线 2–4 周后复查搜索数据', state: 'working', state_label: '进行中', terminal: 'a1', waiting: 1, waiting_label: '1 个要你处理', created: t - 86400, said: '站点上线了，先让 Google 收录，过两周看搜索数据。', acceptance: ['Search Console 显示已验证', '两周后有一次搜索数据复查'], notes: [{ at: t - 86400, text: '先在本地生成 sitemap。' }, { at: t - 2 * 3600, text: '站点已提交，等 Google 验证通过。' }] }),
+    todo({ id: 'td3', title: '11-20 复盘手机下一句建议，并决定收尾卡片做不做', state: 'not_started', state_label: '未开始', due: '2026-11-20', due_label: '已到期 3 天', overdue: true, created: t - 2 * 86400 }),
     todo({ id: 'td4', space: 's-blog', title: '整理十月的周报草稿', agent: 'codex', state: 'not_started', state_label: '未开始', created: t - 5 * 3600 }),
     { id: 'td5', space: 's-blog', title: '老电脑发来的待办，只有标题', agent: 'claude' },
   ];
@@ -249,6 +249,8 @@ function remote(machine: string) {
               ],
           terminals: PROMO ? promoCards(machine) : cards(machine),
           todos: machine === 'mac1' && !PROMO ? TODOS() : [],
+          quiet: machine === 'mac1' && !PROMO ? [{ id: 's-old', name: 'old-site', cwd: '/Users/demo/old-site', waiting: 2 }] : [],
+          warnings: machine === 'dev-linux' && !PROMO ? ['工作区保存失败：磁盘已满'] : [],
         };
       case 'read':
         return { text: SCREEN };

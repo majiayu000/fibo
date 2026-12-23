@@ -12,6 +12,8 @@
 //! folder, for a chat's file link. `transcribe` turns a phone's recording into text on the
 //! computer; listed only where it can. `agents` lists what a new task can start; without it a
 //! phone offers Claude Code and Codex. `continueafter` ticks a card's `continue_after`.
+//! `pushreminder` says a 稍后提醒 that runs out rings an enrolled phone, whatever it chose for
+//! finished turns; a phone promises that ring only when this is listed.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub mod push;
@@ -73,6 +75,7 @@ pub const OPS: &[&str] = &[
     "transcribe",
     "agents",
     "continueafter",
+    "pushreminder",
 ];
 
 /// Capability markers advertised inside `hello.ops` for older-client feature detection;
@@ -87,6 +90,7 @@ pub const CAPABILITIES: &[&str] = &[
     "toolslast",
     "openimages",
     "openworktree",
+    "pushreminder",
 ];
 
 /// Returns true when `name` is a feature-detection capability flag rather than an RPC op.

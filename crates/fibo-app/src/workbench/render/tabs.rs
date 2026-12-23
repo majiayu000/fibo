@@ -362,23 +362,11 @@ impl Workbench {
         s: &AgentSession,
         g: Status,
     ) -> Option<String> {
-        let content = self.workspace.content.get(&s.id);
         let text = match g {
-            Status::Waiting => content.map(|c| c.waiting.clone()).unwrap_or_default(),
-            Status::Error => content
-                .map(|c| c.error.clone())
-                .filter(|e| !e.is_empty())
-                .or_else(|| {
-                    let t = self
-                        .workspace
-                        .terminals
-                        .iter()
-                        .find(|t| s.terminal.as_ref() == Some(&t.id))?;
-                    t.error
-                        .clone()
-                        .or_else(|| t.exit_code.map(|c| t!("终端退出码 {c}", c)))
-                })
+            Status::Waiting => (self.workspace.content.get(&s.id))
+                .map(|c| c.waiting.clone())
                 .unwrap_or_default(),
+            Status::Error => return fibo_core::status::error_text(&self.workspace, s),
             _ => return None,
         };
         Some(text).filter(|t| !t.trim().is_empty())

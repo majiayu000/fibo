@@ -10,6 +10,7 @@ use super::*;
 use crate::ui::theme::Flat as F;
 use crate::ui::tone::Tone;
 use fibo_core::content::{Subagent, WorkflowRun};
+use fibo_core::subagents::{Counts, runs};
 
 /// What a session row's click does, for its branches to do too.
 pub(super) type Click = std::rc::Rc<dyn Fn(&mut Workbench, &mut Window, &mut Context<Workbench>)>;
@@ -24,54 +25,6 @@ const HAIR: f32 = T::BORDER_WIDTH;
 const MARK_PAD: f32 = 3.;
 const MARK_LINE: f32 = 12.;
 
-/// Running only while its session runs: one that stopped leaves its unfinished
-/// subagents on disk, and those read as ended.
-fn runs(s: &Subagent, live: bool) -> bool {
-    live && s.running()
-}
-/// The counts a list reads as.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Counts {
-    running: usize,
-    stopped: usize,
-    ended: usize,
-}
-impl Counts {
-    fn of<'a>(subs: impl IntoIterator<Item = &'a Subagent>, live: bool) -> Self {
-        let mut n = Self::default();
-        for s in subs {
-            match (runs(s, live), s.stopped) {
-                (true, _) => n.running += 1,
-                (false, true) => n.stopped += 1,
-                (false, false) => n.ended += 1,
-            }
-        }
-        n
-    }
-    fn any(self) -> bool {
-        self != Self::default()
-    }
-}
-/// "3 在跑 · 1 中断 · 1 完成", or with `each` (个 before each word) and `done` = "已完成"
-/// for the fold line.
-fn tally(n: Counts, each: bool, done: &str) -> String {
-    [
-        (n.running, Status::Running.label()),
-        (n.stopped, t!("中断")),
-        (n.ended, done),
-    ]
-    .into_iter()
-    .filter(|(count, _)| *count > 0)
-    .map(|(count, word)| {
-        if each {
-            t!("{count} 个{word}", count, word)
-        } else {
-            format!("{count} {word}")
-        }
-    })
-    .collect::<Vec<_>>()
-    .join(" · ")
-}
 fn flip(set: &mut HashSet<String>, id: &str) {
     if !set.remove(id) {
         set.insert(id.to_owned());
@@ -171,7 +124,7 @@ impl Workbench {
                     .flex_1()
                     .truncate()
                     .text_color(if counts.running > 0 { run } else { quiet })
-                    .child(tally(counts, false, t!("完成"))),
+                    .child(counts.tally(false, t!("完成"))),
             )
             .child(super::sidebar_flat::fold_mark(open))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -198,7 +151,7 @@ impl Workbench {
         let fold = if shown.folded.any() {
             Some(t!(
                 "还有 {more}",
-                more = tally(shown.folded, true, t!("已完成"))
+                more = shown.folded.tally(true, t!("已完成"))
             ))
         } else {
             (whole && subs.len() > SHOWN + 1).then(|| t!("收起").to_owned())
@@ -444,9 +397,9 @@ mod tests {
         assert_eq!(s.folded, counts(16, 0, 0));
         // Once the session stopped, unfinished ones count as ended.
         assert_eq!(shown(&many, false, false).folded, counts(0, 0, 16));
-        assert_eq!(tally(counts(2, 0, 1), false, "完成"), "2 在跑 · 1 完成");
+        assert_eq!(counts(2, 0, 1).tally(false, "完成"), "2 在跑 · 1 完成");
         assert_eq!(
-            tally(counts(1, 2, 3), true, "已完成"),
+            counts(1, 2, 3).tally(true, "已完成"),
             "1 个在跑 · 2 个中断 · 3 个已完成"
         );
     }

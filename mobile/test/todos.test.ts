@@ -1,7 +1,7 @@
 // The 待办 tab reads todos as the computer sends them, old computers' four fields included.
 import { describe, expect, test } from 'bun:test';
 import type { Card, Machine, Todo } from '../src/remote/hub';
-import { lastNote, shelveTodos, todoTone, touched } from '../src/ui/todos';
+import { dueTone, lastNote, shelveTodos, todoTone, touched, waitingTerminal } from '../src/ui/todos';
 
 const todo = (id: string, space: string, more: Partial<Todo> = {}): Todo => ({ id, space, title: id, agent: 'claude', ...more });
 const machine = (todos: Todo[], cards: Partial<Card>[] = [], id = 'm') =>
@@ -33,6 +33,26 @@ describe('the 待办 tab', () => {
       ['alpha', 5],
       ['beta', 1],
     ]);
+  });
+  test('overdue first, longest first, then due today, before every state; a day to come moves nothing', () => {
+    const s = shelveTodos([machine([
+      todo('claim', 'a', { state: 'claimed' }),
+      todo('later', 'a', { state: 'not_started', due: '2030-01-01', due_label: '01-01 到期' }),
+      todo('today', 'a', { state: 'not_started', due: '2026-12-24', due_today: true }),
+      todo('late', 'a', { state: 'noted', due: '2026-12-20', overdue: true }),
+      todo('later-late', 'a', { state: 'working', due: '2026-12-22', overdue: true }),
+    ])], null);
+    expect(ids(s)).toEqual([['alpha', ['late', 'later-late', 'today', 'claim', 'later']]]);
+    expect(s.groups[0].items.map((i) => dueTone(i.todo))).toEqual(['err', 'err', 'wait', 'dim', 'dim']);
+  });
+  test('its count goes to the conversation that waits, or to the todo when that is no longer so', () => {
+    const asks = todo('x', 'a', { waiting: 1, terminal: 't' });
+    const at = (needs_you: boolean, id = 't') => ({ cards: [{ id, needs_you }] as unknown as Card[] });
+    expect(waitingTerminal(at(true), asks)).toBe('t');
+    expect(waitingTerminal(at(false), asks)).toBeUndefined();
+    expect(waitingTerminal(at(true, 'other'), asks)).toBeUndefined();
+    expect(waitingTerminal(at(true), { ...asks, waiting: 0 })).toBeUndefined();
+    expect(waitingTerminal(undefined, asks)).toBeUndefined();
   });
   test('a chip shows one space; a space that has gone reads as all; one space has no chips', () => {
     const m = machine([todo('x', 'a'), todo('y', 'b')]);

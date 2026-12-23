@@ -48,7 +48,7 @@ impl Role {
             }
             "toolslast" => true,
             "answer" | "approvalscope" | "pushanswer" => self != Self::View,
-            "push" | "pushopen" | "pushdisable" => true,
+            "push" | "pushopen" | "pushdisable" | "pushreminder" => true,
             "hello" | "ping" | "list" | "cards" | "read" | "chat" | "watch" | "events"
             | "close" | "diff" | "quota" | "usage" | "toolcalls" | "toolcall" | "backfill"
             | "suggestion" | "ask" | "relaylearned" => true,
