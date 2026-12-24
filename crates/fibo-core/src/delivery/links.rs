@@ -30,7 +30,10 @@ pub(super) struct Link {
 fn reads(request: &Request) -> bool {
     match request {
         Request::Brief(_, inner) | Request::BriefAll(_, inner) => reads(inner),
-        Request::Workspace | Request::TerminalCwd { .. } | Request::Quotas => true,
+        Request::Workspace
+        | Request::TerminalCwd { .. }
+        | Request::GitBranches { .. }
+        | Request::Quotas => true,
         _ => false,
     }
 }

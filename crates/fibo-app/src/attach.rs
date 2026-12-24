@@ -22,6 +22,8 @@ mod quota;
 mod restart;
 mod routes;
 mod supervisor;
+#[cfg(test)]
+pub use kept::as_far;
 pub use kept::{ask, deliver};
 pub use paths::{EmbeddedPath, root};
 use restart::prepare;
