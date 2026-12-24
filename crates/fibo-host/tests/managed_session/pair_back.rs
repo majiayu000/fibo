@@ -138,3 +138,85 @@ fn a_join_whose_ssh_hangs_is_answered_before_the_window_gives_up() {
         serde_json::json!([{ "host": "here", "via": "relay" }])
     );
 }
+
+/// `here` on a relay, `there` holding its link: what lasts as long as the test does.
+struct Paired {
+    here: Host,
+    there: Host,
+    _relay: Box<dyn std::any::Any>,
+}
+fn paired() -> Paired {
+    use fibo_core::protocol::RemoteState;
+    let here = Host::start_with_own_config();
+    let there = Host::start_with_own_config();
+    let (relay, stop, server) = local_relay("127.0.0.1:0", Default::default());
+    let on = remote(&here, &["--enable", "--relay", &relay], None);
+    assert!(on.status.success(), "{on:?}");
+    let start = Instant::now();
+    while recognition(&here).remote.live.state != RemoteState::Connected {
+        assert!(start.elapsed() < Duration::from_secs(15), "registered");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let link = text(here.call(Request::RemotePairComputer {
+        name: "there".into(),
+    }));
+    text(there.call(Request::RemoteJoin {
+        link: link.unwrap(),
+        name: Some("here".into()),
+    }))
+    .unwrap();
+    Paired {
+        here,
+        there,
+        _relay: Box::new((stop, server)),
+    }
+}
+
+/// A window following another machine through the relay connected and left it 10 to 40 times
+/// a minute (12-24): every refresh was a session of its own there.
+#[test]
+fn reads_through_the_relay_share_one_session() {
+    use fibo_core::delivery::{Links, Settled};
+    let p = paired();
+    let socket = p.there.root.join("far.sock");
+    let mut dial = Command::new(env!("CARGO_BIN_EXE_fibo"))
+        .args(["remote", "--dial", "--machine", "here", "--listen"])
+        .arg(&socket)
+        .args(["--runtime", &p.there.root.to_string_lossy()])
+        .env("XDG_CONFIG_HOME", p.there.root.join("config"))
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while !socket.exists() {
+        assert!(start.elapsed() < Duration::from_secs(10), "listening");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // What that machine writes for each session: the count is there before the reply is.
+    let sessions = || {
+        fs::read_to_string(p.here.root.join("remote-log.jsonl"))
+            .unwrap_or_default()
+            .matches("\"connected\"")
+            .count()
+    };
+    let read = Request::TerminalCwd { id: String::new() };
+    let (before, start) = (sessions(), Instant::now());
+    for _ in 0..10 {
+        fibo_core::protocol::rpc(&socket, &read).ok();
+    }
+    let (each, took_each) = (sessions() - before, start.elapsed());
+
+    let links = Links::new(&socket);
+    let (before, start) = (sessions(), Instant::now());
+    for _ in 0..10 {
+        let settled = links.deliver(&Request::Workspace, Duration::ZERO, |_| &Request::Workspace);
+        assert!(
+            matches!(settled, Settled::Confirmed(Reply::Workspace(_))),
+            "{settled:?}"
+        );
+    }
+    let (kept, took_kept) = (sessions() - before, start.elapsed());
+    dial.kill().unwrap();
+    dial.wait().unwrap();
+    eprintln!("10 reads: {each} sessions in {took_each:?}; kept: {kept} in {took_kept:?}");
+    assert_eq!((each, kept), (10, 1));
+}

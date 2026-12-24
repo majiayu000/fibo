@@ -4,7 +4,7 @@
 //! an error, and the window shows its sessions' own readings as before.
 use super::Host;
 use fibo_core::agent::Agent;
-use fibo_core::protocol::{Reply, Request, rpc};
+use fibo_core::protocol::{Reply, Request};
 use fibo_core::quota::Quota;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -52,7 +52,12 @@ impl Host {
         if let Some(request) = seen.begin() {
             let forward = f.clone();
             std::thread::spawn(move || {
-                if let Ok(Reply::Quotas(readings)) = rpc(&forward.local, &Request::Quotas)
+                if let Ok(Reply::Quotas(readings)) = forward
+                    .links
+                    .deliver(&Request::Quotas, std::time::Duration::ZERO, |_| {
+                        &Request::Quotas
+                    })
+                    .into_result()
                     && !forward.stopped.load(Ordering::Acquire)
                 {
                     crate::sync::lock(&forward.quotas).publish(request, readings);

@@ -2,7 +2,7 @@
 //! or a launch asks the host for only what changed since the workspace this window last
 //! got, and gets the whole workspace back here, so nothing past the store sees the
 //! difference.
-use fibo_core::delivery::{PATIENCE, Settled, deliver_with_hello};
+use fibo_core::delivery::{PATIENCE, Settled};
 use fibo_core::model::Workspace;
 use fibo_core::protocol::{RecognitionStatus, Reply, Request};
 use fibo_core::workspace_delta::{Delta, Kept, apply};
@@ -64,7 +64,7 @@ impl Held {
             } else {
                 request
             };
-            let reply = deliver_with_hello(socket, first, PATIENCE, |instance| {
+            let reply = crate::attach::deliver(socket, first, PATIENCE, |instance| {
                 // An ordinary rollover may happen between retries. The request still
                 // belongs to this machine, but only its previous instance knows our base.
                 let brief = host.brief && briefed && Some(instance.as_str()) == expected;

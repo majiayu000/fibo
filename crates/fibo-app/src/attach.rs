@@ -16,11 +16,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod kept;
 mod paths;
 mod quota;
 mod restart;
 mod routes;
 mod supervisor;
+pub use kept::{ask, deliver};
 pub use paths::{EmbeddedPath, root};
 use restart::prepare;
 pub use restart::restart;
@@ -54,6 +56,8 @@ struct Forward {
     local: PathBuf,
     /// Another forward can reuse this socket after disconnection.
     quotas: Mutex<quota::Asked>,
+    /// Kept open between this window's reads of that host.
+    links: fibo_core::delivery::Links,
     /// Each way's `ssh -L` or `fibo remote dial`, by [`slot`].
     children: [Mutex<Option<Child>>; 2],
     stopped: AtomicBool,
@@ -71,6 +75,7 @@ impl Forward {
             ids: Mutex::new([None, None]),
             preferred_relay: Mutex::new(None),
             ssh_problem: Mutex::new(None),
+            links: fibo_core::delivery::Links::new(&local),
             local,
             quotas: Mutex::default(),
             children: [Mutex::new(None), Mutex::new(None)],
