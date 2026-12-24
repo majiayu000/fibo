@@ -85,7 +85,7 @@ fn gh_pr_view(
 mod tests {
     use super::*;
     use fibo_core::pr_status::{Checks, PrState};
-    use std::{fs, os::unix::fs::PermissionsExt};
+    use std::fs;
 
     #[test]
     fn only_a_successful_gh_in_the_session_checkout_can_supply_a_pr() {
@@ -94,7 +94,9 @@ mod tests {
         let root = root.canonicalize().unwrap();
         let gh = root.join("gh");
         let calls = root.join("calls");
-        fs::write(&gh, r#"#!/bin/sh
+        fibo_platform::test_program::write(
+            &gh,
+            r#"#!/bin/sh
 printf '%s\n' "$PWD" "$GH_PROMPT_DISABLED" "$NO_COLOR" "$@" >> ../calls
 case "${PWD##*/}" in
   signed-out) echo 'login required' >&2; exit 4 ;;
@@ -102,8 +104,8 @@ case "${PWD##*/}" in
   malformed) echo 'not JSON'; exit 0 ;;
 esac
 echo '{"number":91,"url":"https://github.com/example/repo/pull/91","state":"OPEN","statusCheckRollup":[]}'
-"#).unwrap();
-        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+"#,
+        );
         let lookup = |name: &str| {
             assert_eq!(name, "gh");
             Some(gh.clone())

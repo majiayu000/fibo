@@ -1,5 +1,5 @@
 use super::*;
-use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
@@ -33,7 +33,7 @@ fn run_race(existing_side: bool) {
     .unwrap();
 
     let shell = host.root.join("fake-codex");
-    fs::write(
+    fibo_platform::test_program::write(
         &shell,
         r#"#!/bin/sh
 printf '› Ask Codex to do anything\n'
@@ -43,9 +43,7 @@ while IFS= read -r task; do
     stty size > "$log.size"
 done
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+    );
 
     let run = |runtime: &Path, task: &str| {
         Command::new(env!("CARGO_BIN_EXE_fibo"))

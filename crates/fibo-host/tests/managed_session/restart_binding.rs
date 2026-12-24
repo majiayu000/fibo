@@ -1,5 +1,4 @@
 use super::*;
-use std::os::unix::fs::PermissionsExt;
 
 /// A plain Claude (no id in argv, log closed) bound by pid, as it is after its first turn.
 struct Plain {
@@ -46,15 +45,10 @@ fn plain_claude() -> Plain {
 /// `claude agents --json` lists the pane's process under this conversation.
 fn list_as(h: &Host, id: &str, pid_file: &std::path::Path) {
     let agents = h.root.join("claude-agents");
-    fs::write(
-        &agents,
-        format!(
+    fibo_platform::test_program::write(&agents, format!(
             "#!/bin/sh\nprintf '[{{\"pid\":%s,\"kind\":\"interactive\",\"sessionId\":\"{id}\",\"status\":\"idle\"}}]' \"$(cat {})\"\n",
             shell_quote(&pid_file.to_string_lossy())
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&agents, fs::Permissions::from_mode(0o755)).unwrap();
+        ));
 }
 /// A newer host takes the terminals over; only the store and the processes carry across.
 pub(crate) fn take_over(h: &mut Host) -> tied::Tied {
@@ -123,7 +117,7 @@ fn a_new_host_finds_the_process_of_a_quiet_plain_claude() {
 fn a_duplicate_resume_does_not_block_codex_after_host_takeover() {
     let mut p = plain_claude();
     // The original pane keeps its stored binding even when the CLI list stops naming its PID.
-    fs::write(p.h.root.join("claude-agents"), "#!/bin/sh\nprintf '[]'\n").unwrap();
+    fibo_platform::test_program::write(p.h.root.join("claude-agents"), "#!/bin/sh\nprintf '[]'\n");
     let ready = p.h.root.join("resume-ready");
     let script = format!(
         "echo ready > {}; read -r line",

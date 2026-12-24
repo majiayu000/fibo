@@ -310,20 +310,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("zsh");
-        std::fs::write(&exe, format!("#!/bin/sh\n{body}\n")).unwrap();
-        Command::new("chmod").arg("+x").arg(&exe).status().unwrap();
+        crate::test_program::write(&exe, format!("#!/bin/sh\n{body}\n"));
         (dir, exe)
-    }
-
-    /// A just-written script can be briefly busy (ETXTBSY) while another test's fork still
-    /// holds it open; `login_path` reads that as no answer.
-    fn login_path_retrying(exe: &Path, timeout: Duration) -> Option<String> {
-        (0..20).find_map(|_| {
-            login_path(exe, timeout).or_else(|| {
-                std::thread::sleep(Duration::from_millis(50));
-                None
-            })
-        })
     }
 
     /// A profile that prints a banner around it, one that hangs, one that says nothing.
@@ -333,8 +321,9 @@ mod tests {
             "chatty",
             "echo 欢迎; printf '\\n__MOORING_LOGIN_PATH__/opt/x/bin:/usr/bin\\n'; echo bye",
         );
+        // macOS checks a new file the first time it runs, for seconds on a busy machine.
         assert_eq!(
-            login_path_retrying(&exe, secs(2)).as_deref(),
+            login_path(&exe, secs(20)).as_deref(),
             Some("/opt/x/bin:/usr/bin")
         );
         std::fs::remove_dir_all(&dir).unwrap();

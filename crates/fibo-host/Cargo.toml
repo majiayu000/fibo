@@ -44,6 +44,7 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 
 [dev-dependencies]
 fibo-core = { path = "../fibo-core", features = ["test-support"] }
+fibo-platform = { path = "../fibo-platform", features = ["test-support"] }
 libc.workspace = true
 tokio = { version = "1", features = ["test-util"] }
 fibo-relay = { path = "../fibo-relay" }

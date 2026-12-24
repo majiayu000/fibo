@@ -9,7 +9,6 @@ use fibo_host::content::Parser;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 fn card(r: &mut Remote, terminal: &str) -> Value {
@@ -193,26 +192,21 @@ fn open_resumes_the_last_conversation_as_the_window_does_and_never_runs_it_twice
     let said = h.root.join("said.txt");
     let pwned = h.root.join("pwned");
     let claude = bin.join("claude");
-    fs::write(
+    fibo_platform::test_program::write(
         &claude,
         format!(
             "#!/bin/sh\npwd >> {0}\nprintf '%s\\n' \"$#\" \"$@\" >> {0}\necho RESUMED\nexec sleep 60\n",
             shell_quote(&said.to_string_lossy())
         ),
-    )
-    .unwrap();
+    );
     let shell = bin.join("fake-shell");
-    fs::write(
+    fibo_platform::test_program::write(
         &shell,
         format!(
             "#!/bin/sh\nwhile [ \"$1\" = -l ] || [ \"$1\" = -i ]; do shift; done\nPATH={}:$PATH exec /bin/sh \"$@\"\n",
             shell_quote(&bin.to_string_lossy())
         ),
-    )
-    .unwrap();
-    for f in [&claude, &shell] {
-        Command::new("chmod").arg("+x").arg(f).status().unwrap();
-    }
+    );
     let mut r = Remote::open(&h, None, &[("SHELL", shell.as_path())]);
     let last = json!({ "op": "lastsession", "cwd": cwd, "agent": "claude" });
     assert!(r.ok(last.clone())["session"].is_null(), "nothing here yet");

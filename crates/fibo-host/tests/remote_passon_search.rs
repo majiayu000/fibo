@@ -8,13 +8,11 @@ use fibo_core::protocol::Request;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 fn script(path: &Path, body: &str) {
-    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    fibo_platform::test_program::write(path, format!("#!/bin/sh\n{body}\n"));
 }
 
 /// A login shell that finds a `claude` which writes down what it was started with and waits.

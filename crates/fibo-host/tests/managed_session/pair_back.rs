@@ -106,7 +106,6 @@ fn a_computer_paired_back_reaches_this_one_through_the_relay() {
 #[test]
 fn a_join_whose_ssh_hangs_is_answered_before_the_window_gives_up() {
     use fibo_remote::{link::Link, secure::Code};
-    use std::os::unix::fs::PermissionsExt;
 
     let there = Host::start_with_own_config();
     let bin = there.root.join("bin");
@@ -114,8 +113,7 @@ fn a_join_whose_ssh_hangs_is_answered_before_the_window_gives_up() {
     let ssh = bin.join("ssh");
     let tried = there.root.join("ssh-tried");
     let script = format!("#!/bin/sh\n: > '{}'\nexec sleep 30\n", tried.display());
-    fs::write(&ssh, script).unwrap();
-    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+    fibo_platform::test_program::write(&ssh, script);
 
     let link = Link {
         relay: "http://127.0.0.1:1".into(),

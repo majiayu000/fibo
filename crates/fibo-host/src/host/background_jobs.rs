@@ -222,9 +222,10 @@ mod tests {
             fs::write(&cli, "@echo call>>calls\r\n@type answer\r\n").unwrap();
             #[cfg(unix)]
             {
-                use std::os::unix::fs::PermissionsExt;
-                fs::write(&cli, "#!/bin/sh\necho call >> calls\ncat answer\n").unwrap();
-                fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
+                fibo_platform::test_program::write(
+                    &cli,
+                    "#!/bin/sh\necho call >> calls\ncat answer\n",
+                );
             }
             let child = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", thread::current().name().unwrap(), "--nocapture"])

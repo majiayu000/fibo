@@ -153,16 +153,11 @@ fn the_guides_hook_example_keeps_event_text_out_of_the_script() {
             .unwrap();
         let command = hooks["hooks"][0]["command"].as_str().unwrap();
         let bin = std::env::temp_dir().join(format!("kl-guide-osa-{lang}-{}", std::process::id()));
-        write(
-            &bin.join("osascript"),
+        std::fs::create_dir_all(&bin).unwrap();
+        fibo_platform::test_program::write(
+            bin.join("osascript"),
             "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -e ] && { shift; printf '%s\\n' \"$1\"; }; shift; done\n",
         );
-        let exe = bin.join("osascript");
-        std::process::Command::new("chmod")
-            .arg("+x")
-            .arg(&exe)
-            .status()
-            .unwrap();
         let path = format!("{}:/usr/bin:/bin", bin.display());
         const PAYLOAD: &str = "x\" & (do shell script \"touch /tmp/no\") & \"y";
         let out = std::process::Command::new("/bin/sh")

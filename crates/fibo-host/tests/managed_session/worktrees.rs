@@ -297,7 +297,6 @@ fn worktree_cleanup_removes_a_worktree_of_a_bare_repository() {
 /// worktree's HEAD proves it, and only a scan asks for one. The `gh` here is a script.
 #[test]
 fn worktree_cleanup_takes_a_squash_merge_only_from_a_pull_request_with_this_very_head() {
-    use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
     fn git(dir: &Path, args: &[&str]) -> String {
@@ -386,7 +385,7 @@ fn worktree_cleanup_takes_a_squash_merge_only_from_a_pull_request_with_this_very
     let (calls, mode) = (root.join("calls"), root.join("mode"));
     fs::create_dir(root.join("bin")).unwrap();
     let gh = root.join("bin/gh");
-    fs::write(
+    fibo_platform::test_program::write(
         &gh,
         format!(
             r#"#!/bin/sh
@@ -400,9 +399,7 @@ cat '{root}/answer.json'
 "#,
             root = root.display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let scan = || {
         let Reply::ReclaimableWorktrees(rows) = h.call(Request::ScanWorktrees).unwrap() else {
             panic!("missing worktree list")

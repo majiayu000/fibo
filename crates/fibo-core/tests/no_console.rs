@@ -28,6 +28,8 @@ const UNIX_ONLY: &[&str] = &[
     "crates/fibo-remote/src/client.rs",
     // curl for the Linux update check (app_bundle::PAGE_ONLY).
     "crates/fibo-platform/src/app_bundle/linux.rs",
+    // sh and cp, for tests; compiled on Unix only.
+    "crates/fibo-platform/src/test_program.rs",
     // screencapture, in the macOS screenshot harness.
     "crates/fibo-app/src/settings_evidence/icons.rs",
     // Inside the relay's test module.
