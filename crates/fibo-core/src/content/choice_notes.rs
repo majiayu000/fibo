@@ -9,15 +9,21 @@ use serde::{Deserialize, Serialize};
 const NOTE_CHARS: usize = 400;
 const MOST: usize = 9;
 
+/// Behind a pointer: the host keeps a `Content` for every session it ever read, and next to
+/// none of them has any (`a_card_keeps_to_its_allocation`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ChoiceNotes {
+#[serde(transparent)]
+pub struct ChoiceNotes(Option<Box<Notes>>);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Notes {
     of: Vec<String>,
     notes: Vec<String>,
 }
 
 impl ChoiceNotes {
     pub fn is_empty(&self) -> bool {
-        self.notes.is_empty()
+        self.0.is_none()
     }
 }
 
@@ -27,22 +33,22 @@ impl Content {
         self.choice_notes = if notes.iter().all(|n| n.trim().is_empty()) {
             ChoiceNotes::default()
         } else {
-            ChoiceNotes {
+            ChoiceNotes(Some(Box::new(Notes {
                 of: self.choices.clone(),
                 notes: (notes.iter().take(MOST))
                     .map(|n| short(n.trim(), NOTE_CHARS))
                     .collect(),
-            }
+            })))
         };
     }
 
     /// One entry per option shown, empty where it has none; nothing at all when no option
     /// on offer has any.
     pub fn notes_for_choices(&self) -> &[String] {
-        if self.choices.is_empty() || self.choice_notes.of != self.choices {
-            return &[];
+        match &self.choice_notes.0 {
+            Some(n) if !self.choices.is_empty() && n.of == self.choices => &n.notes,
+            _ => &[],
         }
-        &self.choice_notes.notes
     }
 
     /// The menu on screen replaces what the log said. The log's notes stay only while it is
@@ -94,12 +100,28 @@ mod tests {
     #[test]
     fn stored_rows_keep_their_notes_and_older_rows_have_none() {
         let mut row = serde_json::to_value(asked()).unwrap();
+        // The shape builds since 2026-12-24 store.
+        assert_eq!(
+            row["choice_notes"],
+            serde_json::json!({ "of": ["是", "否"], "notes": ["直接进主分支", ""] })
+        );
         let back: Content = serde_json::from_value(row.clone()).unwrap();
         assert_eq!(back.notes_for_choices(), ["直接进主分支", ""]);
         row.as_object_mut().unwrap().remove("choice_notes");
         let old: Content = serde_json::from_value(row).unwrap();
         assert_eq!(old.choices.len(), 2);
         assert!(old.notes_for_choices().is_empty());
+    }
+
+    /// macOS hands out 1280 bytes, then 1536. Two lists kept inline took every card over the
+    /// edge: 1.7 MiB more for 7000 sessions, all but a few with nothing in them. A field few
+    /// sessions fill goes behind a pointer, as `ChoiceNotes` does.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn a_card_keeps_to_its_allocation() {
+        let counts = 2 * size_of::<usize>(); // An Arc's own, in front of the card.
+        let card = counts + size_of::<Content>();
+        assert!(card <= 1280, "a card takes {card} bytes");
     }
 
     #[test]

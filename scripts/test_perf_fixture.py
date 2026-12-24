@@ -194,6 +194,9 @@ class CleanupTests(unittest.TestCase):
             return {**record, 'processes': {pid: (parent, group, started)
                     for pid, (parent, group, _, started) in record['processes'].items()}}
         self.assertEqual(identities(state), identities(expected))
+        # Else the memory it is about to be judged by swings with the allocator's cache.
+        started = subprocess.check_output(['ps', '-Eww', '-o', 'command=', '-p', str(new.pid)], text=True)
+        self.assertIn(' MallocLargeCache=0', started)
         fixture.stop(root)
         self.assert_gone({int(pid): row for pid, row in expected['processes'].items()})
 
