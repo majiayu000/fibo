@@ -590,7 +590,9 @@ def forget_codex_trust(dirs):
     text = config.read_text()
     kept = text
     for d in dirs:
-        for path in {d, d.removeprefix("/private")}:
+        # The walk records /var/…, Codex the real /private/var/….
+        bare = d.removeprefix("/private")
+        for path in (bare, "/private" + bare):
             block = re.compile(r'^\[projects\."' + re.escape(path) + r'"\]\n(?:(?!\[).*\n)*?(?:\n|(?=\[)|\Z)', re.M)
             kept = block.sub("", kept)
     if kept != text:
@@ -693,8 +695,8 @@ def teardown(run=None):
             time.sleep(3)
         for log in logs:
             shutil.rmtree(log, ignore_errors=True)
-    if any(t.get("codex") for t in s.get("tests", [])):
-        forget_codex_trust(dirs)
+    # Always: new.task opens a Codex from the phone too, and trusting the dir there leaves a record.
+    forget_codex_trust(dirs)
     # Plan mode writes the plan under ~/.claude/plans, once named after the task's first words.
     for plan in plans | set((Path.home() / ".claude/plans").glob(f"{MARKER}-*.md")):
         plan.unlink(missing_ok=True)

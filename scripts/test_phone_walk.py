@@ -31,9 +31,11 @@ class StoppedRun(unittest.TestCase):
         self.lock.write_text(f"someone-else\n{self.run}\n")
         self.closed = []
         self.home = home = Path(tempfile.mkdtemp())
+        self.codex = home / ".codex"
+        self.codex.mkdir()
         patches = [patch.object(walk.Path, "home", classmethod(lambda cls: home)),patch.object(walk, "LOCK", self.lock), patch.object(walk, "PAGES", self.pages),
                    patch.object(walk, "fibo", lambda: "fibo"),
-                   patch.object(walk, "forget_codex_trust", lambda dirs: None),
+                   patch.dict(os.environ, {"CODEX_HOME": str(self.codex)}),
                    patch.object(walk.subprocess, "run", self.fake_run)]
         for p in patches:
             p.start()
@@ -53,6 +55,21 @@ class StoppedRun(unittest.TestCase):
         self.assertEqual(walk.unfinished(), str(self.run))
         self.lock.unlink()
         self.assertIsNone(walk.unfinished())
+
+    def test_teardown_forgets_the_trust_a_codex_opened_from_the_phone_left(self):
+        # 2026-12-24: new.task opened a Codex without setup-codex, and Codex wrote /private/var/…
+        # for the walk's /var/…: the test dir stayed trusted in the user's config.
+        config = self.codex / "config.toml"
+        bare = str(self.test_dir).removeprefix("/private")
+        mine = 'model = "m"\n\n[projects."/Users/me/code"]\ntrust_level = "trusted"\n\n'
+        end = '[tui]\ntheme = "x"\n'
+        for path in (bare, "/private" + bare):
+            with self.subTest(path=path):
+                (self.run / "results.json").write_text(json.dumps({
+                    "items": {}, "tests": [{"dir": str(self.test_dir), "terminal": "t-claude"}]}))
+                config.write_text(f'{mine}[projects."{path}"]\ntrust_level = "trusted"\n\n{end}')
+                walk.teardown(str(self.run))
+                self.assertEqual(config.read_text(), mine + end)
 
     def test_teardown_removes_the_randomly_named_plan_its_session_wrote_and_no_other(self):
         # 2026-12-08: plan mode named the walk's plan at random and teardown left it behind.
