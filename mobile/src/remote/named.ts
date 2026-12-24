@@ -24,7 +24,7 @@ export const STOP_UNSURE = tk('连接断了，不知道停下没有；连上后�
 /** What a write that is not a message says when its answer never came: the computer's own state
  *  settles these once it is back, so nobody is asked whether to send again. Keys for `tr`. */
 const UNSURE_OF: Record<string, string> = {
-  answer: ANSWERED, trust: ANSWERED, update: ANSWERED, keys: ANSWERED, stop: STOP_UNSURE,
+  answer: ANSWERED, trust: ANSWERED, update: ANSWERED, hooks: ANSWERED, keys: ANSWERED, stop: STOP_UNSURE,
   outcome: DECIDED, todooutcome: DECIDED, continueafter: DECIDED, spacequiet: DECIDED,
 };
 /** `kept`: the caller holds this request's id and sends the same one again. */

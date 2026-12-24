@@ -142,5 +142,17 @@
   "update-narrow27-real.txt": {
     "state": "idle",
     "note": "真实 Codex 0.169 画面，约 27 列（v0.1.4 RC1 验收）：问句在 · 后折行、3 号选项和页脚也折行；screen_ask::update_screen 认它"
+  },
+  "hooks-real.txt": {
+    "state": "idle",
+    "note": "真实 Codex 0.179 画面（100 列，插件更新后有 4 个 hook 没审）：启动时的 Hooks need review 菜单，不是审批也不是选择题，screen_ask::hooks_screen 认它"
+  },
+  "hooks-narrow44-real.txt": {
+    "state": "idle",
+    "note": "同一页，44 列：说明和 3 号选项折行；screen_ask::hooks_screen 认它"
+  },
+  "hooks-narrow30-real.txt": {
+    "state": "idle",
+    "note": "同一页，30 列：个数那句也折行；screen_ask::hooks_screen 认它"
   }
 }

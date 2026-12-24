@@ -500,27 +500,15 @@ fn filled(tail: &str) -> Vec<&str> {
     lines[lines.len().saturating_sub(40)..].to_vec()
 }
 
+mod first;
+pub use first::{first_ask, hooks_open, hooks_screen, update_screen, HooksScreen, UpdateScreen};
+
 /// That prompt when it fills the bottom of the screen, as the CLI that draws it says.
 pub fn trust_screen(tail: &str) -> Option<TrustScreen> {
     let lines = &filled(tail)[..];
     Agent::all()
         .into_iter()
         .find_map(|agent| crate::agents::adapter(agent).trust_screen(lines))
-}
-
-/// An Agent asking whether to update itself, before any conversation.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UpdateScreen {
-    pub agent: Agent,
-    pub question: String,
-}
-
-/// That picker when it is the last thing on the screen, as the CLI that draws it says.
-pub fn update_screen(tail: &str) -> Option<UpdateScreen> {
-    let lines = &filled(tail)[..];
-    Agent::all()
-        .into_iter()
-        .find_map(|agent| crate::agents::adapter(agent).update_screen(lines))
 }
 
 #[cfg(test)]

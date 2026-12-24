@@ -79,8 +79,10 @@ pub(super) fn ask(socket: &Path, terminal: &str, request: &Value) -> io::Result<
 // Paired answers must carry a request name. A full terminal viewer may
 // still type immediate keys. Old multi-step phone input can only query a receipt.
 pub(super) fn check_phone_request(op: &str, request: &Value) -> io::Result<()> {
-    if (matches!(op, "answer" | "trust" | "update" | "stop" | "input")
-        || (op == "keys" && (!request["keys"].is_array() || request.get("request").is_some())))
+    if (matches!(
+        op,
+        "answer" | "trust" | "update" | "hooks" | "stop" | "input"
+    ) || (op == "keys" && (!request["keys"].is_array() || request.get("request").is_some())))
         && request["request"].as_str().is_none_or(str::is_empty)
     {
         return Err(io::Error::other(t!(
@@ -245,10 +247,10 @@ fn first_answer(request: &Value, paired: bool) -> io::Result<Request> {
     use fibo_remote::ops::FirstChoice;
     let op = text(request, "op")?;
     let choice: FirstChoice = serde_json::from_value(request[op].clone()).map_err(|_| {
-        io::Error::other(if op == "trust" {
-            t!("trust 需要 true 或 false")
-        } else {
-            t!("update 需要 true 或 false")
+        io::Error::other(match op {
+            "trust" => t!("trust 需要 true 或 false"),
+            "hooks" => t!("hooks 需要 false"),
+            _ => t!("update 需要 true 或 false"),
         })
     })?;
     let (accept, instance) = match choice {
@@ -262,13 +264,19 @@ fn first_answer(request: &Value, paired: bool) -> io::Result<Request> {
             )))
         }
     };
-    let answer = if op == "trust" {
-        FirstAnswer::Trust {
+    let answer = match op {
+        "trust" => FirstAnswer::Trust {
             folder: text(request, "folder")?.into(),
             trust: accept,
+        },
+        // What they run cannot be read from here, and they run outside the sandbox.
+        "hooks" if accept => {
+            return Err(io::Error::other(t!(
+                "hook 要在电脑上看过才能信任，这里只能先不用它们"
+            )))
         }
-    } else {
-        FirstAnswer::Update { update: accept }
+        "hooks" => FirstAnswer::SkipHooks,
+        _ => FirstAnswer::Update { update: accept },
     };
     Ok(Request::AnswerFirst {
         id: text(request, "terminal")?.into(),
@@ -292,10 +300,10 @@ pub(super) fn first(
     loop {
         let tail = screen(socket, id)
             .map_err(|e| io::Error::other(t!("按键已发送，无法确认提示是否已关闭：{e}", e)))?;
-        let visible = if request["op"] == "trust" {
-            screen_ask::trust_screen(&tail).is_some()
-        } else {
-            screen_ask::update_screen(&tail).is_some()
+        let visible = match request["op"].as_str() {
+            Some("trust") => screen_ask::trust_screen(&tail).is_some(),
+            Some("hooks") => screen_ask::hooks_screen(&tail).is_some(),
+            _ => screen_ask::update_screen(&tail).is_some(),
         };
         if !visible {
             return Ok(json!({}));
@@ -328,8 +336,23 @@ mod api_tests {
     }
 
     #[test]
+    fn hooks_can_be_left_out_from_a_phone_but_never_trusted() {
+        let ask = |accept: bool| {
+            let choice = json!({"accept":accept,"instance":"observed"});
+            first_answer(&json!({"op":"hooks", "terminal":"t", "hooks":choice}), true)
+        };
+        assert!(matches!(
+            ask(false),
+            Ok(Request::AnswerFirst { instance: Some(key), answer: FirstAnswer::SkipHooks, .. }) if key == "observed"
+        ));
+        assert!(ask(true).is_err(), "they run outside the sandbox");
+    }
+
+    #[test]
     fn paired_answers_are_named_but_manual_viewer_keys_are_immediate() {
-        for op in ["answer", "trust", "update", "stop", "input", "keys"] {
+        for op in [
+            "answer", "trust", "update", "hooks", "stop", "input", "keys",
+        ] {
             let mut value = json!({"keys":{"key":"2"}});
             assert!(check_phone_request(op, &value).is_err());
             value["request"] = json!("");

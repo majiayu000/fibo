@@ -31,6 +31,7 @@ pub(super) fn clear_terminal_runtime(host: &mut Host, id: &str) -> bool {
     changed |= host.recognition.terminal_reports.remove(id).is_some();
     changed |= host.recognition.terminal_trust.remove(id).is_some();
     changed |= host.recognition.terminal_update.remove(id).is_some();
+    changed |= host.recognition.terminal_hooks.remove(id).is_some();
     changed |= host.recognition.terminal_modes.remove(id).is_some();
     changed |= host.recognition.terminal_hints.remove(id).is_some();
     changed |= host.recognition.terminal_notes.remove(id).is_some();

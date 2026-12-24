@@ -80,6 +80,7 @@ fn checks_quiet_target(op: &str) -> bool {
             | "setmode"
             | "trust"
             | "update"
+            | "hooks"
             | "stop"
             | "end"
             | "outcome"

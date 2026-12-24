@@ -171,6 +171,14 @@ pub trait Adapter: Sync {
     fn update_screen(&self, _lines: &[&str]) -> Option<crate::screen_ask::UpdateScreen> {
         None
     }
+    /// Its 「hooks need review」 menu at start, from a screen's last filled lines.
+    fn hooks_screen(&self, _lines: &[&str]) -> Option<crate::screen_ask::HooksScreen> {
+        None
+    }
+    /// Whether those lines end in a page where a key trusts a hook.
+    fn hooks_page(&self, _lines: &[&str]) -> bool {
+        false
+    }
     /// Reads the CLI's report of commands left alive after its interrupt key.
     fn interrupt_background(&self) -> Option<fn(&str) -> bool> {
         None

@@ -93,8 +93,7 @@ pub(super) fn interrupt(
                 None => {
                     let rules = crate::screen_rules::rules(session.runtime);
                     if crate::screen_rules::explain(rules, &tail).waiting()
-                        || crate::screen_ask::trust_screen(&tail).is_some()
-                        || crate::screen_ask::update_screen(&tail).is_some()
+                        || crate::screen_ask::first_ask(&tail)
                     {
                         return Err(changed());
                     }

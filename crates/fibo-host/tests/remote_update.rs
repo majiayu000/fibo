@@ -1,6 +1,6 @@
 //! Codex's 「Update available」 picker at start, through `fibo remote --stdio`: the card
 //! waits while it is on the screen and stops as soon as it is gone, even when what follows
-//! never lets the screen go quiet. The screen is the real one (fixtures/screens/codex).
+//! never lets the screen go quiet. Its 「Hooks need review」 menu takes the same way. The screen is the real one (fixtures/screens/codex).
 #[path = "remote_v2/common.rs"]
 mod common;
 use common::*;
@@ -152,4 +152,54 @@ fn a_replayed_update_skip_waits_while_the_picker_is_still_on_screen() {
     });
     h.wait_screen("x", "SKIPPED");
     assert_eq!(std::fs::read(captured).unwrap(), [0x1b]);
+}
+
+/// Codex 0.179 with an updated plugin: the phone could neither tell what it asked nor get past
+/// it (12-24). A message typed there could pick 「2. Trust all and continue」 with a digit.
+#[test]
+fn hooks_to_review_reach_the_phone_which_can_only_go_on_without_them() {
+    let h = Host::start();
+    let page = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/screens/codex/hooks-narrow44-real.txt");
+    let captured = h.root.join("hooks-keys");
+    let script = format!(
+        "stty -icanon -echo -isig; cat {}; dd bs=1 count=1 2>/dev/null > {keys}; printf '\\033[2J\\033[HSTARTED\\n'; cat >> {keys}",
+        shell_quote(&page.to_string_lossy()),
+        keys = shell_quote(&captured.to_string_lossy()),
+    );
+    h.launch("x", &h.root, &script);
+    let mut r = Remote::open(&h, None, &[]);
+    let until = Instant::now() + Duration::from_secs(10);
+    while !needs_you(&mut r, "x") {
+        assert!(Instant::now() < until, "never asked: {}", h.screen("x"));
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    let list = r.ok(json!({ "op": "list" }));
+    let cards = list["terminals"].as_array().unwrap();
+    let card = cards.iter().find(|t| t["id"] == "x").unwrap();
+    assert_eq!(card["hooks"]["question"], "4 hooks are new or changed.");
+    let choose = |instance: &str, accept: bool, request: &str| {
+        json!({
+            "op": "hooks", "terminal": "x", "hooks": {"instance":instance,"accept":accept}, "request": request
+        })
+    };
+    let instance = card["wait_instance"].as_str().expect("observed menu");
+    r.error(choose(instance, true, "trust"));
+    r.error(choose("another", false, "wrong"));
+    let typed = r.error(json!({
+        "op": "send", "terminal": "x", "text": "2 things to do", "enter": true, "request": "message"
+    }));
+    assert!(typed.contains("hook"), "{typed}");
+    assert!(
+        std::fs::read(&captured).unwrap_or_default().is_empty(),
+        "nothing was pressed"
+    );
+    assert_eq!(r.ok(choose(instance, false, "skip")), json!({}));
+    h.wait_screen("x", "STARTED");
+    assert_eq!(std::fs::read(&captured).unwrap(), [0x1b]);
+    let until = Instant::now() + Duration::from_secs(5);
+    while needs_you(&mut r, "x") {
+        assert!(Instant::now() < until, "still asks");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }

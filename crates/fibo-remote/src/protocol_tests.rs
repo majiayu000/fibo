@@ -168,6 +168,11 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
             update: crate::ops::FirstChoice::Direct(false),
             request: None,
         },
+        Op::Hooks {
+            terminal: "t".into(),
+            hooks: crate::ops::FirstChoice::Direct(false),
+            request: None,
+        },
         Op::Chat {
             terminal: Some("t".into()),
             session: None,

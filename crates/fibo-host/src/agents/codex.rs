@@ -53,6 +53,12 @@ impl Adapter for Codex {
     fn update_screen(&self, lines: &[&str]) -> Option<crate::screen_ask::UpdateScreen> {
         super::trust::codex_update(lines)
     }
+    fn hooks_screen(&self, lines: &[&str]) -> Option<crate::screen_ask::HooksScreen> {
+        super::trust::codex_hooks(lines)
+    }
+    fn hooks_page(&self, lines: &[&str]) -> bool {
+        super::trust::codex_hooks_page(lines)
+    }
     /// Its footer says 「esc to interrupt」. Ctrl-C (0.166) opens 「Task is still running」
     /// over a running turn and, on an idle one, disconnects and quits: real runs, 11-05.
     fn interrupt_key(&self) -> &'static [u8] {

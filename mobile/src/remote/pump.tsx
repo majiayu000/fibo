@@ -57,7 +57,7 @@ export function Pump() {
       // A queued message cannot confirm a menu warning on the user's behalf.
       const waiting = card?.phase === 'waiting' ? card.waiting : null;
       const kind = card?.wait_kind;
-      if (card?.trust || card?.update || stillBlocks(!!card?.approval, waitView(waiting, kind), waiting, kind)) {
+      if (card?.trust || card?.update || card?.hooks || stillBlocks(!!card?.approval, waitView(waiting, kind), waiting, kind)) {
         blockedLanes.add(lane);
         continue;
       }

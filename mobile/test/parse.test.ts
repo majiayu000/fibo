@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { Close, closeOutcome } from '../src/remote/close';
-import { quotaStale, quotaWindowView, askFrom, tightWindows, asksTwice, partialWords, readBackWords, trustWords, updateWords, checkLine, choices, diffWords, compact, dangerous, diffLines, patchNotice, modelName, questionText, pathChips, quotaView, relayPlace, resetText, runningFor, span, trail, windowName } from '../src/ui/parse';
+import { quotaStale, quotaWindowView, askFrom, tightWindows, asksTwice, partialWords, readBackWords, trustWords, hooksWords, updateWords, checkLine, choices, diffWords, compact, dangerous, diffLines, patchNotice, modelName, questionText, pathChips, quotaView, relayPlace, resetText, runningFor, span, trail, windowName } from '../src/ui/parse';
 
 /** The screens the machine's parser is held to, and what it reads off each. */
 const fixture = (cli: string): Record<string, { ask?: { subject: string; kind: string } }> =>
@@ -54,6 +54,15 @@ describe('an Agent asking to update itself first', () => {
     const w = updateWords('Codex');
     expect(w.ask).toContain('Codex');
     for (const word of ['跳过', '这次', '更新', '电脑']) expect(w.means).toContain(word);
+  });
+});
+
+describe('an Agent whose hooks need review', () => {
+  test('says how many, that they are left out, and where to trust them', () => {
+    const w = hooksWords('Codex', '4 hooks are new or changed.');
+    expect(w.ask).toBe('Codex 有 4 个 hook 是新的或改过，要先审');
+    expect(hooksWords('Codex', '').ask).toBe('Codex 有 hook 是新的或改过，要先审');
+    for (const word of ['不运行', '电脑', '沙箱']) expect(w.means).toContain(word);
   });
 });
 

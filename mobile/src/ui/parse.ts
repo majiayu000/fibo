@@ -58,6 +58,17 @@ export const updateWords = (agent: string) => ({
   means: tr('跳过只是这次不更新，它接着启动。更新会在电脑上运行它自带的安装命令。'),
 });
 
+/** What an Agent asking to have hooks reviewed says; `question` is its own words, with the count. */
+export const hooksWords = (agent: string, question: string) => {
+  const n = Number(/\d+/.exec(question)?.[0] ?? 0);
+  return {
+    ask: n
+      ? tr('{agent} 有 {n} 个 hook 是新的或改过，要先审', { agent: agent || 'Agent', n })
+      : tr('{agent} 有 hook 是新的或改过，要先审', { agent: agent || 'Agent' }),
+    means: tr('hook 是插件或配置里会自动运行的命令，信任后不受沙箱限制，所以只能在电脑上看过再信任。先不用它们，对话照常开始，只是这些 hook 不运行。在电脑上审完之前，每次新开都会问。'),
+  };
+};
+
 /** What a conversation read only from its log's end says about what is missing. */
 export const partialWords = (messages: number) =>
   messages

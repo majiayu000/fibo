@@ -86,7 +86,7 @@ export function resolvePermission(
  * so it is only queried when the user explicitly opens the permission picker.
  */
 export function canProbeLivePermission(
-  card: { agent?: string | null; phase?: string; approval?: string | null; waiting?: string | null; trust?: unknown; update?: unknown } | undefined,
+  card: { agent?: string | null; phase?: string; approval?: string | null; waiting?: string | null; trust?: unknown; update?: unknown; hooks?: unknown } | undefined,
   online: boolean,
   canSetMode: boolean,
 ): boolean {
@@ -97,5 +97,6 @@ export function canProbeLivePermission(
     && !card.approval
     && !card.waiting
     && !card.trust
-    && !card.update;
+    && !card.update
+    && !card.hooks;
 }

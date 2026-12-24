@@ -44,7 +44,7 @@ test('a machine that never comes back leaves the write unsure', async () => {
 
 test('only a message asks whether to send again; the rest say where the answer will show', async () => {
   const told = (op: string, fields = {}) => named(() => undefined, op, fields, 5, 1).catch((e: Error) => e.message);
-  for (const op of ['answer', 'trust', 'update', 'keys', 'stop', 'outcome', 'todooutcome']) {
+  for (const op of ['answer', 'trust', 'update', 'hooks', 'keys', 'stop', 'outcome', 'todooutcome']) {
     const said = await told(op);
     expect(said).toBe(unsure(op));
     expect(said).toContain('连上后');

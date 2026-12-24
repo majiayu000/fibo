@@ -42,6 +42,7 @@ pub const OPS: &[&str] = &[
     "ask",
     "trust",
     "update",
+    "hooks",
     "chat",
     "events",
     "watch",
@@ -281,6 +282,14 @@ pub enum Op {
     Update {
         terminal: String,
         update: FirstChoice,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
+    /// Answers a card's [`crate::asks::HooksAsk`]. Only `false`, starting without them, is
+    /// taken: trusting hooks is done on the machine, where what they run can be read.
+    Hooks {
+        terminal: String,
+        hooks: FirstChoice,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },
@@ -639,6 +648,7 @@ impl Op {
             Self::Ask { .. } => "ask",
             Self::Trust { .. } => "trust",
             Self::Update { .. } => "update",
+            Self::Hooks { .. } => "hooks",
             Self::Chat { .. } => "chat",
             Self::Events => "events",
             Self::Watch { .. } => "watch",

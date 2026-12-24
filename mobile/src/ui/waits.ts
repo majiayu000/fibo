@@ -146,7 +146,7 @@ export function stillBlocks(
  * conversation cannot be read: `note` says so. Only a preview is safe.
  */
 export function starting(card: Card): WaitView | null {
-  if (card.session || card.trust || card.update || card.approval) return null;
+  if (card.session || card.trust || card.update || card.hooks || card.approval) return null;
   if (card.phase !== 'waiting' && !(card.phase === 'shell' && card.agent)) return null;
   // The computer knows this one and says why its words cannot be read: it may well be working.
   if (card.phase !== 'waiting' && card.note) {

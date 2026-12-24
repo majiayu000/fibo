@@ -37,6 +37,14 @@ pub struct UpdateAsk {
     pub question: String,
 }
 
+/// An Agent asking to have changed hooks reviewed before it does anything (Codex's 「Hooks
+/// need review」). A phone can only go on without them: what they run is on the computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HooksAsk {
+    /// Its words: how many are new or changed.
+    pub question: String,
+}
+
 /// An Agent asking to be trusted with a folder before it does anything.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrustAsk {

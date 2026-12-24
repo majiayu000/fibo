@@ -2,7 +2,7 @@
 //! `mobile/` (TypeScript), pinned in `vectors/ops_v1.json`. Run with
 //! `MOORING_WRITE_VECTORS=1` after a deliberate protocol change to refresh the vector file.
 use fibo_remote::{
-    asks::{TrustAsk, UpdateAsk},
+    asks::{HooksAsk, TrustAsk, UpdateAsk},
     cards::{AgentControls, ContinueAfter, Todo, TodoNote, WaitKind},
     ops::{is_capability, is_rpc_op, CAPABILITIES, OPS},
     pass_on::{Handover, HandoverAgent},
@@ -119,6 +119,9 @@ fn sample_card() -> Card {
         }),
         update: Some(UpdateAsk {
             question: "Update to 0.2.0?".into(),
+        }),
+        hooks: Some(HooksAsk {
+            question: "4 hooks are new or changed.".into(),
         }),
         column: Some("needs".into()),
         note: Some("Shared daemon".into()),

@@ -271,7 +271,7 @@ impl Host {
         Ok(())
     }
     /// What `tail`, the bottom of a terminal's screen, asks before any conversation: to trust
-    /// its folder, to update the Agent first.
+    /// its folder, to update the Agent first, to have its hooks reviewed.
     pub(super) fn read_first_asks(&mut self, terminal: &str, tail: &str) -> io::Result<()> {
         let trust = crate::screen_ask::trust_screen(tail).map(|s| TrustPrompt {
             instance: self
@@ -295,7 +295,18 @@ impl Host {
             agent: s.agent,
             question: s.question,
         });
-        self.set_terminal_update(terminal, update)
+        self.set_terminal_update(terminal, update)?;
+        let hooks = crate::screen_ask::hooks_screen(tail).map(|s| HooksPrompt {
+            instance: self
+                .recognition
+                .terminal_hooks
+                .get(terminal)
+                .map(|p| p.instance.clone())
+                .unwrap_or_default(),
+            agent: s.agent,
+            question: s.question,
+        });
+        self.set_terminal_hooks(terminal, hooks)
     }
     /// What the screen says about updating the Agent first; windows and phones see it in the
     /// status they get. No event of its own: nothing subscribes to one.
@@ -305,6 +316,27 @@ impl Host {
         prompt: Option<UpdatePrompt>,
     ) -> io::Result<()> {
         let map = &mut self.recognition.terminal_update;
+        if map.get(terminal) == prompt.as_ref() {
+            return Ok(());
+        }
+        match prompt {
+            Some(mut p) => {
+                p.instance = uuid::Uuid::new_v4().to_string();
+                map.insert(terminal.to_owned(), p)
+            }
+            None => map.remove(terminal),
+        };
+        map_retain(map, &self.workspace);
+        self.publish_first_ask(terminal)
+    }
+
+    /// What the screen says about hooks to review, told as an update offer is.
+    pub(super) fn set_terminal_hooks(
+        &mut self,
+        terminal: &str,
+        prompt: Option<HooksPrompt>,
+    ) -> io::Result<()> {
+        let map = &mut self.recognition.terminal_hooks;
         if map.get(terminal) == prompt.as_ref() {
             return Ok(());
         }

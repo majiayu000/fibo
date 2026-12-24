@@ -71,8 +71,16 @@ pub struct ApprovalAnswer {
 /// Before a conversation, the live terminal and its displayed prompt are the target.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum FirstAnswer {
-    Trust { folder: String, trust: bool },
-    Update { update: bool },
+    Trust {
+        folder: String,
+        trust: bool,
+    },
+    Update {
+        update: bool,
+    },
+    /// Starts without the hooks nobody has reviewed. Trusting them is not offered here: they
+    /// run outside the sandbox, and this answer comes from where they cannot be read.
+    SkipHooks,
 }
 
 /// An Agent asking to be trusted with a folder before it does anything.
@@ -105,6 +113,27 @@ impl UpdatePrompt {
             agent = self.agent.executable(),
             state = crate::status::Status::Waiting.label(),
             name = self.agent.name()
+        )
+    }
+}
+
+/// An Agent asking, before any conversation, to have changed hooks reviewed (Codex's 「Hooks
+/// need review」, after a plugin update). Every new conversation stops there until they are.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HooksPrompt {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub instance: String,
+    pub agent: crate::agent::Agent,
+    /// Its words: how many are new or changed.
+    pub question: String,
+}
+impl HooksPrompt {
+    /// Its line in the window and on the phone's card.
+    pub fn note(&self) -> String {
+        t!(
+            "{agent} · {state} · 有 hook 要审",
+            agent = self.agent.executable(),
+            state = crate::status::Status::Waiting.label()
         )
     }
 }
