@@ -36,10 +36,9 @@ pub fn as_far<T>(socket: &Path, with: impl FnOnce() -> T) -> T {
     use super::{FORWARDS, Forward};
     let spec = crate::machines::Spec::new("far".into());
     let forward = std::sync::Arc::new(Forward::new(spec, socket.to_owned(), false));
-    FORWARDS.lock().unwrap().push(forward.clone());
+    crate::sync::lock(&FORWARDS).push(forward.clone());
     let out = with();
-    let mut forwards = FORWARDS.lock().unwrap();
-    forwards.retain(|f| !std::sync::Arc::ptr_eq(f, &forward));
+    crate::sync::lock(&FORWARDS).retain(|f| !std::sync::Arc::ptr_eq(f, &forward));
     out
 }
 
