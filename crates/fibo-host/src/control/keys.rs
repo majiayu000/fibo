@@ -29,6 +29,14 @@ fn menu_note(tail: &str, id: &str) -> Option<String> {
             id
         ));
     }
+    if let Some(h) = screen_ask::hooks_screen(tail) {
+        return Some(t!(
+            "{agent} 有 hook 要审（{question}），没有发送。先不用它们、接着开始：fibo key {id} esc；信不信任由用户决定，请用户在电脑上看过再定",
+            agent = h.agent.name(),
+            question = h.question,
+            id
+        ));
+    }
     // Trusting a folder is the user's call, as an approval is (`fibo --skill`).
     let trust = screen_ask::trust_screen(tail)?;
     Some(t!(
@@ -57,7 +65,14 @@ pub(super) fn key(a: Args) -> io::Result<()> {
     let id = resolve(&w, a.arg(0, t!("终端"))?)?;
     a.arg(1, t!("按键"))?;
     let keys = a.positional[1..].to_vec();
-    if users_call(&w, &id, &screen(&a.socket, &id)?) {
+    let tail = screen(&a.socket, &id)?;
+    // Esc goes on without the hooks; every other key there may trust them.
+    if screen_ask::hooks_open(&tail) && keys != ["esc"] {
+        return Err(io::Error::other(t!(
+            "它有 hook 要审，没有按键；这里只能按 esc（先不用它们），信任由用户在电脑上定"
+        )));
+    }
+    if users_call(&w, &id, &tail) {
         return Err(io::Error::other(t!(
             "它在等审批或问要不要信任文件夹，没有按键；这些由用户在窗口或手机上处理"
         )));
@@ -87,5 +102,9 @@ mod tests {
             "the user trusts, not the Agent: {trust}"
         );
         assert!(menu_note("› hello\n", "t1").is_none());
+        // Going on without the hooks is safe; trusting them is the user's.
+        let hooks = menu_note(&fixture("hooks-real"), "t1").unwrap();
+        assert!(hooks.contains("fibo key t1 esc"), "{hooks}");
+        assert!(hooks.contains("4 hooks are new or changed."), "{hooks}");
     }
 }

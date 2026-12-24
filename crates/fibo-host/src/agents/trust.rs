@@ -1,8 +1,8 @@
-//! How each CLI asks to be trusted with a folder, or to update itself, before any
-//! conversation. Every part must be there. Claude Code numbers nothing and starts on 「No, exit」, so Enter alone would quit.
+//! How each CLI asks to be trusted with a folder, to update itself, or to have hooks
+//! reviewed, before any conversation. Every part must be there. Claude Code numbers nothing and starts on 「No, exit」, so Enter alone would quit.
 //! Real screens: Claude Code 2.1.318 (2.1.337 inside a repository not yet trusted), Codex 0.166 and 0.169 (macOS); Codex's first-run and
 //! Windows footers are from its 0.167 source (`tui/src/onboarding/trust_directory.rs`).
-use crate::screen_ask::{TrustScreen, UpdateScreen};
+use crate::screen_ask::{HooksScreen, TrustScreen, UpdateScreen};
 use fibo_core::model::Agent;
 
 fn cursor(line: &str) -> bool {
@@ -115,4 +115,39 @@ pub(super) fn codex_update(lines: &[&str]) -> Option<UpdateScreen> {
         agent: Agent::Codex,
         question: words(&lines[..update], "Update available ·", &["Release notes:"])?,
     })
+}
+
+/// Codex's 「Hooks need review」 menu at start, when a plugin's hooks are new or changed: every
+/// new conversation stops there until they are reviewed. Real screens: Codex 0.179 at 100, 44
+/// and 30 columns (12-24); its source is `tui/src/startup_hooks_review.rs`, which draws no
+/// numbers and no footer while it is trusting them, so that is not this menu.
+pub(super) fn codex_hooks(lines: &[&str]) -> Option<HooksScreen> {
+    let at = lines.iter().rposition(|l| l.starts_with("enter confirm"))?;
+    if lines.len() - at > 2 || lines[at..].join(" ") != "enter confirm · esc skip" {
+        return None;
+    }
+    let options = &lines[..at];
+    let first = options
+        .iter()
+        .rposition(|l| plain(l) == "1. Review hooks")?;
+    let choices: Vec<&str> = options[first..].iter().map(|l| plain(l)).collect();
+    if choices.join(" ")
+        != "1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run)"
+    {
+        return None;
+    }
+    let from = (options[..first].iter()).rposition(|l| *l == "Hooks need review")?;
+    let words = options[from + 1..first].join(" ");
+    let count = &words[..=words.find('.')?];
+    (count.contains(" new or changed")).then(|| HooksScreen {
+        agent: Agent::Codex,
+        question: count.to_owned(),
+    })
+}
+
+/// The pages behind it and behind `/hooks`: `t` trusts all, or the one selected.
+pub(super) fn codex_hooks_page(lines: &[&str]) -> bool {
+    let footer = lines[lines.len().saturating_sub(2)..].join(" ");
+    (footer.contains("t trust all · ") && footer.ends_with("esc close"))
+        || (footer.contains("t trust · ") && footer.ends_with("esc back"))
 }

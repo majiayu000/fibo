@@ -123,7 +123,7 @@ export async function openNotice(tap: Tap, read: ReadCurrent, now: () => number)
     const wanted = state?.settings.notify?.[kind] === true || (reminder && kind !== 'approval' && wantsReminder(state?.settings.notify));
     if (!state || !wanted || expires <= seconds || expires > seconds + 300) return null;
     const card = state.machine.cards.find(c => c.id === terminal);
-    if (!card || !sameScope(target, { turn: '', ...card }) || card.trust || card.update) return null;
+    if (!card || !sameScope(target, { turn: '', ...card }) || card.trust || card.update || card.hooks) return null;
     if (kind === 'approval' ? !card.approval : !!card.approval) return null;
     if ((kind === 'waiting' || kind === 'error') && card.status !== kind) return null;
     if (kind === 'done' && !['review', 'background', 'paused'].includes(card.status ?? '')) return null;

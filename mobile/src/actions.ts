@@ -150,7 +150,7 @@ export async function pressWaitKey(machine: string, device: string | undefined, 
   const [liveSession, liveTurn, liveWait] = approvalScope(current);
   if (!device || m?.link.device !== device || !supports(m, 'keys') || !current
     || liveSession !== session || liveTurn !== turn || current.phase !== card.phase
-    || current.trust || current.update || current.approval || liveWait !== instance
+    || current.trust || current.update || current.hooks || current.approval || liveWait !== instance
     || !session || !instance || card.phase !== 'waiting'
     || (typeof input !== 'string' && !(takesWords(card) && takesWords(current)))) {
     throw new Error(tr('问题已变化，未按键，请重新查看'));
@@ -160,8 +160,8 @@ export async function pressWaitKey(machine: string, device: string | undefined, 
   setTimeout(() => refresh(machine), 300);
 }
 
-/** Folder trust and the update picker can precede the very first conversation. */
-export function answerFirst(machine: string, card: Card, op: 'trust' | 'update', accept: boolean, device: string | undefined) {
+/** Folder trust, the update picker and hooks to review can precede the very first conversation. */
+export function answerFirst(machine: string, card: Card, op: 'trust' | 'update' | 'hooks', accept: boolean, device: string | undefined) {
   return answerOnce(machine, card.id, async () => {
     const m = getMachine(machine);
     const { id: terminal, wait_instance: instance } = card;
@@ -169,7 +169,9 @@ export function answerFirst(machine: string, card: Card, op: 'trust' | 'update',
     const folder = card.trust?.folder;
     if (!device || !instance || !m || m.link.device !== device || !supports(m, op)
       || current?.wait_instance !== instance || !card[op] || current[op]?.question !== card[op].question
-      || (op === 'trust' ? !folder || current.trust?.folder !== folder : current.trust || current.session)) {
+      || (op === 'trust' ? !folder || current.trust?.folder !== folder : current.trust)
+      // Hooks come up on a resumed conversation too; an update offer only before the first.
+      || (op === 'update' && current.session)) {
       throw new Error(tr('问题已变化，未按键，请重新查看'));
     }
     await write(machine, op, {

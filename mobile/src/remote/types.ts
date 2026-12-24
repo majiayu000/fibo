@@ -73,6 +73,8 @@ export type Card = {
   trust?: { question: string; folder: string } | null;
   /** It asks whether to update itself before anything else (Codex); answer with `update`. */
   update?: { question: string } | null;
+  /** It asks to have changed hooks reviewed first (Codex); `hooks` with false goes on without. */
+  hooks?: { question: string } | null;
   /** The board column its host put it in (needs, running, review, done, stale); absent
    *  for shells and conversations off the board. */
   column?: string | null;

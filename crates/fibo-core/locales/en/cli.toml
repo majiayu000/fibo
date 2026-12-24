@@ -299,6 +299,7 @@
 
 "它在等你决定要不要信任这个文件夹，答完才能发消息" = "Decide whether to trust this folder before sending a message"
 "它在问要不要更新，答完才能发消息" = "Answer the update prompt before sending a message"
+"它有 hook 要审，答完才能发消息" = "It has hooks to review; answer that before sending a message"
 
 "它在等你审批，先允许或拒绝，再发送消息" = "Allow or deny the pending approval before sending a message"
 
@@ -428,6 +429,7 @@
 "这个终端里没有 Agent" = "There is no agent in this terminal"
 "它在问要不要信任这个文件夹，答完再换" = "Answer the folder trust prompt before changing this"
 "它在问要不要更新，答完再换" = "Answer the update prompt before changing this"
+"它有 hook 要审，答完再换" = "It has hooks to review; answer that before changing this"
 "这个 Agent 还不支持在手机上换" = "This agent does not support changing this from the phone yet"
 "这个空间已经先不管了" = "This space is put aside"
 "打开的流太多了" = "Too many open streams"
@@ -637,11 +639,16 @@
 "fibo key <终端> <键…>                      依次按键：enter esc tab up down left right space backspace ctrl-c 或单个字符；\n                                             答 Agent 开始前的菜单（要不要更新、信任文件夹）；不能代替审批" = "fibo key <terminal> <key…>                 Press keys in order: enter esc tab up down left right space backspace ctrl-c or one character;\n                                             answers an Agent's menu before it starts (update, trust folder); never approvals"
 "在一个终端里按键：回车、Esc、方向键" = "Press keys in a terminal: Enter, Esc, arrows"
 "{agent} 在问要不要更新，没有发送。跳过：fibo key {id} esc；更新：fibo key {id} 1（不是你开的终端，先问用户）" = "{agent} is asking whether to update; nothing sent. Skip: fibo key {id} esc; update: fibo key {id} 1 (ask the user first in a terminal you did not open)"
+"{agent} 有 hook 要审（{question}），没有发送。先不用它们、接着开始：fibo key {id} esc；信不信任由用户决定，请用户在电脑上看过再定" = "{agent} has hooks to review ({question}); nothing sent. Start without them: fibo key {id} esc. Trusting them is the user's call: ask them to read the hooks on the computer"
+"它有 hook 要审，没有按键；这里只能按 esc（先不用它们），信任由用户在电脑上定" = "It has hooks to review; no key pressed. Only esc (go on without them) works here; the user decides on the computer whether to trust them"
 "{agent} 在问要不要信任 {folder}，没有发送；信不信任由用户决定，请用户在窗口或手机上答" = "{agent} is asking whether to trust {folder}; nothing sent. Trusting it is the user's call: ask them to answer in the window or on the phone"
 "它在等审批或问要不要信任文件夹，没有按键；这些由用户在窗口或手机上处理" = "It is waiting for an approval or asking to trust a folder; no keys pressed. The user answers those in the window or on the phone"
 "按键" = "keys"
 "update 需要 true 或 false" = "update needs true or false"
 "它已经不在问要不要更新了" = "It is no longer asking whether to update"
+"它已经不在问 hook 的事了" = "It is no longer asking about hooks"
+"hooks 需要 false" = "hooks needs false"
+"hook 要在电脑上看过才能信任，这里只能先不用它们" = "Hooks can only be trusted on the computer after reading them; from here you can only go on without them"
 
 "原来的父对话已不在这个终端，未设置自动汇报" = "The original parent conversation has left this terminal. Reports were not enabled."
 "当前终端没有可接收汇报的 Agent 对话" = "The current terminal has no Agent conversation to receive reports."

@@ -112,10 +112,10 @@ test('a stop names the original execution without a legacy turn field, even if t
   expect(sent).toHaveLength(1);
 });
 
-for (const op of ['trust', 'update'] as const) {
+for (const op of ['trust', 'update', 'hooks'] as const) {
   const shown: Card = {
     ...terminal, wait_instance: 'first',
-    ...(op === 'trust' ? { trust: { question: 'Trust?', folder: terminal.cwd } } : { update: { question: 'Update?' } }),
+    ...(op === 'trust' ? { trust: { question: 'Trust?', folder: terminal.cwd } } : { [op]: { question: 'Update?' } }),
   };
 
   test(op + ' binds the original pairing and startup prompt, even before a conversation exists', async () => {
@@ -144,6 +144,16 @@ for (const op of ['trust', 'update'] as const) {
     expect(sent).toHaveLength(0);
   });
 }
+
+test('hooks to review can be left out on a resumed conversation, an update offer cannot', async () => {
+  machine.ops = ['hooks', 'update'];
+  const shown = (op: 'hooks' | 'update'): Card => ({ ...terminal, session: 's', wait_instance: 'one', [op]: { question: '?' } });
+  machine.cards = [shown('hooks')];
+  await answerFirst('m', machine.cards[0], 'hooks', false, 'pair');
+  expect(sent).toHaveLength(1);
+  machine.cards = [shown('update')];
+  await expect(answerFirst('m', machine.cards[0], 'update', false, 'pair')).rejects.toThrow('问题已变化');
+});
 
 test('a concurrent allow blocks denial and saves no explanation', async () => {
   const write = Promise.withResolvers<void>();

@@ -55,6 +55,7 @@ fn unbound(w: &Workspace, seen: &RecognitionStatus, terminal: &str) -> Option<cr
         .flatten()
         .or(seen.terminal_trust.get(terminal).map(|p| p.agent))
         .or(seen.terminal_update.get(terminal).map(|p| p.agent))
+        .or(seen.terminal_hooks.get(terminal).map(|p| p.agent))
 }
 
 /// The Agent a card names for `terminal`: its conversation's, else one found running there.
@@ -100,12 +101,15 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
         .terminal_update
         .get(&t.id)
         .filter(|_| trust.is_none() && unbound.is_some());
+    // Unlike an update offer it also comes up with a conversation already tied (a resume).
+    let hooks = (seen.terminal_hooks.get(&t.id)).filter(|_| trust.is_none() && update.is_none());
     let note = unbound.filter(|_| trust.is_none()).and_then(|_| {
         (seen.terminal_update.get(&t.id).map(|p| p.note()))
+            .or_else(|| hooks.map(|p| p.note()))
             .or_else(|| seen.terminal_notes.get(&t.id).map(|n| n.note.clone()))
     });
     // An update offer says it all in its own words; `why` belongs to the note beside it.
-    let note_why = (note.is_some() && update.is_none())
+    let note_why = (note.is_some() && update.is_none() && hooks.is_none())
         .then(|| said(&seen.terminal_notes.get(&t.id)?.why))
         .flatten();
     let agent = agent(w, seen, &t.id);
@@ -131,9 +135,10 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
                 .unwrap_or_else(|| cwd.clone()),
         ),
         approval: content.and_then(|c| said(&c.approval)),
-        wait_instance: match (trust, update) {
-            (Some(p), _) => said(&p.instance),
-            (_, Some(p)) => said(&p.instance),
+        wait_instance: match (trust, update, hooks) {
+            (Some(p), ..) => said(&p.instance),
+            (_, Some(p), _) => said(&p.instance),
+            (.., Some(p)) => said(&p.instance),
             _ => content.and_then(|c| c.wait_instance.clone()),
         },
         waiting: content.and_then(|c| asked(c).or_else(|| said(crate::i18n::say(&c.waiting)))),
@@ -148,6 +153,9 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
         // Before any conversation, with no folder to trust first. `note` still says it for
         // phones from before they could answer it.
         update: update.map(|p| rp::UpdateAsk {
+            question: p.question.clone(),
+        }),
+        hooks: hooks.map(|p| rp::HooksAsk {
             question: p.question.clone(),
         }),
         column: session
@@ -599,5 +607,22 @@ mod tests {
         );
         let c = card(&w, &seen, &t, crate::content::now());
         assert!(c.update.is_none() && c.trust.is_some(), "the folder first");
+        // Hooks to review come last of the three, and on a conversation already tied too.
+        seen.terminal_hooks.insert(
+            id.clone(),
+            crate::protocol::HooksPrompt {
+                instance: "seen".into(),
+                agent: crate::agent::Agent::Codex,
+                question: "4 hooks are new or changed.".into(),
+            },
+        );
+        assert!(card(&w, &seen, &t, 0).hooks.is_none());
+        seen.terminal_trust.clear();
+        assert!(card(&w, &seen, &t, 0).hooks.is_none());
+        seen.terminal_update.clear();
+        let c = card(&w, &seen, &t, 0);
+        assert_eq!(c.hooks.unwrap().question, "4 hooks are new or changed.");
+        assert_eq!(c.wait_instance.as_deref(), Some("seen"));
+        assert!(c.needs_you && c.note.is_some_and(|n| n.contains("hook")));
     }
 }

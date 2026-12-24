@@ -12,8 +12,8 @@ pub mod revert;
 pub use frame::*;
 pub use host_worker::HostWorker;
 pub use input::{
-    AgentControl, ApprovalAnswer, ControlTarget, FirstAnswer, PictureInput, TrustPrompt, TurnInput,
-    UpdatePrompt,
+    AgentControl, ApprovalAnswer, ControlTarget, FirstAnswer, HooksPrompt, PictureInput,
+    TrustPrompt, TurnInput, UpdatePrompt,
 };
 pub use large_reply::{receive_client_hello, receive_reply, send_client_hello, send_reply};
 pub use plugins::{InstalledPlugin, PluginChange, PluginInstall};
@@ -168,6 +168,8 @@ pub struct RequestId {
 }
 pub const REQUEST_KEPT_SECS: u64 = 24 * 60 * 60;
 
+// One per request and gone once read: the size of the status costs nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
     Hello {
@@ -602,6 +604,10 @@ pub struct RecognitionStatus {
     /// off its screen like `terminal_trust`. Live state, not stored.
     #[serde(default)]
     pub terminal_update: std::collections::HashMap<String, UpdatePrompt>,
+    /// Terminal -> an Agent asking, before anything else, to have its hooks reviewed. Read
+    /// off its screen like `terminal_trust`. Live state, not stored.
+    #[serde(default)]
+    pub terminal_hooks: std::collections::HashMap<String, HooksPrompt>,
     /// Terminal -> the title its program set, spinner dropped. Live state, not stored.
     #[serde(default)]
     pub terminal_titles: std::collections::HashMap<String, String>,
@@ -666,6 +672,7 @@ impl Default for RecognitionStatus {
             terminal_notes: Default::default(),
             terminal_trust: Default::default(),
             terminal_update: Default::default(),
+            terminal_hooks: Default::default(),
             terminal_agents: Default::default(),
             terminal_titles: Default::default(),
             terminal_commands: Default::default(),
@@ -688,15 +695,26 @@ impl Default for RecognitionStatus {
 }
 impl RecognitionStatus {
     /// The terminals whose Agent asks something before any conversation: to trust its
-    /// folder, or to update itself. Each waits on you (`status::of_terminal`).
+    /// folder, to update itself, or to have hooks reviewed. Each waits on you (`status::of_terminal`).
     pub fn first_asks(&self) -> std::collections::BTreeSet<&str> {
         (self.terminal_trust.keys())
             .chain(self.terminal_update.keys())
+            .chain(self.terminal_hooks.keys())
             .map(String::as_str)
             .collect()
     }
+    /// Every such question as asked, to tell whether any changed.
+    pub fn first_prompts(&self) -> impl PartialEq + '_ {
+        (
+            &self.terminal_trust,
+            &self.terminal_update,
+            &self.terminal_hooks,
+        )
+    }
     pub fn asks_first(&self, terminal: &str) -> bool {
-        self.terminal_trust.contains_key(terminal) || self.terminal_update.contains_key(terminal)
+        self.terminal_trust.contains_key(terminal)
+            || self.terminal_update.contains_key(terminal)
+            || self.terminal_hooks.contains_key(terminal)
     }
 }
 

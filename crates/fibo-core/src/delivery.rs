@@ -9,6 +9,9 @@ use std::io;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
+mod links;
+pub use links::Links;
+
 /// How long the window and the CLI keep resending before saying the outcome is unknown:
 /// longer than a host takes to restart and hand its terminals over.
 pub const PATIENCE: Duration = Duration::from_secs(10);
@@ -120,15 +123,14 @@ pub fn attempt(socket: &Path, request: &Request) -> Settled {
 
 /// A single attempt whose caller manages the wait between named receipt checks.
 pub fn attempt_with_timeout(socket: &Path, request: &Request, timeout: Duration) -> Settled {
-    attempt_with_hello(socket, timeout, None, |_| Some(request))
+    attempt_with_hello(socket, timeout, None, |_| Some(request), None)
 }
 
 /// A decision based on a particular host's data must not follow a reused socket.
 /// Read Hello on the very connection that will carry the request.
 pub fn attempt_on(socket: &Path, instance: &str, request: &Request) -> Settled {
-    attempt_with_hello(socket, ATTEMPT_TIMEOUT, None, |current| {
-        (!instance.is_empty() && current == instance).then_some(request)
-    })
+    let same = |current| (!instance.is_empty() && current == instance).then_some(request);
+    attempt_with_hello(socket, ATTEMPT_TIMEOUT, None, same, None)
 }
 
 fn attempt_with_hello<'a>(
@@ -136,6 +138,7 @@ fn attempt_with_hello<'a>(
     timeout: Duration,
     opening: Option<&Request>,
     request: impl FnOnce(String) -> Option<&'a Request>,
+    keep: Option<&Links>,
 ) -> Settled {
     let stage = |name, e: io::Error| io::Error::new(e.kind(), format!("RPC {name}: {e}"));
     let unsent = |name, e| Settled::Unknown {
@@ -164,15 +167,19 @@ fn attempt_with_hello<'a>(
     {
         return send_failed(error);
     }
+    let mut greeted = String::new();
     let request = match receive::<Reply>(&mut stream) {
         Ok(Reply::Hello {
             major: MAJOR,
             instance,
             ..
-        }) => match request(instance) {
-            Some(request) => request,
-            None => return Settled::Refused(host_changed().into()),
-        },
+        }) => {
+            greeted.clone_from(&instance);
+            match request(instance) {
+                Some(request) => request,
+                None => return Settled::Refused(host_changed().into()),
+            }
+        }
         Ok(reply) => return Settled::Refused(format!("{HANDSHAKE}{reply:?}")),
         Err(e) => {
             return Settled::Unknown {
@@ -188,7 +195,15 @@ fn attempt_with_hello<'a>(
     }
     match receive_reply(&mut stream) {
         Ok(Reply::Error(message)) => Settled::Refused(message),
-        Ok(reply) => Settled::Confirmed(reply),
+        Ok(reply) => {
+            if let Some(links) = keep {
+                links.keep(links::Link {
+                    stream,
+                    instance: greeted,
+                });
+            }
+            Settled::Confirmed(reply)
+        }
         Err(e) => Settled::Unknown {
             sent: true,
             error: stage("receive reply", e),
@@ -207,7 +222,18 @@ pub fn deliver_with_hello<'a>(
     socket: &Path,
     request: &Request,
     patience: Duration,
+    envelope: impl FnMut(String) -> &'a Request,
+) -> Settled {
+    deliver_keeping(socket, request, patience, envelope, None)
+}
+
+/// The same, leaving the link that confirmed it to `keep`.
+fn deliver_keeping<'a>(
+    socket: &Path,
+    request: &Request,
+    patience: Duration,
     mut envelope: impl FnMut(String) -> &'a Request,
+    keep: Option<&Links>,
 ) -> Settled {
     let opening = match request {
         Request::Workspace => Some(request),
@@ -229,8 +255,8 @@ pub fn deliver_with_hello<'a>(
     let mut wait = Duration::from_millis(100);
     let mut ever_sent = false;
     loop {
-        let mut settled =
-            attempt_with_hello(socket, ATTEMPT_TIMEOUT, opening, |id| Some(envelope(id)));
+        let sent = |id| Some(envelope(id));
+        let mut settled = attempt_with_hello(socket, ATTEMPT_TIMEOUT, opening, sent, keep);
         if let Settled::Unknown { sent, .. } = &mut settled {
             ever_sent |= *sent;
             *sent = ever_sent;

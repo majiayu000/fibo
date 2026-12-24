@@ -1,6 +1,7 @@
 // Push is opt-in per pairing. The appearance and dangerous-command check stay on this phone.
 import Constants from 'expo-constants';
-import type { ReactNode } from 'react';
+import { useLocalSearchParams } from 'expo-router';
+import { type ComponentRef, type ReactNode, useRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { oops } from '@/actions';
 import { notUi, tk, tr } from '@/i18n';
@@ -69,6 +70,10 @@ function sameSettingsMachines(a: Machine[], b: Machine[]): boolean {
 export default function SettingsScreen() {
   const t = useTheme();
   const bottom = useBottom();
+  // 「外观」 on 我的 opens here at its own section, not at the top, where nothing says 外观.
+  const { at } = useLocalSearchParams<{ at?: string }>();
+  const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const arrived = useRef(false);
   const v = useSettings();
   const machines = useHubSelector(selectMachines, sameSettingsMachines);
   const push = usePush();
@@ -81,7 +86,7 @@ export default function SettingsScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Nav big title={tr('通知与设置')} />
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 8, gap: 12, paddingBottom: bottom + 16 }}>
+      <ScrollView ref={list} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 8, gap: 12, paddingBottom: bottom + 16 }}>
         <Label>{tr('接收哪些电脑的提醒')}</Label>
         {v.pushCleanupPending && <Text accessibilityRole="alert" style={{ color: t.err, lineHeight: 19 }}>
           {tr('系统自动推送登记未能关闭。请检查通知权限，回到 App 时会重试。')}
@@ -130,7 +135,13 @@ export default function SettingsScreen() {
           {tr('用「稍后提醒」放下的对话，到点会响一次，一轮跑完的提醒关着也响。上面除「等你批准」外要至少开着一项，免打扰时段里不响；电脑上的 Fibo 较旧时也不响。')}
         </Text>
         <Label style={{ marginTop: 8 }}>{tr('外观与安全')}</Label>
-        <View style={[s.sheet, { backgroundColor: t.card, borderColor: t.line }]}>
+        <View
+          onLayout={(e) => {
+            if (at !== 'look' || arrived.current) return;
+            arrived.current = true;
+            list.current?.scrollTo({ y: Math.max(0, e.nativeEvent.layout.y - 40), animated: false });
+          }}
+          style={[s.sheet, { backgroundColor: t.card, borderColor: t.line }]}>
           <Item t={t} title={tr('外观')} onPress={() => save({ appearance: NEXT[v.appearance] })}>
             <Text style={{ fontSize: 15, color: t.dim }}>{tr(APPEARANCE[v.appearance])}</Text>
             <Icon name="right" size={14} width={2} color={t.dim} />

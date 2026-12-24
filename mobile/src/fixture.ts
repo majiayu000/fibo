@@ -93,7 +93,7 @@ const AGENTS = {
   ],
 };
 
-const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'approvalscope', 'agentcontrol', 'ask', 'trust', 'update', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome', 'spacequiet', 'continueafter', 'passon', 'passonstart', 'search', 'turndiff', 'file', 'filemedia', 'toolcalls', 'senddraft', 'agents', 'openmodel', 'lastsession', 'image', 'openimages'];
+const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'approvalscope', 'agentcontrol', 'ask', 'trust', 'update', 'hooks', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome', 'spacequiet', 'continueafter', 'passon', 'passonstart', 'search', 'turndiff', 'file', 'filemedia', 'toolcalls', 'senddraft', 'agents', 'openmodel', 'lastsession', 'image', 'openimages'];
 
 const card = (o: Record<string, unknown>) => ({
   space: 's-mooring',
@@ -345,7 +345,7 @@ function found(machine: string, query: string, older: boolean) {
 
 function remote(machine: string) {
   const answer = (op: string, f: Record<string, unknown>): unknown => {
-    if (op === 'answer' || op === 'trust' || op === 'update') driver.answers.push({ op, ...f });
+    if (op === 'answer' || op === 'trust' || op === 'update' || op === 'hooks') driver.answers.push({ op, ...f });
     if (op === 'ask' && driver.asks) return driver.asks;
     if (op === 'list' && driver.cards && machine === 'mac1') {
       return { machine: { id: machine, name: 'Mac1' }, spaces: [{ id: 's-mooring', name: 'mooring', cwd: '/Users/demo/code/mooring' }], terminals: driver.cards, ...driver.list };

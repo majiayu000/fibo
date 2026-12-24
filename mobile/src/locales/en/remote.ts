@@ -6,6 +6,11 @@ export const remote: Record<string, Entry> = {
   // src/ui/parse.ts
   '{agent} 问：信任这个文件夹吗？': '{agent} asks: trust this folder?',
   '{agent} 问：要不要先更新？': '{agent} asks: update first?',
+  '{agent} 有 {n} 个 hook 是新的或改过，要先审': '{agent} has {n} new or changed hooks to review first',
+  '{agent} 有 hook 是新的或改过，要先审': '{agent} has new or changed hooks to review first',
+  'hook 是插件或配置里会自动运行的命令，信任后不受沙箱限制，所以只能在电脑上看过再信任。先不用它们，对话照常开始，只是这些 hook 不运行。在电脑上审完之前，每次新开都会问。':
+    'Hooks are commands that plugins or settings run on their own, outside the sandbox once trusted, so they can only be trusted on the computer after reading them. Without them the conversation starts as usual; those hooks just do not run. Until they are reviewed on the computer, every new conversation asks.',
+  '先不用，继续': 'Go on without them',
   '跳过只是这次不更新，它接着启动。更新会在电脑上运行它自带的安装命令。':
     'Skipping only skips this time, and it starts as usual. Updating runs its own install command on the computer.',
   '信任后，它能读、改、运行这个文件夹里的文件。这个决定会记在电脑上。不信任的话，它不会在这里工作。':

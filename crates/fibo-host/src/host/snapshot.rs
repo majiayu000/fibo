@@ -41,8 +41,7 @@ impl Host {
             };
             busy || crate::screen_rules::explain(crate::screen_rules::rules(runtime), &tail)
                 .waiting()
-                || crate::screen_ask::trust_screen(&tail).is_some()
-                || crate::screen_ask::update_screen(&tail).is_some()
+                || crate::screen_ask::first_ask(&tail)
                 || (!self.screen_busy.contains_key(id)
                     && crate::agents::adapter(runtime).screen_busy(&tail) == Some(true))
                 || found_shells::reports_background(runtime, &tail)

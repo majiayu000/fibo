@@ -395,6 +395,10 @@ fn message_allowed(host: &Host, live: &live::Live, id: &str) -> io::Result<()> {
     if crate::screen_ask::update_screen(&tail).is_some() {
         return Err(io::Error::other(t!("它在问要不要更新，答完才能发消息")));
     }
+    // A digit of the message picks an option there, and 2 trusts every hook.
+    if crate::screen_ask::hooks_open(&tail) {
+        return Err(io::Error::other(t!("它有 hook 要审，答完才能发消息")));
+    }
     let rules = host
         .workspace
         .current_agent(id)
@@ -608,6 +612,20 @@ pub(in crate::host) fn answer_first(
                         return Err(stale());
                     }
                     (vec![if update { b'1' } else { 0x1b }], true)
+                }
+                FirstAnswer::SkipHooks => {
+                    let stale = || io::Error::other(t!("它已经不在问 hook 的事了"));
+                    let shown = crate::screen_ask::hooks_screen(&tail).ok_or_else(stale)?;
+                    if instance.is_some_and(|key| {
+                        !host.recognition.terminal_hooks.get(id).is_some_and(|p| {
+                            p.instance == key
+                                && p.agent == shown.agent
+                                && p.question == shown.question
+                        })
+                    }) {
+                        return Err(stale());
+                    }
+                    (vec![0x1b], true)
                 }
                 FirstAnswer::Trust { folder, trust } => {
                     let seen = crate::screen_ask::trust_screen(&tail)

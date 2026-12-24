@@ -1,5 +1,5 @@
 //! Terminal cards shown by the desktop and the phone.
-use crate::asks::{TrustAsk, UpdateAsk};
+use crate::asks::{HooksAsk, TrustAsk, UpdateAsk};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -58,6 +58,9 @@ pub struct Card {
     /// It asks whether to update itself before anything else; answer with `update`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update: Option<UpdateAsk>,
+    /// It asks to have changed hooks reviewed before anything else; `hooks` goes on without.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hooks: Option<HooksAsk>,
     /// The board column the host put it in (`status_group::Column::key`: needs,
     /// running, review, done, stale); absent for shells, for conversations off the
     /// board, and from hosts before 11-05.

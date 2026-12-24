@@ -44,7 +44,7 @@ use crate::{
     connection::Connection,
     terminal::screen::{self, Screen},
 };
-use fibo_core::protocol::{Reply, Request, rpc};
+use fibo_core::protocol::{Reply, Request};
 use futures::{StreamExt, channel::mpsc::unbounded};
 use gpui::{App, Bounds, Context, FocusHandle, Focusable, Pixels, Window, prelude::*};
 use state::{AskPin, Handoff, Links, Search, Selection};
@@ -525,7 +525,9 @@ impl Pane {
         let id = self.terminal.clone();
         cx.spawn(async move |this, cx| {
             let reply = cx
-                .background_spawn(async move { rpc(&socket, &Request::TerminalCwd { id }) })
+                .background_spawn(async move {
+                    crate::attach::ask(&socket, &Request::TerminalCwd { id })
+                })
                 .await;
             if let Ok(Reply::Cwd(cwd)) = reply {
                 this.update(cx, |pane, cx| {

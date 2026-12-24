@@ -46,8 +46,9 @@ pub fn unlinked_view(
     let report = r.terminal_reports.get(terminal);
     let asks = r.asks_first(terminal);
     let group = fibo_core::status::of_terminal(w, terminal, asks, report, now());
-    let note = match (trust, r.terminal_update.get(terminal)) {
-        (Some(p), _) => fibo_core::protocol::TerminalNote {
+    let hooks = r.terminal_hooks.get(terminal);
+    let note = match (trust, r.terminal_update.get(terminal), hooks) {
+        (Some(p), ..) => fibo_core::protocol::TerminalNote {
             note: t!(
                 "{agent} · {state} · 要不要信任这个文件夹",
                 agent = p.agent.executable(),
@@ -55,16 +56,20 @@ pub fn unlinked_view(
             ),
             why: format!("{}\n{}", p.question, p.folder),
         },
-        (None, Some(p)) => fibo_core::protocol::TerminalNote {
+        (None, Some(p), _) => fibo_core::protocol::TerminalNote {
             note: p.note(),
             why: p.question.clone(),
         },
-        (None, None) => (r.terminal_notes.get(terminal).cloned())
+        (None, None, Some(p)) => fibo_core::protocol::TerminalNote {
+            note: p.note(),
+            why: p.question.clone(),
+        },
+        (None, None, None) => (r.terminal_notes.get(terminal).cloned())
             .or_else(|| report.map(|r| report_view(r).1))?,
     };
     Some((group, note))
 }
-/// Which terminals ask to trust their folder or to update first. The window shows that, so
+/// Which terminals ask to trust their folder, to update first or to review hooks. The window shows that, so
 /// it redraws when the set changes; the words of one prompt stay the phone's, and redraw
 /// nothing (0516f477).
 pub fn trust_asked(r: &fibo_core::protocol::RecognitionStatus) -> std::collections::BTreeSet<&str> {
@@ -458,6 +463,26 @@ mod needs_tests {
         assert!(note.note.contains(Status::Waiting.label()), "{}", note.note);
         assert!(note.note.contains("Codex"), "{}", note.note);
         assert_eq!(note.why, "Update available · 0.169.0 → 0.172.0");
+        assert!(trust_asked(&r).contains("t"));
+    }
+    /// Codex stopped at 「Hooks need review」 after a plugin update (12-24): the row said nothing
+    /// of what it waits for.
+    #[test]
+    fn unlinked_hooks_to_review_read_as_waiting() {
+        let w = Workspace::default();
+        let mut r = fibo_core::protocol::RecognitionStatus::default();
+        r.terminal_hooks.insert(
+            "t".into(),
+            fibo_core::protocol::HooksPrompt {
+                instance: String::new(),
+                agent: Agent::Codex,
+                question: "4 hooks are new or changed.".into(),
+            },
+        );
+        let (group, note) = unlinked_view(&r, &w, "t").unwrap();
+        assert_eq!(group, Some(Status::Waiting));
+        assert!(note.note.contains("hook"), "{}", note.note);
+        assert_eq!(note.why, "4 hooks are new or changed.");
         assert!(trust_asked(&r).contains("t"));
     }
     /// The one-pass count matches asking each space on its own.

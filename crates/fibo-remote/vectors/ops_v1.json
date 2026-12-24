@@ -60,6 +60,7 @@
       "doing",
       "error",
       "home",
+      "hooks",
       "id",
       "launch",
       "model",
@@ -321,6 +322,7 @@
     "ask",
     "trust",
     "update",
+    "hooks",
     "chat",
     "events",
     "watch",
@@ -391,6 +393,7 @@
     "ask",
     "trust",
     "update",
+    "hooks",
     "chat",
     "events",
     "watch",
@@ -504,6 +507,9 @@
       "doing": "cargo test",
       "error": "API Error: 529 Overloaded",
       "home": "sp-2",
+      "hooks": {
+        "question": "4 hooks are new or changed."
+      },
       "id": "term-1",
       "launch": {
         "agent": "claude",
@@ -705,6 +711,7 @@
         "ask",
         "trust",
         "update",
+        "hooks",
         "chat",
         "events",
         "watch",
@@ -836,6 +843,9 @@
           "doing": "cargo test",
           "error": "API Error: 529 Overloaded",
           "home": "sp-2",
+          "hooks": {
+            "question": "4 hooks are new or changed."
+          },
           "id": "term-1",
           "launch": {
             "agent": "claude",

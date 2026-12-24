@@ -86,7 +86,7 @@ export default function Me() {
         <Label style={{ marginTop: 14 }}>{tr('设置')}</Label>
         <View style={[s.sheet, { backgroundColor: t.card, borderColor: t.line }]}>
           <Line t={t} title={tr('额度明细')} onPress={() => router.push('/quota')} />
-          <Line t={t} title={tr('外观')} value={tr(APPEARANCE[v.appearance])} onPress={() => router.push('/settings')} />
+          <Line t={t} title={tr('外观')} value={tr(APPEARANCE[v.appearance])} onPress={() => router.push('/settings?at=look')} />
           <Line t={t} title={tr('通知')} value={notifications} last onPress={() => router.push('/settings')} />
         </View>
       </ScrollView>

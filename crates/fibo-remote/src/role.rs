@@ -35,9 +35,8 @@ impl Role {
             // `dirs` shows the machine's folders, so it is no read for a lesser role.
             "send" | "keys" | "input" | "resize" | "open" | "end" | "outcome" | "dirs"
             | "mkdir" | "stop" | "lastsession" | "addspace" | "spacequiet" | "trust" | "update"
-            | "modes" | "setmode" | "todoadd" | "todooutcome" | "image" | "sendnow" | "agents" => {
-                self == Self::Full
-            }
+            | "hooks" | "modes" | "setmode" | "todoadd" | "todooutcome" | "image" | "sendnow"
+            | "agents" => self == Self::Full,
             // The machine types 继续 later because of it: what sending a message needs.
             "continueafter" => self == Self::Full,
             // Only of use to start it, and starting types nothing less than `open` does.
@@ -78,6 +77,7 @@ pub fn acts(op: &str) -> bool {
             | "spacequiet"
             | "trust"
             | "update"
+            | "hooks"
             | "setmode"
             | "todoadd"
             | "todooutcome"
@@ -136,6 +136,7 @@ mod tests {
             "spacequiet",
             "trust",
             "update",
+            "hooks",
             "todoadd",
             "todooutcome",
             "image",

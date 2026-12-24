@@ -500,7 +500,9 @@ fn unary(
         "ask" => asks::ask(socket, &terminal()?, request),
         "modes" => modes::options(socket, request),
         "setmode" => modes::set(socket, request, client),
-        "trust" | "update" => asks::first(socket, request, client, access.device.is_some()),
+        "trust" | "update" | "hooks" => {
+            asks::first(socket, request, client, access.device.is_some())
+        }
         "chat" => chat::chat(socket, request),
         "suggestion" => chat::suggestion(socket, &terminal()?),
         "quota" => quota::quota(socket),

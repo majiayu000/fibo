@@ -1,7 +1,7 @@
 //! Links and path words under the pointer, and opening them.
 use super::{Hovered, Pane, PaneEvent};
 use crate::terminal::screen;
-use fibo_core::protocol::{Reply, Request, rpc};
+use fibo_core::protocol::{Reply, Request};
 use gpui::{Context, prelude::*};
 use std::path::Path;
 
@@ -38,7 +38,9 @@ impl Pane {
                 .timer(std::time::Duration::from_millis(60))
                 .await;
             let reply = cx
-                .background_spawn(async move { rpc(&socket, &Request::TerminalCwd { id }) })
+                .background_spawn(async move {
+                    crate::attach::ask(&socket, &Request::TerminalCwd { id })
+                })
                 .await;
             if let Ok(Reply::Cwd(cwd)) = reply {
                 this.update(cx, |pane, cx| {
