@@ -9,6 +9,7 @@
     "toolslast",
     "openimages",
     "openworktree",
+    "openmodel",
     "pushreminder",
     "turndiff",
     "filemedia",
@@ -16,12 +17,14 @@
   ],
   "fields": {
     "AgentChoice": [
+      "default_model",
       "id",
       "images",
       "installed",
       "last",
       "last_message",
       "message",
+      "models",
       "name"
     ],
     "AgentChoices": [
@@ -193,6 +196,13 @@
       "text",
       "tools"
     ],
+    "ModelChoice": [
+      "detail",
+      "efforts",
+      "key",
+      "label",
+      "older"
+    ],
     "Other": [
       "agent",
       "agent_name",
@@ -347,6 +357,7 @@
     "toolslast",
     "openimages",
     "openworktree",
+    "openmodel",
     "file",
     "filemedia",
     "transcribe",
@@ -421,30 +432,47 @@
     "agent_choices": {
       "agents": [
         {
+          "default_model": "gpt-6.2-sol",
           "id": "codex",
           "images": true,
           "installed": true,
           "last": true,
           "last_message": true,
           "message": true,
+          "models": [
+            {
+              "detail": "Fast, go-to model",
+              "efforts": [
+                "low",
+                "high"
+              ],
+              "key": "gpt-6.2-sol",
+              "label": "GPT-6.2-Sol",
+              "older": false
+            }
+          ],
           "name": "Codex"
         },
         {
+          "default_model": null,
           "id": "grok",
           "images": false,
           "installed": false,
           "last": true,
           "last_message": false,
           "message": true,
+          "models": [],
           "name": "Grok Build"
         },
         {
+          "default_model": null,
           "id": "kimi",
           "images": false,
           "installed": null,
           "last": true,
           "last_message": false,
           "message": false,
+          "models": [],
           "name": "Kimi Code"
         }
       ],
@@ -713,6 +741,7 @@
         "toolslast",
         "openimages",
         "openworktree",
+        "openmodel",
         "file",
         "filemedia",
         "transcribe",

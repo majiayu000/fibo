@@ -165,7 +165,7 @@ fn render(template: &str, id: Option<&str>) -> String {
 }
 
 /// Quoted only when the shell would read it differently: flags stay legible.
-fn shell_word(value: &str) -> String {
+pub fn shell_word(value: &str) -> String {
     let plain = !value.is_empty()
         && value
             .chars()

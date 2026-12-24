@@ -218,6 +218,20 @@ export type AgentChoice = {
   images: boolean;
   last: boolean;
   last_message: boolean;
+  /** What `open` can start it with (`openmodel`), in the CLI's order; none when the computer cannot tell. */
+  models?: ModelChoice[];
+  /** What it starts with when none is picked: a `key` in `models`, or as its settings write another. */
+  default_model?: string | null;
+};
+
+export type ModelChoice = {
+  key: string;
+  label: string;
+  detail: string;
+  /** What `open` takes as `effort` with it. */
+  efforts: string[];
+  /** The CLI keeps it behind 「More models」. */
+  older: boolean;
 };
 
 /** A todo you have not closed. Hosts before 11-08 send the first four fields only, and only

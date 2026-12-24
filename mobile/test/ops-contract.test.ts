@@ -170,6 +170,7 @@ describe('ops_v1.json cross-language contract', () => {
       ['Tools', chatFile, 'Tools'],
       ['AgentChoices', typesFile, 'AgentChoices'],
       ['AgentChoice', typesFile, 'AgentChoice'],
+      ['ModelChoice', typesFile, 'ModelChoice'],
       ['Handover', typesFile, 'Handover'],
       ['HandoverAgent', typesFile, 'HandoverAgent'],
       ['Found', typesFile, 'Found'],

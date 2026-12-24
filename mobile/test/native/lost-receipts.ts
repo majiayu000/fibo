@@ -16,7 +16,7 @@ mock.module('react', () => ({
 mock.module('react-native', () => rn({ View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView', StyleSheet: { create: (s: unknown) => s } }));
 mock.module('expo-router', () => ({ router: { replace: () => undefined, back: () => undefined, push: () => undefined }, useFocusEffect: (run: () => unknown) => run() }));
 mock.module('../../src/actions', () => ({ confirm: async () => false, oops: () => undefined }));
-for (const [file, name] of [['composer', 'Composer'], ['agentsheet', 'AgentSheet'], ['icons', 'Icon'], ['keyboard', 'KeyboardSafe'], ['spacefield', 'SpaceField']]) {
+for (const [file, name] of [['composer', 'Composer'], ['startsheet', 'StartSheet'], ['icons', 'Icon'], ['keyboard', 'KeyboardSafe'], ['spacefield', 'SpaceField']]) {
   mock.module(`../../src/ui/${file}`, () => ({ [name]: name }));
 }
 mock.module('../../src/ui/kit', () => ({ mono: {}, Label: 'Label', Nav: 'Nav', Notice: 'Notice', Switch: 'Switch' }));
@@ -37,9 +37,10 @@ mock.module('../../src/remote/hub', () => ({
     return answer();
   },
 }));
+const luna = { key: 'luna', label: 'Luna', detail: '', efforts: ['low', 'high'], older: false };
 const one = { installed: true, message: true, images: true, last: true, last_message: true };
 mock.module('../../src/remote/useAgentChoices', () => ({
-  useAgentChoices: () => ({ failed: false, choices: { default: 'claude', agents: [{ ...one, id: 'claude', name: 'Claude' }, { ...one, id: 'codex', name: 'Codex' }] } }),
+  useAgentChoices: () => ({ failed: false, choices: { default: 'claude', agents: [{ ...one, id: 'claude', name: 'Claude', models: [luna], default_model: 'other' }, { ...one, id: 'codex', name: 'Codex' }] } }),
 }));
 
 type Node = { type?: unknown; props?: Record<string, unknown> };
@@ -68,4 +69,8 @@ const resume = { resume: { id: 'old', title: 'Old', updated: 1 } };
 const resumed = [await tap('', resume, []), await tap('', resume, [])];
 answer = () => { throw new Error('no such folder'); };
 const refused = [await tap('again', { resume: undefined }), await tap('again', { resume: undefined })];
-console.log(JSON.stringify({ ids, uploads: after1, resumed, refused }));
+answer = () => { throw new UnknownWrite('lost'); };
+machine.ops.push('openmodel');
+const model = { model: 'luna', effort: 'low' };
+const models = [await tap('think'), await tap('think', model), await tap('think', model), await tap('think', { ...model, effort: 'high' })];
+console.log(JSON.stringify({ ids, uploads: after1, resumed, refused, models }));

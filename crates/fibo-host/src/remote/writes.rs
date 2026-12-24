@@ -161,6 +161,7 @@ pub(super) fn open(
         Some(s) => Some(w.resume_command(s)),
         None => agent.map(|a| a.command()),
     };
+    let command = with_model(request, command, runtime, session.is_some())?;
     let pictures = super::images::wanted(socket, request)?;
     let (argv, agent_start) = match command {
         Some(c) => {
@@ -319,6 +320,25 @@ pub(super) fn open(
     Ok(json!({ "terminal": terminal, "tab": placed.id, "space": placed.space }))
 }
 
+/// `command` with the `model` and `effort` the phone picked for a new conversation.
+fn with_model(
+    request: &Value,
+    command: Option<String>,
+    agent: Option<Agent>,
+    resuming: bool,
+) -> io::Result<Option<String>> {
+    let arg = |key: &str| request[key].as_str().filter(|s| !s.is_empty());
+    let (model, effort) = (arg("model"), arg("effort"));
+    if model.is_none() && effort.is_none() {
+        return Ok(command);
+    }
+    let (Some(command), Some(agent), false) = (command, agent, resuming) else {
+        return Err(io::Error::other(t!("只有用 Agent 开新会话时能选模型")));
+    };
+    let flags = fibo_host::agent_model_flags(&control::agent_label(agent), model, effort)?;
+    Ok(Some(command + &flags))
+}
+
 fn open_rpc(socket: &Path, request: &Request) -> io::Result<Reply> {
     if !matches!(request, Request::RemoteOpenWorktree { .. }) {
         return rpc(socket, request);
@@ -361,6 +381,13 @@ fn open_fingerprint(request: &Value) -> String {
             .as_array_mut()
             .expect("literal array")
             .push(json!(true));
+    }
+    // Likewise: only an open that names one says so.
+    if arg("model").is_some() || arg("effort").is_some() {
+        input
+            .as_array_mut()
+            .expect("literal array")
+            .push(json!({ "model": arg("model"), "effort": arg("effort") }));
     }
     format!("{:x}", Sha256::digest(input.to_string()))
 }

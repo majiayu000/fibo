@@ -126,6 +126,29 @@ pub struct AgentChoice {
     pub last: bool,
     /// Picking one back up can carry a message.
     pub last_message: bool,
+    /// What `open` can start it with (`openmodel`), in the CLI's own order; empty when the
+    /// machine cannot tell, and then it starts with its own default.
+    #[serde(default)]
+    pub models: Vec<ModelChoice>,
+    /// What it starts with when none is named: a `key` in `models`, or as its settings write
+    /// one that is not there.
+    #[serde(default)]
+    pub default_model: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelChoice {
+    /// As `open` takes it.
+    pub key: String,
+    pub label: String,
+    #[serde(default)]
+    pub detail: String,
+    /// What `open` takes as `effort` with it.
+    #[serde(default)]
+    pub efforts: Vec<String>,
+    /// The CLI's menu keeps it behind 「More models」.
+    #[serde(default)]
+    pub older: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

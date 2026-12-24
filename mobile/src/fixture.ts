@@ -59,7 +59,41 @@ const PROMO_SPACES: Record<string, { id: string; name: string; cwd: string }[]> 
   ],
 };
 
-const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'approvalscope', 'agentcontrol', 'ask', 'trust', 'update', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome', 'spacequiet', 'continueafter', 'passon', 'passonstart', 'search', 'turndiff', 'file', 'filemedia', 'toolcalls', 'senddraft'];
+const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const model = (key: string, label: string, detail = '', efforts = LEVELS, older = false) => ({ key, label, detail, efforts, older });
+const agent = (id: string, name: string, o: Record<string, unknown> = {}) => ({ id, name, installed: true, message: true, images: false, last: true, last_message: true, models: [], default_model: null, ...o });
+/** As this many models come from the real CLIs (2026-12-24). */
+const AGENTS = {
+  default: 'claude',
+  agents: [
+    agent('codex', 'Codex', {
+      images: true,
+      default_model: 'gpt-6.3-astra',
+      models: [
+        model('gpt-6.3-astra', 'GPT-6.3-Astra', 'Our most capable and intuitive model.', [...LEVELS, 'ultra', 'persistent']),
+        model('gpt-6.2-sol', 'GPT-6.2-Sol', 'Fast, go-to model for coding and everyday work.', [...LEVELS, 'ultra']),
+        model('gpt-6-luna', 'GPT-6-Luna', 'Fast and affordable model for easier tasks.'),
+      ],
+    }),
+    agent('claude', 'Claude Code', {
+      images: true,
+      default_model: 'claude-opus-5-6',
+      models: [
+        model('claude-opus-5-6', 'Opus 5.6', 'For complex work and everyday tasks'),
+        model('claude-fable-5-2', 'Fable 5.2', 'For your toughest challenges'),
+        model('claude-sonnet-5-6', 'Sonnet 5.6', 'Most efficient for simpler tasks'),
+        model('claude-haiku-5-5', 'Haiku 5.5', 'Fastest for quick answers'),
+        ...['Opus 5.5', 'Sonnet 5.5', 'Fable 5.1', 'Opus 5', 'Sonnet 5'].map((l) => model(`claude-${l.toLowerCase().replace(/[ .]/g, '-')}`, l, '', LEVELS, true)),
+        model('claude-haiku-4-5-20251001', 'Haiku 4.5', '', [], true),
+      ],
+    }),
+    agent('grok', 'Grok Build'),
+    agent('kimi', 'Kimi Code', { message: false }),
+    agent('droid', 'Factory Droid', { installed: false }),
+  ],
+};
+
+const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'approvalscope', 'agentcontrol', 'ask', 'trust', 'update', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome', 'spacequiet', 'continueafter', 'passon', 'passonstart', 'search', 'turndiff', 'file', 'filemedia', 'toolcalls', 'senddraft', 'agents', 'openmodel', 'lastsession', 'image', 'openimages'];
 
 const card = (o: Record<string, unknown>) => ({
   space: 's-mooring',
@@ -353,6 +387,8 @@ function remote(machine: string) {
         return { calls: [{ id: 'c1', name: 'Edit', kind: 'edit', label: 'src/ui/kit.tsx', at: now() - 3800, failed: false }], tools: { files: [{ path: 'src/ui/kit.tsx', added: 3, removed: 1 }], calls: 1 } };
       case 'dirs':
         return dirs(f);
+      case 'agents':
+        return AGENTS;
       case 'quota':
         return quota();
       case 'passon':

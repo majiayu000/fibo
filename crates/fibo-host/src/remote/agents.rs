@@ -28,6 +28,7 @@ pub(super) fn agents(socket: &Path) -> io::Result<Value> {
 fn choice(agent: Agent, found: Option<&[String]>) -> rp::AgentChoice {
     let id = crate::control::agent_label(agent);
     let takes = fibo_host::agent_takes(&id);
+    let models = fibo_host::agent_models(&id);
     rp::AgentChoice {
         installed: found.map(|names| names.iter().any(|n| n == agent.executable())),
         name: agent.name().to_owned(),
@@ -37,6 +38,16 @@ fn choice(agent: Agent, found: Option<&[String]>) -> rp::AgentChoice {
         last: (agent.spec())
             .is_some_and(|s| s.file.is_none() || s.transcripts.is_some() || s.source.is_some()),
         last_message: takes.message_resuming,
+        models: (models.list.into_iter())
+            .map(|m| rp::ModelChoice {
+                key: m.key,
+                label: m.label,
+                detail: m.detail,
+                efforts: m.efforts,
+                older: m.older,
+            })
+            .collect(),
+        default_model: models.default,
         id,
     }
 }

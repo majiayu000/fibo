@@ -6,7 +6,7 @@ const run = (file: string) => JSON.parse(execFileSync(process.execPath, [new URL
 }));
 
 test('an open whose answer was lost keeps its request until something in the form changes', () => {
-  const { ids, uploads, resumed, refused } = run('lost-receipts.ts');
+  const { ids, uploads, resumed, refused, models } = run('lost-receipts.ts');
   const [first, again, changed, other, after] = ids;
   expect(first).toBeTruthy();
   // The same form: the same request, and its pictures are not uploaded twice.
@@ -19,6 +19,10 @@ test('an open whose answer was lost keeps its request until something in the for
   expect(resumed[1]).toBe(resumed[0]);
   // The computer said no: the next try is a new request, or it would only hear the same no.
   expect(refused[1]).not.toBe(refused[0]);
+  // So do another model and another level.
+  const [usual, luna, lunaAgain, harder] = models;
+  expect(lunaAgain).toBe(luna);
+  expect(new Set([usual, luna, harder]).size).toBe(3);
 });
 
 test('a todo with nothing open asks which Agent, and tapping again starts it once', () => {

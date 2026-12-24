@@ -195,6 +195,8 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
             images: vec!["/tmp/img.png".into()],
             resume: None,
             worktree: true,
+            model: None,
+            effort: None,
             request: Some("req".into()),
         },
         Op::End {

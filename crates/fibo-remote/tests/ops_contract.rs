@@ -8,8 +8,8 @@ use fibo_remote::{
     pass_on::{Handover, HandoverAgent},
     protocol::{
         AgentChoice, AgentChoices, Card, Chat, Diff, DiffFile, FileLines, FileRead, Hello, Launch,
-        LaunchState, List, Machine, Message, Other, OtherKind, Phase, Sent, Space, Speaker, Stop,
-        Tools, VERSION,
+        LaunchState, List, Machine, Message, ModelChoice, Other, OtherKind, Phase, Sent, Space,
+        Speaker, Stop, Tools, VERSION,
     },
     role::Role,
     search::{Found, Match},
@@ -269,6 +269,18 @@ fn sample_agent_choices() -> AgentChoices {
         images: own,
         last: true,
         last_message: own,
+        models: if own {
+            vec![ModelChoice {
+                key: "gpt-6.2-sol".into(),
+                label: "GPT-6.2-Sol".into(),
+                detail: "Fast, go-to model".into(),
+                efforts: vec!["low".into(), "high".into()],
+                older: false,
+            }]
+        } else {
+            vec![]
+        },
+        default_model: own.then(|| "gpt-6.2-sol".into()),
     };
     AgentChoices {
         agents: vec![
@@ -457,6 +469,7 @@ fn build_contract() -> Value {
         "Tools": keys_of(&chat_val["stops"][0]["tools"]),
         "AgentChoices": keys_of(&choices_val),
         "AgentChoice": keys_of(&choices_val["agents"][0]),
+        "ModelChoice": keys_of(&choices_val["agents"][0]["models"][0]),
         "Handover": keys_of(&handover_val),
         "HandoverAgent": keys_of(&handover_val["agents"][0]),
         "Found": keys_of(&found_val),
