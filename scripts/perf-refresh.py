@@ -40,6 +40,13 @@ def usage(pid):
     return data.fields[29], data.fields[6]
 
 
+# macOS keeps large freed buffers resident and lets go of them when it likes: 13.5 MiB of the
+# 104 sampled here, gone in some runs of the very same tree (90.97 and 103.30 MiB in CI on
+# 2026-12-23) and still there in others. Without that cache a sample holds what the host uses.
+# Mapping them anew costs up to 2 M of the 27 M instructions a refresh took that day.
+NO_CACHE = {'MallocLargeCache': '0'}
+
+
 # The replacement must not take the terminals until stop() can find it. A
 # parent killed before the atomic state update closes the pipe without writing:
 # the waiting child exits. exec keeps the recorded PID and process group.
@@ -62,7 +69,7 @@ def takeover(root, bindir):
             host = subprocess.Popen(
                 [sys.executable, '-I', '-S', '-c', AWAIT_OWNER, str(bindir / 'fibo'),
                  'serve', '--runtime', str(root / 'runtime'), '--takeover'],
-                env=pf.host_environment(root / 'home'), stdin=subprocess.PIPE,
+                env={**pf.host_environment(root / 'home'), **NO_CACHE}, stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL, stderr=log, start_new_session=True,
             )
         # Keep the inherited PTYs and record the replacement before waiting on it.

@@ -132,6 +132,17 @@ fn four_agents_write_for_thirty_seconds_without_repeated_process_probes() {
         (load[0] / cores).ceil().clamp(1., 3.) as u64
     };
     let window = 30 * scale;
+    // Neither host owes its daily copy, made 90 s after start: a stretched window would hold it,
+    // 65 M instructions of an idle host that has nothing else to do.
+    for host in [&h, &control] {
+        let dir = host.root.join(fibo_core::backup::DIR);
+        fs::create_dir_all(&dir).unwrap();
+        let today = fibo_core::backup::Backup {
+            at: jiff::Timestamp::now(),
+            kind: fibo_core::backup::Kind::Daily,
+        };
+        fs::write(dir.join(today.name()), "").unwrap();
+    }
     let logs = h.root.join("logs/codex");
     fs::create_dir_all(&logs).unwrap();
     let cli = h.root.join("codex");
