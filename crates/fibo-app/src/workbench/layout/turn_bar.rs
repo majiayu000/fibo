@@ -36,7 +36,7 @@ fn read_branches(socket: Option<&Path>, dirs: &[String], upstream: &[bool]) -> V
             Vec::new()
         },
     };
-    match rpc(socket, &ask) {
+    match crate::attach::ask(socket, &ask) {
         Ok(Reply::GitBranchStatus(read)) => read,
         Ok(Reply::GitBranches(read)) => read
             .into_iter()
@@ -537,6 +537,46 @@ mod tests {
             ]
         );
         worker.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// 12-24: with the refreshes on a kept link, this was the one still opening a relay
+    /// session every ten seconds.
+    #[test]
+    fn another_machine_is_asked_for_its_branches_on_one_link() {
+        use fibo_core::protocol::*;
+        let dir = std::env::temp_dir().join(format!("fb-kept-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("workbench.sock");
+        let _ = std::fs::remove_file(&path);
+        let listener = fibo_platform::local::Listener::bind(&path).unwrap();
+        std::thread::spawn(move || {
+            // One link only: a second one is never greeted.
+            let mut s = listener.accept().unwrap();
+            assert!(matches!(receive(&mut s).unwrap(), Request::Hello { .. }));
+            let hello = Reply::Hello {
+                major: MAJOR,
+                instance: "remote".into(),
+                build: Default::default(),
+            };
+            send(&mut s, CONTROL, &hello).unwrap();
+            while let Ok(Request::GitBranches { .. }) = receive(&mut s) {
+                send(
+                    &mut s,
+                    CONTROL,
+                    &Reply::GitBranches(vec![Some("there".into())]),
+                )
+                .unwrap();
+            }
+        });
+        let dirs = ["/there".to_owned()];
+        crate::attach::as_far(&path, || {
+            for n in 0..3 {
+                let read = super::read_branches(Some(&path), &dirs, &[false]);
+                assert_eq!(read.len(), 1, "ask {n}");
+                assert_eq!(read[0].name.as_deref(), Some("there"));
+            }
+        });
         std::fs::remove_dir_all(dir).unwrap();
     }
 

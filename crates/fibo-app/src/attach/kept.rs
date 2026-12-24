@@ -30,11 +30,22 @@ pub fn ask(socket: &Path, request: &Request) -> io::Result<Reply> {
     }
 }
 
+/// Runs `with` while `socket` counts as another machine's.
+#[cfg(test)]
+pub fn as_far<T>(socket: &Path, with: impl FnOnce() -> T) -> T {
+    use super::{FORWARDS, Forward};
+    let spec = crate::machines::Spec::new("far".into());
+    let forward = std::sync::Arc::new(Forward::new(spec, socket.to_owned(), false));
+    FORWARDS.lock().unwrap().push(forward.clone());
+    let out = with();
+    let mut forwards = FORWARDS.lock().unwrap();
+    forwards.retain(|f| !std::sync::Arc::ptr_eq(f, &forward));
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::{FORWARDS, Forward};
     use crate::host::{brief::Understood, feed::Feed};
-    use crate::machines::Spec;
     use fibo_core::protocol::{CONTROL, MAJOR, Reply, Request, receive, send};
     use fibo_platform::local::Listener;
     use std::path::PathBuf;
@@ -89,13 +100,7 @@ mod tests {
     #[test]
     fn following_another_machine_keeps_one_link_and_this_one_is_asked_as_before() {
         let (far, opened) = host("far");
-        let forward = Arc::new(Forward::new(Spec::new("kept".into()), far.clone(), false));
-        FORWARDS.lock().unwrap().push(forward.clone());
-        follow(&far);
-        FORWARDS
-            .lock()
-            .unwrap()
-            .retain(|f| !Arc::ptr_eq(f, &forward));
+        super::as_far(&far, || follow(&far));
         assert_eq!(opened.load(SeqCst), 1);
 
         let (here, opened) = host("here");
