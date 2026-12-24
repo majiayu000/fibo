@@ -8,6 +8,7 @@ mod outcome_turns;
 pub(crate) mod reclaim;
 mod requests;
 mod scheduled;
+mod settled_pins;
 mod starts;
 mod startup;
 mod trim;

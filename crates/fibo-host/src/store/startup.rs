@@ -1,6 +1,7 @@
 //! Open, validate and stage the workspace before the host starts serving.
 use super::{
-    db_error, keep_awake, outcome_turns, requests, scheduled, starts, Store, SCHEMA_VERSION,
+    db_error, keep_awake, outcome_turns, requests, scheduled, settled_pins, starts, Store,
+    SCHEMA_VERSION,
 };
 use fibo_core::model::{ProcessState, Workspace};
 use rusqlite::{Connection, OpenFlags};
@@ -146,6 +147,9 @@ impl Store {
         let before = workspace.clone();
         // Names pinned on tabs before a name had one owner move onto their conversation.
         workspace.adopt_tab_names();
+        if settled_pins::due(&self.0)? {
+            workspace.unpin_settled();
+        }
         for terminal in &mut workspace.terminals {
             if !kept.contains(&terminal.id)
                 && matches!(
