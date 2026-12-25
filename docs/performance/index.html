@@ -63,8 +63,8 @@
 <p>测试工作区：2000 个会话、8 个空间、60 个终端都绑了会话、侧栏约 45 行（<code>scripts/perf-fixture.py</code>，接近长期使用的真实安装）。单位是每帧退休指令数。</p>
 <table>
   <tr><th>帧</th><th>11-03 前</th><th>现在</th><th>说明</th></tr>
-  <tr><td>终端输出帧（只有窗格变了）</td><td>7430 万</td><td><b>约 630–700 万</b></td><td>最常见的帧：Agent 输出时每帧都是它</td></tr>
-  <tr><td>整窗重画（强制刷新）</td><td>约 7500 万</td><td>约 5730 万（11-16 前 1.07 亿）</td><td>侧栏每次重画都是它：工作区每变一次（真实使用约每秒 1.4 次），有轮次在跑时计时每秒再补画一次。11-16 实测真实窗口侧栏占主线程约一半</td></tr>
+  <tr><td>终端输出帧（只有窗格变了）</td><td>7430 万</td><td><b>约 415 万</b>（12-25；11-20 前后 450 万）</td><td>最常见的帧：Agent 输出时每帧都是它</td></tr>
+  <tr><td>整窗重画（强制刷新）</td><td>约 7500 万</td><td>约 3060 万（12-25；11-16 前 1.07 亿，11-20 后 4130 万）</td><td>侧栏每次重画都是它：工作区每变一次（真实使用约每秒 1.4 次），有轮次在跑时计时每秒再补画一次。11-16 实测真实窗口侧栏占主线程约一半</td></tr>
   <tr><td>真实窗口 CPU（Agent 输出时）</td><td>14–32%</td><td>采样 0–10%</td><td>各时段输出量不同，只作粗对比</td></tr>
 </table>
 <p class="muted">后台：<code>four_agents</code> 用例每行日志约 65 万条指令（预算 100 万）；40 个空闲终端 &lt;0.5% CPU、零磁盘读写。</p>
@@ -120,6 +120,9 @@
 <div class="card rule"><b>R9 每行都有的元素，少套靠内容撑开的容器；高度已知就写死。</b>taffy 为了算一个靠内容撑开的容器有多大，要把里面的东西量好几遍，嵌套一层乘一次。侧栏「今天」50 行时，一行曾要约 1.6 M 指令：单行的行少一层纵向容器、行高给定为 <code>ONE_LINE_ROW</code>，整窗重画 105 M → 57 M（<code>sidebar_flat.rs</code> 的 <code>flat_row</code>）。改了行的结构，要用 <code>visual-check.py shots</code> 比对像素。</div>
 <div class="card rule"><b>R10 对全部会话的过滤，先判便宜的条件；循环里要查的表先收成集合。</b>「属于哪个空间」要比路径，「开着没有」大多立刻是否；<code>&amp;&amp;</code> 换顺序结果不变。先不管的空间曾每次重画都把每个会话和整张 <code>lost_agents</code> 逐个比字符串，3 个先不管的空间时整窗重画 238 M，改后 61 M。</div>
 
+<div class="card rule"><b>R11 会变长的一组行，看得见才建。</b>侧栏里没有第二行的行用 <code>sidebar_recent/one_line_row.rs</code> 的 <code>one_line_row</code>：先占住位置，算出本帧滚到哪以后只建露出来的。以后往哪一组里加行（或让更多会话算进某一组），先看那一组是不是这样建的。看不见的行要不要留给键盘，用 <code>OutOfSight</code> 说清楚：要你处理的留（<code>Keys</code>），历史不留（<code>Place</code>）。</div>
+<div class="card rule"><b>R12 后台每次提交都跑的东西，只拿它要看的那几行。</b>每来一行日志就提交一次，<code>snapshot()</code> 会把发给窗口的全部会话复制一份。只看终端里当前会话的（状态日志）用 <code>current_snapshot()</code>。对每个会话各查一次库的循环，外面套一个读事务，查询里不要 <code>ORDER BY … LIMIT</code>：它每次新建再丢掉一张临时表，结果本来就少时在 Rust 里截断。</div>
+
 <div class="card rule"><b>R8 一小块要连续动时，不要让整页跟着重排。</b><code>request_animation_frame</code> 通知的是当前视图和它所有祖先，整页会每帧重新排版。把动的部分放进单独的小视图画在上层，播放期间让页面当缓存视图（<code>workbench/complete/stage.rs</code> 的 <code>Player</code>，<code>settings/overlay.rs</code>）。动画卡片这样从每帧 79 M 降到 12 M。</div>
 
 <h2 id="gate">5. 性能门禁</h2>
@@ -145,6 +148,7 @@
   <tr><td>Agent 输出滚过一行，再画一帧不变的（<code>frames-scroll</code>，单独一个工作区）</td><td>指令数超基线 15%；或交给 CoreText 的段不在 1–40 之间（按次数数，虚拟机上也拦）</td><td>终端排字缓存只按行号找：滚一行整屏中文重新排字（坏版本每行 774 段、419 M）；0 段说明没滚动，量的是静止画面</td></tr>
   <tr><td>面板自己重画，5000 个文件（<code>frames-changesdraw</code>）</td><td>指令数超基线 15%</td><td>开销随文件数涨，比如每次重画都复制全部文件（第一版在 5000 个文件各 2000 行时是 390 ms）</td></tr>
 <tr><td>终端输出时开着看改动，5000 个文件（<code>frames-changes</code>）</td><td>指令数超基线 15%，或面板被重画</td><td>面板不是缓存视图。坏版本（去掉缓存）300 帧全部重画，6.4 M → 14.2 M；正常 6.8 M → 8.2 M</td></tr>
+<tr><td>侧栏看不见的行（<code>history-check</code>），历史和「要你处理」各查一遍</td><td>没有跳过任何行；滚到顶、中、底时画面或行的位置和全部建出来时不同；Tab 漏掉一行「要你处理」或顺序变了；停在看不见的行上按回车没打开它（虚拟机上也拦）</td><td>违反 R11；为了省而让键盘到不了</td></tr>
 <tr><td>终端输出时侧栏保留上次绘制</td><td>侧栏重画了</td><td>违反 R1</td></tr>
 <tr><td>终端回滚后的安静期</td><td>没有悬浮问题时，滚动停止后仍唤醒终端视图</td><td>滚动时积攒的定时器在动作结束后继续触发绘制</td></tr>
 <tr><td>终端输出时标签栏不重画（<code>frames-pane</code> 第一帧之后的 299 帧）</td><td>标签栏画了任何一次</td><td>违反 R1</td></tr>
@@ -194,6 +198,10 @@
   <tr><td>2026-11-19 插件卡片定高</td><td>第一次打开插件页约 405 M（本机 35 ms，负载高时 80 ms），分段量：读目录和展示文件约 8 M；排版约 180 M，其中卡片网格按内容定行高、把每张卡片连同文字量好几遍约 55 M；绘制约 150 M，几乎都是第一次见的中文字形栅格化（去掉卡片文字少 54 M），图片在后台线程解码。字形和第一次排字是 GPUI 的冷开销，改不了</td><td>卡片高度按它叠的几块（动画台、主题条、文字区）算好写死（R9），名字行按有没有按钮取按钮高或一行字高，同一行取最高的那张，网格不再为定行高量卡片</td><td>第一次打开 403–407 M → 345–349 M（−14%）；<code>frames-cardrest</code> 78 M → 37.5 M；页面像素不变（未装、整行已安装、全装主题、动画混装四种截图逐字节相同）。门禁加 <code>settings-plugins-first-frame</code>，同一版本各次差 1% 内，读目录只占约 2%，冷文件推不动它</td></tr>
   <tr><td>2026-11-20 排字缓存跟随滚动</td><td>视口移一行后，排好的相同文字仍要逐段从内容表重新匹配。</td><td>按视口的行差先对齐缓存，复用前仍核对文字和样式。</td><td><code>frames-scroll</code> 两轮从 43.29–43.30 M 降到 40.74–40.75 M，送 CoreText 的段数维持 18，六张原生历史视图像素一致。单字形简化绘制仅省约 0.6%，实验撤回。</td></tr>
   <tr><td>2026-11-20 多块区域共用 Metal pass</td><td>同步分屏更新出现三个互不相交的重绘区域，每块都重新加载和存回保留纹理。两种中文滚屏样本共 125 帧都只有一个区域。</td><td>不透明且没有矢量路径时，三到四个独立区域共用 encoder，按区域设置裁剪并依次清除和绘制。</td><td>同一原生诊断 App 的四轮交替对照约 10–11 帧每秒。同步分屏平均 GPU 耗时 0.374–0.434 → 0.237–0.286 ms/帧。独立画面校验与全量绘制一致。</td></tr>
+  <tr><td>2026-12-25 Tab 顺序按需排</td><td><code>ddc2e4d2</code>（#759）让侧栏每一行都能用 Tab 走到，<code>b08a12d9</code>（#833）让设置页的开关也能。复用的缓存视图每帧要把里面的停靠点重放一遍，GPUI 每放一个就插进一棵排好序的树：没重画的侧栏每帧也付约 1.2 M，比终端输出本身还贵</td><td>补丁 <code>gpui-lazy-tab-order</code>：重放时只记下来，按 Tab 时才排</td><td>终端帧 5.31 → 4.15 M；主题、设置页、卡片帧同降。旧新两版随机 4000 帧、56.7 万个答案逐个相同</td></tr>
+  <tr><td>2026-12-25 「要你处理」看得见才建</td><td><code>eb2deffd</code>（#876，按 Esc 打断的一轮算「要你处理」，用户定的）让夹具里约 40 行从历史挪到「要你处理」。历史从 #473 起只建露出来的行，「要你处理」每行都建</td><td>两组共用 <code>one_line_row</code>（R11）；「要你处理」的看不见的行留一个空壳给键盘</td><td>整窗 48.8 → 30.6 M，窄栏 52.0 → 30.6 M</td></tr>
+  <tr><td>2026-12-25 状态日志不要整份快照</td><td><code>c832b95b</code>（#915）的状态日志每次提交都做一份完整的 <code>snapshot()</code>，只为看终端里那几十个会话</td><td><code>current_snapshot()</code>（R12）</td><td>后台刷新 28.2 → 26.0 M</td></tr>
+  <tr><td>2026-12-25 子代理日志的 <code>LIMIT</code></td><td><code>5f0c4cfa</code>（#871）给 <code>child_logs</code> 加了 <code>LIMIT</code>。这条查询每来一行日志就对每个父会话跑一次；带 <code>LIMIT</code> 的 <code>ORDER BY</code>，SQLite 用的不是内存排序，是每次新建再丢掉一张临时表（<code>EXPLAIN</code> 里的 <code>OpenEphemeral</code>）</td><td>SQL 里不写 <code>LIMIT</code>，取到够数就停；所有父会话共用一个读事务；关联时不再复制卡片</td><td>后台刷新 26.0 → 22.6 M。其中约 2.0 M 是 <code>57bf9c72</code> 换了量法（<code>MallocLargeCache=0</code>），同一个程序旧量法读 23.4、新量法读 25.4</td></tr>
 </table>
 
 <h2 id="pitfalls">8. 踩过的坑</h2>
@@ -233,7 +241,7 @@
   <li><span class="tag">未确认根因</span> <code>pty::env_tests::a_spawned_shell_does_not_see_the_hosts_launcher_state</code> 在 CI 上偶尔读到空输出；430820d 改成遇到任何读错误都继续读到期限，并在失败时打印退出状态和读错误，之后 CI 通过。再失败时看那行诊断。</li>
   <li><span class="tag">下一步</span> 11-17 换上 7c3ec48 后后台剩下的：每次请求复制整份快照（<code>Host::snapshot</code>，约 1 s/10 s）、后台进程扫描查 TCP 端口（<code>background_shells::look</code>，约 1.4 s/10 s）。换包后 4 分钟、负载 350 时后台量到 50%，是重启后的补索引加 20 个在跑，没有干净的对照数。</li>
   <li><span class="tag">下一步</span> <code>status::of</code> 每次都按 id 顺着扫全部终端找它的终端（<code>live_terminal</code>），真实窗口每 10 秒 146 ms，大半是字符串比较；要么在 <code>FrameFacts</code> 里每秒算好状态，要么给终端建索引（core 里一处改）。11-17：标题行「下一个要你的」每帧对每个要你处理的会话各算一次（采样 41/8980），已收进 <code>FrameFacts</code>；其余调用（<code>session_status</code>、桌面面板）还在。</li>
-  <li><span class="tag">未查</span> <code>settings-open</code> 在门禁里是 0.08 M，基线 0.06：11-17 纯 origin/main 同样 0.08，单独跑探针是 0.06，不是哪次改动带来的，基线没动。CI 读不到指令数，不拦这项。</li>
+  <li><span class="tag">已查</span> <code>settings-open</code> 基线 0.06（读数 0.064–0.073），<code>8808545c</code>（12-19）后打开设置要看一次 <code>host.log</code> 在不在，才知道「通用」页要不要「后台日志」按钮：一次 <code>stat</code> 约 0.02 M（3 µs 左右），偶尔再多 0.02 M，中位数在 0.088 和 0.108 之间跳；之前的两个版本 16 次热打开一次都没跳过。值得，12-25 把基线改到 0.10。取五次最小值不会跳，但 <code>f3fa4098</code> 否过，量法没动。</li>
   <li><span class="tag">已否定</span> 窗口同步改增量：真实后台（842 个会话、快照 4.34 MB）一次快照后台约 19 ms CPU、窗口解析约 6 ms；900 秒里 198 秒有变化，合约 0.6% 个核。放弃线是 1%。没量到高峰，假设每秒都变也才 2.6%；窗口主线程应用快照的开销没单独量。</li>
   <li><span class="tag">已改</span> 后台每批写库都 fsync，约占后台剩余 CPU 的 10%：原先主库因存的是用户操作（待办、完成状态）保留 <code>synchronous=FULL</code>；11-05 按 <code>docs/plan.md</code> 第 3 阶段改成 WAL + NORMAL，进程崩溃不丢，只有掉电或系统崩溃可能丢最后几笔（见 <code>docs/decisions/2026-11-05-workbench-db-synchronous-normal.md</code>）。写库挪出锁还没做。日志索引本来就是 NORMAL。</li>
   <li><span class="tag">没测</span> 后台指令数预算没做坏版本测试。</li>
