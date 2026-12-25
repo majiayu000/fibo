@@ -378,6 +378,11 @@ impl Outcome {
         }
     }
 
+    /// Done or given up: you have decided, and nothing waits for a time to come.
+    pub fn settled(&self) -> bool {
+        matches!(self, Self::Completed | Self::Abandoned)
+    }
+
     pub fn needs_review(&self, now: u64) -> bool {
         matches!(self, Self::Open) || matches!(self, Self::Deferred { until, .. } if *until <= now)
     }

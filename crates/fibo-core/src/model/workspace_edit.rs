@@ -167,7 +167,11 @@ impl Workspace {
                 at,
                 reason: reason.into(),
             });
+            let settled = outcome.settled();
             session.outcome = outcome;
+            if settled {
+                self.unpin_sessions(|s| s.id == id);
+            }
         }
         Ok(())
     }
@@ -391,6 +395,9 @@ impl Workspace {
                 }
                 if now != outcome {
                     self.outcome_versions.task_changed(&id);
+                    if outcome.settled() {
+                        self.unpin_sessions(|s| s.task.as_ref() == Some(&id));
+                    }
                 }
                 self.stamp_task_closed(&id, &outcome);
                 self.task_outcomes.insert(id, outcome);

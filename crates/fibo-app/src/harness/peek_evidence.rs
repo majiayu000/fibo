@@ -174,6 +174,26 @@ pub(super) fn start(
             assert_eq!(s.outcome, Outcome::Abandoned, "the menu's 放弃 did not give the session up");
             shot("5-abandoned.png", cx);
             eprintln!("abandon native PASS: the row menu's 放弃 gives the session up");
+            // Calling it done or giving it up takes it out of 置顶, in the host and here.
+            assert_eq!(w.pinned_terminals, Some(Vec::new()), "the host kept the pin of a session given up");
+            let mut gone = false;
+            for _ in 0..25 {
+                if handle.update(cx, |v, _, _| v.visual_pins()).unwrap().is_empty() { gone = true; break; }
+                wait(200).await;
+            }
+            assert!(gone, "the window kept the pin of a session given up");
+            eprintln!("settled pin native PASS: 放弃 takes the session out of 置顶");
+            // Pinned again on purpose it stays, until its terminal ends.
+            handle.update(cx, |v, _, a| v.visual_open_session_menu(&given, row, a)).unwrap();
+            wait(300).await;
+            let item = handle.update(cx, |v, _, _| v.visual_session_menu_point("置顶")).unwrap();
+            cx.update_window(handle.into(), |_, w, a| native_click(w, a, item, gpui::MouseButton::Left)).unwrap();
+            let mut kept = false;
+            for _ in 0..25 {
+                wait(200).await;
+                if workspace().pinned_terminals == Some(vec!["agent".to_owned()]) { kept = true; break; }
+            }
+            assert!(kept, "a session given up could not be pinned again");
             call(Request::Stop { id: "agent".into() });
             let mut gone = false;
             for _ in 0..50 {
