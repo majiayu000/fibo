@@ -381,7 +381,7 @@ fn cached_since_linear_merge_handles_updates_removals_and_additions() {
 }
 
 #[test]
-fn child_logs_applies_sql_limit_and_orders_newest_across_parents() {
+fn child_logs_keeps_the_newest_across_parents() {
     let f = Fixture::new();
     let index = f.index();
     let now = fibo_core::content::now() as i64;
@@ -434,4 +434,17 @@ fn child_logs_applies_sql_limit_and_orders_newest_across_parents() {
             "child-095.jsonl",
         ]
     );
+    // Its own read joins one already open.
+    let both = [(Agent::Codex, "p1".into()), (Agent::Codex, "p2".into())];
+    let open = index.db.unchecked_transaction().unwrap();
+    assert_eq!(index.child_logs(&both, 5).unwrap(), multi);
+    drop(open);
+    // Asked for every parent on every log line: it must not make a table to sort in.
+    let mut program = index.db.prepare(&format!("EXPLAIN {CHILD_LOGS}")).unwrap();
+    let steps: Vec<String> = (program.query_map(params!["p1", 0, "codex"], |r| r.get(1)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(steps.iter().any(|s| s == "SorterOpen"), "{steps:?}");
+    assert!(!steps.iter().any(|s| s == "OpenEphemeral"), "{steps:?}");
 }

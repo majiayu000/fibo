@@ -22,11 +22,16 @@ impl Host {
 
     /// Everything that watches what clients see (plugin hooks, `fibo events`, reports to a
     /// parent session, the host log's state history) looks at one snapshot, after a commit
-    /// or an overlay change. With none of them on, no snapshot is made.
+    /// or an overlay change. With none of them on, no snapshot is made. The log is on by
+    /// default and reads only what is current in a terminal, so alone it gets only that.
     pub(super) fn observe_snapshot(&mut self, hooked: bool) {
         let reporting = !self.report_back.is_empty();
         let logging = log::log_enabled!(target: "fibo_host::host::status_log", log::Level::Info);
-        if !(hooked || !self.event_subscribers.is_empty() || reporting || logging) {
+        if !(hooked || !self.event_subscribers.is_empty() || reporting) {
+            if logging {
+                let current = self.current_snapshot();
+                self.status_log.record(&current);
+            }
             return;
         }
         let after = self.snapshot();

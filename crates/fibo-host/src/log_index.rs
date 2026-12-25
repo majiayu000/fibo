@@ -93,6 +93,10 @@ pub struct Index {
     #[cfg(test)]
     pub(crate) on_phase1_read: Option<Phase1ReadHook>,
 }
+/// Most parents have no recent subagents. No `LIMIT`: with one, SQLite sorts in a temporary
+/// table it makes and drops each time (3 M of a refresh's 28 M instructions on 60 parents).
+const CHILD_LOGS: &str = "SELECT l.path,l.updated FROM subagent_links l JOIN log_files f ON f.path=l.path WHERE l.parent=?1 AND l.updated>=?2 AND f.runtime=?3 ORDER BY l.updated DESC";
+
 impl Index {
     pub fn open(root: &Path, roots: Vec<(Agent, PathBuf)>) -> io::Result<Self> {
         let index = Self::connect(root, roots)?;
@@ -588,41 +592,31 @@ impl Index {
     pub fn take_touched(&mut self) -> Vec<Transcript> {
         std::mem::take(&mut self.touched)
     }
-    /// Logs of recent subagents of these threads, newest first, at most `limit`.
+    /// Logs of recent subagents of these threads, newest first, at most `limit`. Asked for
+    /// every log line, once a parent, so one read holds them all: each query on its own opens
+    /// and closes a read of the database, which costs more than the lookup.
     pub fn child_logs(&self, parents: &[(Agent, String)], limit: usize) -> io::Result<Vec<String>> {
         if limit == 0 || parents.is_empty() {
             return Ok(Vec::new());
         }
         let since = fibo_core::content::now().saturating_sub(86400) as i64;
-        let sql_limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let mut q = self
-            .db
-            .prepare_cached(
-                "SELECT l.path,l.updated FROM subagent_links l JOIN log_files f ON f.path=l.path WHERE l.parent=?1 AND l.updated>=?2 AND f.runtime=?3 ORDER BY l.updated DESC LIMIT ?4",
-            )
+        let read = (self.db.is_autocommit())
+            .then(|| self.db.unchecked_transaction())
+            .transpose()
             .map_err(err)?;
-        if parents.len() == 1 {
-            let (runtime, parent) = &parents[0];
-            let rows = q
-                .query_map(
-                    params![parent, since, runtime.executable(), sql_limit],
-                    |r| r.get::<_, String>(0),
-                )
-                .map_err(err)?;
-            return rows.collect::<Result<Vec<_>, _>>().map_err(err);
-        }
+        let mut q = self.db.prepare_cached(CHILD_LOGS).map_err(err)?;
         let mut out: Vec<(i64, String)> = Vec::new();
         for (runtime, parent) in parents {
             let rows = q
-                .query_map(
-                    params![parent, since, runtime.executable(), sql_limit],
-                    |r| Ok((r.get::<_, i64>(1)?, r.get::<_, String>(0)?)),
-                )
+                .query_map(params![parent, since, runtime.executable()], |r| {
+                    Ok((r.get::<_, i64>(1)?, r.get::<_, String>(0)?))
+                })
                 .map_err(err)?;
-            for row in rows {
+            for row in rows.take(limit) {
                 out.push(row.map_err(err)?);
             }
         }
+        drop(read);
         out.sort_by_key(|(updated, _)| std::cmp::Reverse(*updated));
         out.truncate(limit);
         Ok(out.into_iter().map(|(_, path)| path).collect())
