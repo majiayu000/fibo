@@ -220,10 +220,7 @@ section>p{color:var(--muted);margin:0 0 28px;font-size:14px;line-height:1.6;max-
         <b style="font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">手机端键盘挡住输入框</b>
         <span style="font-size:12px;color:var(--f2)">mooring · mac1 · main</span>
       </div>
-      <div class="pill">
-        <a href="#t3diff" aria-label="改动"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M12 11v6M9 14h6"/></svg></a>
-        <button aria-label="终端最后几行"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg></button>
-      </div>
+      <button aria-label="标记完成" style="display:flex;align-items:center;gap:4px;height:36px;padding:0 12px;border:0;border-radius:18px;background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok);font:600 14px/1 inherit"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>完成</button>
     </div>
     <div style="flex:1;overflow:hidden;padding:14px 18px;display:flex;flex-direction:column;gap:10px;justify-content:flex-end">
       <div class="ub">安卓上键盘弹出来把输入框挡住了，看不到自己在打什么</div>
@@ -251,7 +248,7 @@ section>p{color:var(--muted);margin:0 0 28px;font-size:14px;line-height:1.6;max-
   </div>
   <div class="cap">
     <h3>会话 · 浅色</h3>
-    <p>Agent 的回复整宽显示，不放气泡；自己的消息用浅灰气泡。工具过程折成一行，点开看每条命令。输入框是一张大圆角卡片：附件、权限模式、模型都在里面；Agent 在跑的时候，右下角的发送键变成停止键。停止由后台先核对画面再中断 Agent，手机不直接发 Esc（见 docs/plan.md 第 2 阶段）。标题栏右侧的胶囊里是「改动」和「终端最后几行」。</p>
+    <p>Agent 的回复整宽显示，不放气泡；自己的消息用浅灰气泡。工具过程折成一行，点开看每条命令。输入框是一张大圆角卡片：附件、权限模式、模型都在里面；Agent 在跑的时候，右下角的发送键变成停止键。停止由后台先核对画面再中断 Agent，手机不直接发 Esc（见 docs/plan.md 第 2 阶段）。标题栏右侧是「完成」，点完原位变成「撤销」；在跑和等你批准时不出现。改动从回复上的「改了 N 个文件」进，终端最后几行在它等你回答或没能启动时从卡片上看。</p>
     <div class="api"><span class="have">现有：chat、send、keys</span><span class="need">新增：读当前权限模式和模型（从终端画面识别）、传图片</span></div>
   </div>
   </div>

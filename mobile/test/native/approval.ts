@@ -64,6 +64,9 @@ test('the visible completion action belongs to a writable review, never a live p
   const button = completion(machine, review);
   expect(button.accessibilityLabel).toBe('标记完成');
   expect(button.accessibilityRole).toBe('button');
+  // The capsule at the top right, not the bar across the screen it was: 36 pt drawn, 44 to the finger.
+  const look = (button.style as (s: { pressed: boolean }) => { minHeight: number })({ pressed: false });
+  expect([look.minHeight, button.hitSlop]).toEqual([36, 4]);
   const event = {} as Parameters<NonNullable<PressableProps['onPress']>>[0];
   await Promise.all([button.onPress!(event), button.onPress!(event)]);
   expect(sent).toHaveLength(1);

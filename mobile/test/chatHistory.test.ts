@@ -92,7 +92,6 @@ test('each opening of the terminal sheet starts with a fresh snapshot', () => {
   expect(second.id).toBe(2);
   expect(closed(second, 1)).toBe(second);
   const route = readFileSync(new URL('../src/app/chat.tsx', import.meta.url), 'utf8');
-  expect(route.includes('onTerminal={pane && term.open}')).toBe(true);
   expect(route.includes('onTerminal={term.open}')).toBe(true);
   expect(route).toMatch(/<TerminalSheet key=\{term\.id\} visible=\{term\.visible\}/);
 });
