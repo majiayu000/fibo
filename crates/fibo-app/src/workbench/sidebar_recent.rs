@@ -7,7 +7,8 @@ use super::sidebar_wasm::Closed;
 use super::*;
 use fibo_core::sidebar::Bucket;
 
-mod history_row;
+mod one_line_row;
+use one_line_row::OutOfSight;
 
 #[derive(Clone, Copy)]
 enum Item<'a> {
@@ -44,7 +45,7 @@ impl Workbench {
             out.push(match item {
                 Item::Here(l) => {
                     self.note_row(out.len(), &l);
-                    self.history_row(l, current, cx)
+                    self.one_line_row(l, current, OutOfSight::Place, cx)
                 }
                 Item::There(r) => self.machine_row(r, None, cx),
             });
@@ -163,7 +164,15 @@ impl Workbench {
                     recent_detail_in(&from.workspace, l.0, part, ask)
                 };
                 match item {
-                    Item::Here(l) => push(out, l, detail(self, &l), End::State),
+                    Item::Here(l) => match detail(self, &l) {
+                        // Every finished or cut-off turn sits here, and most are below the
+                        // window: as many rows as history has, so built the same way.
+                        None if part == "recent:need" => {
+                            self.note_row(out.len(), &l);
+                            out.push(self.one_line_row(l, current, OutOfSight::Keys, cx));
+                        }
+                        second => push(out, l, second, End::State),
+                    },
                     Item::There(r) => out.push(self.machine_row(r, detail(r.from, &r.l), cx)),
                 }
             }
@@ -267,7 +276,8 @@ mod tests {
         // Both kinds of row take their second line from it.
         let src = include_str!("sidebar_recent.rs");
         let body = &src[..src.find("#[cfg(test)]").unwrap()];
-        assert!(body.contains("Item::Here(l) => push(out, l, detail(self, &l), End::State)"));
+        assert!(body.contains("Item::Here(l) => match detail(self, &l) {"));
+        assert!(body.contains("second => push(out, l, second, End::State)"));
         assert!(body.contains("self.machine_row(r, detail(r.from, &r.l), cx)"));
     }
 }

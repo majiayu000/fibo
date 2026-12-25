@@ -4,14 +4,17 @@ use std::cell::Cell;
 thread_local! {
     static FULL: Cell<bool> = const { Cell::new(false) };
     static SKIPPED: Cell<usize> = const { Cell::new(0) };
+    static KEYS_ONLY: Cell<usize> = const { Cell::new(0) };
 }
 
 pub(in crate::workbench) fn full_history() -> bool {
     FULL.get()
 }
 
-pub(in crate::workbench) fn skipped_history() {
-    SKIPPED.set(SKIPPED.get() + 1);
+/// A row out of sight was left as its place, or with `keys` as what Tab and Return need.
+pub(in crate::workbench) fn skipped_row(keys: bool) {
+    let count = if keys { &KEYS_ONLY } else { &SKIPPED };
+    count.set(count.get() + 1);
 }
 
 impl Workbench {
@@ -60,10 +63,53 @@ impl Workbench {
     pub(crate) fn visual_full_history(full: bool) {
         FULL.set(full);
         SKIPPED.set(0);
+        KEYS_ONLY.set(0);
     }
 
-    pub(crate) fn visual_offscreen_history() -> usize {
-        SKIPPED.get()
+    /// Rows of history and of 要你处理 not built since `visual_full_history`.
+    pub(crate) fn visual_offscreen_rows() -> (usize, usize) {
+        (SKIPPED.get(), KEYS_ONLY.get())
+    }
+
+    /// Every conversation in a tab cut off mid-turn: 要你处理 with nothing to ask, as many
+    /// rows as the fixture has tabs' panes.
+    pub(crate) fn visual_need_rows(w: &mut Workspace) {
+        let ids: Vec<String> = (w.agent_sessions.iter())
+            .filter(|s| {
+                s.current
+                    && s.terminal
+                        .as_deref()
+                        .is_some_and(|t| w.terminal_tab(t).is_some())
+            })
+            .map(|s| s.id.clone())
+            .collect();
+        for id in ids {
+            let card = std::sync::Arc::make_mut(w.content.get_mut(&id).unwrap());
+            card.turn = fibo_core::content::Turn::Interrupted;
+            card.waiting.clear();
+            card.choices.clear();
+        }
+    }
+
+    /// Where Tab goes from the top of the sidebar, once round the window.
+    pub(crate) fn visual_tab_walk(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::FocusHandle> {
+        window.focus(&self.regions.sidebar, cx);
+        let mut walk: Vec<gpui::FocusHandle> = vec![];
+        loop {
+            window.focus_next(cx);
+            match window.focused(cx) {
+                Some(at) if !walk.contains(&at) => walk.push(at),
+                _ => return walk,
+            }
+        }
+    }
+
+    pub(crate) fn visual_in_front(&self, cx: &gpui::App) -> Option<String> {
+        self.in_front(cx)
     }
 
     pub(crate) fn visual_history_waiting(w: &mut Workspace, active: &str) {
