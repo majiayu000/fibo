@@ -7,7 +7,7 @@ import { tr } from '@/i18n';
 import { type Card, type HubState, type Machine, getMachine, supports } from '@/remote/hub';
 import { useHubSelector } from '@/remote/selectors';
 import { cardTitle } from '@/ui/format';
-import { foldLabel } from '@/ui/inbox';
+import { foldLabel, tapSpace } from '@/ui/inbox';
 import { SpaceDot } from '@/ui/icons';
 import { Group, Nav, Notice, Round } from '@/ui/kit';
 import { agentName } from '@/ui/status';
@@ -135,7 +135,7 @@ export default function Todos() {
                   key={c.space ?? ''}
                   accessibilityRole="button"
                   accessibilityState={{ selected: on }}
-                  onPress={() => setSpace(c.space)}
+                  onPress={() => setSpace(tapSpace(c.space, shelf.filter))}
                   style={[s.chip, { borderColor: on ? t.act : t.line, backgroundColor: on ? t.act : t.card }]}
                 >
                   <Text style={{ fontSize: 14, color: on ? t.onAct : t.text }}>{c.space ?? tr('全部')}</Text>
