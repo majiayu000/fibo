@@ -24,6 +24,7 @@ mock.module('../../src/ui/theme', () => ({ useTheme: () => ({}) }));
 const { SpaceChips } = await import('../../src/ui/spacechips');
 
 type Layout = { onLayout: (e: { nativeEvent: { layout: { x: number; width: number } } }) => void };
+type Tap = { props: { onPress: () => void } };
 type Row = Layout & {
   onScroll: (e: { nativeEvent: { contentOffset: { x: number } } }) => void;
   children: ReactElement<Layout>[];
@@ -44,7 +45,22 @@ function run(test: (view: ReturnType<typeof render>) => void, filter: string | n
   test(render(filter));
   return [...commands];
 }
+/** What each tap hands back, with `filter` the space shown. */
+function taps(filter: string | null, ...names: (string | null)[]) {
+  refs.length = slot = 0;
+  const picked: (string | null)[] = [];
+  const { props } = SpaceChips({ chips, filter, onPick: (space) => picked.push(space) }) as ReactElement<Row>;
+  for (const name of names) (props.children[chips.findIndex((c) => c.name === name)] as unknown as Tap).props.onPress();
+  return picked;
+}
 console.log(JSON.stringify({
+  pick: taps(null, 'H', null),
+  again: taps('H', 'H', 'A', null),
+  letGo: run((v) => {
+    v.resize(390); v.place(18, 80, 0); v.place(); v.scroll(718);
+    const free = render(null);
+    free.place(18, 80, 0); free.resize(360);
+  }),
   chipFirst: run((v) => { v.place(); v.resize(390); }),
   rowFirst: run((v) => { v.resize(390); v.place(); }),
   zeroFirst: run((v) => { v.resize(0); v.place(); v.resize(390); }),

@@ -1,8 +1,9 @@
 // One chip per space, 全部 first, to show one space alone: on the home screen and in search.
+// A second tap on the chosen one lets it go.
 import { type ComponentRef, useCallback, useEffect, useRef } from 'react';
 import { type LayoutChangeEvent, Pressable, ScrollView, StyleSheet, Text } from 'react-native';
 import { tr } from '../i18n';
-import { type Chip, revealX } from './inbox';
+import { type Chip, revealX, tapSpace } from './inbox';
 import { type Theme, useTheme } from './theme';
 
 function SpaceChip({ chip, on, t, onPress, onLayout }: { chip: Chip; on: boolean; t: Theme; onPress: () => void; onLayout: (e: LayoutChangeEvent) => void }) {
@@ -28,12 +29,13 @@ function SpaceChip({ chip, on, t, onPress, onLayout }: { chip: Chip; on: boolean
 export function SpaceChips({ chips, filter, onPick }: { chips: Chip[]; filter: string | null; onPick: (space: string | null) => void }) {
   const t = useTheme();
   // The chosen chip in sight: a space picked elsewhere, or one past the edge, read 「moori」 with
-  // the rest of its name and count off screen (2026-11-26 walk).
+  // the rest of its name and count off screen (2026-11-26 walk). Let go, the row stays put: 全部
+  // is at its start, and going there would take the chip from under the finger that tapped it.
   const row = useRef<ComponentRef<typeof ScrollView>>(null);
   const at = useRef(new Map<string, { x: number; width: number }>());
   const view = useRef({ x: 0, width: 0 });
   const reveal = useCallback(() => {
-    const c = at.current.get(filter ?? '');
+    const c = filter === null ? undefined : at.current.get(filter);
     const x = c ? revealX(c, view.current.x, view.current.width, 18) : null;
     if (x !== null) row.current?.scrollTo({ x, animated: true });
   }, [filter]);
@@ -60,7 +62,7 @@ export function SpaceChips({ chips, filter, onPick }: { chips: Chip[]; filter: s
         const width = e.nativeEvent.layout.width;
         if (view.current.width === width) return;
         view.current.width = width;
-        if (filter !== null) reveal();
+        reveal();
       }}
       onScroll={(e) => (view.current.x = e.nativeEvent.contentOffset.x)}
       scrollEventThrottle={64}
@@ -71,7 +73,7 @@ export function SpaceChips({ chips, filter, onPick }: { chips: Chip[]; filter: s
           chip={chip}
           on={chip.name === filter}
           t={t}
-          onPress={() => onPick(chip.name)}
+          onPress={() => onPick(tapSpace(chip.name, filter))}
           onLayout={(e) => {
             const key = chip.name ?? '';
             const { x, width } = e.nativeEvent.layout;

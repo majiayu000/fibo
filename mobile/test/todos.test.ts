@@ -1,6 +1,8 @@
 // The 待办 tab reads todos as the computer sends them, old computers' four fields included.
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import type { Card, Machine, Todo } from '../src/remote/hub';
+import { tapSpace } from '../src/ui/inbox';
 import { dueTone, lastNote, shelveTodos, todoTone, touched, waitingTerminal } from '../src/ui/todos';
 
 const todo = (id: string, space: string, more: Partial<Todo> = {}): Todo => ({ id, space, title: id, agent: 'claude', ...more });
@@ -59,6 +61,15 @@ describe('the 待办 tab', () => {
     expect(ids(shelveTodos([m], 'beta'))).toEqual([['beta', ['y']]]);
     expect(shelveTodos([m], 'gone').filter).toBeNull();
     expect(shelveTodos([machine([todo('x', 'a')])], null).chips).toEqual([]);
+  });
+  test('a second tap on the space shown brings every space back, as on the home screen', () => {
+    const m = machine([todo('x', 'a'), todo('y', 'b')]);
+    const beta = shelveTodos([m], tapSpace('beta', null));
+    expect(beta.filter).toBe('beta');
+    expect(tapSpace('alpha', beta.filter)).toBe('alpha');
+    expect(shelveTodos([m], tapSpace('beta', beta.filter)).groups).toHaveLength(2);
+    // The page draws its own chips, bigger than the home screen's, with the same rule.
+    expect(readFileSync(new URL('../src/app/todos.tsx', import.meta.url), 'utf8')).toContain('setSpace(tapSpace(c.space, shelf.filter))');
   });
   test('All stays reachable when another space loses its last todo but still has a stale conversation', () => {
     const a = todo('x', 'a');

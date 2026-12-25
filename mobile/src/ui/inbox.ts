@@ -104,6 +104,9 @@ const acts = (i: Item) => i.m.status === 'online' && !i.c.launch && (rank(i.c) <
 /** One entry of the space filter; `name` null is 全部. `count` is its inbox, `acts` what of that is yours to act on. */
 export type Chip = { name: string | null; count: number; acts: number };
 
+/** What a tap on a space's chip shows: that space alone, or every space again when it already was. */
+export const tapSpace = (tapped: string | null, filter: string | null): string | null => (tapped === filter ? null : tapped);
+
 /** Where to scroll a row of chips so one shows whole (`pad` clear of the edge), or null when it
  *  already does. A chip's x is in the row's content, padding included. */
 export function revealX(chip: { x: number; width: number }, scrolled: number, view: number, pad: number): number | null {
