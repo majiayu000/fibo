@@ -548,7 +548,6 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
   // the turn, so this does not wait on the messages of a conversation still being read.
   const turnEnded = online && card?.controls?.suggestion && card.phase === 'idle' && !card.trust && supports(m, 'suggestion');
   const suggestion = useSuggestion(machine, terminal, card?.session ?? null, turnEnded ? (displayedTurn || null) : null);
-  const toDiff = useCallback(() => router.push({ pathname: '/diff', params: { machine, terminal } }), [machine, terminal]);
   const files = useFiles(m, terminal);
   const toTools = useCallback(
     (seq?: number, stopped?: boolean) =>
@@ -645,7 +644,10 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
 
   return (
     <KeyboardSafe style={{ backgroundColor: t.bg }}>
-      <ChatNav m={m} c={face} live={!!online && (!!card || !!target.other)} named={machines.length > 1} onDiff={pane && toDiff} onTerminal={pane && term.open} />
+      <ChatNav
+        m={m} c={face} live={!!online && (!!card || !!target.other)} named={machines.length > 1}
+        right={m && card && displayedSession && !pending.length && !outbox.length && <ChatCompletion key={displayedTurn} m={m} c={card} />}
+      />
       <ElsewhereLine line={elsewhere} />
       {!!offlineNotice && <Notice text={offlineNotice} />}
       {loading && online && !messages.length ? (
@@ -715,7 +717,6 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
         />
       )}
       <AfterLimit m={m} card={card} />
-      {m && card && displayedSession && !pending.length && !outbox.length && <ChatCompletion key={displayedTurn} m={m} c={card} />}
       {!!error && <Notice tone="danger" text={error} />}
       {m && card?.launch && online && <LaunchPanel m={m} device={device} card={card} onTerminal={term.open} />}
       {target.state !== 'live' ? (

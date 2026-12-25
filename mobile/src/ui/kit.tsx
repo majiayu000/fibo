@@ -1,6 +1,6 @@
 // The pieces every screen is built of, sized as the design's new look draws them:
-// round 44 pt header buttons, a pill of icon buttons, 36 pt rounded buttons, flat rows
-// split by hairlines, group labels with a rule, switches.
+// round 44 pt header buttons, 36 pt rounded buttons, flat rows split by hairlines, group
+// labels with a rule, switches.
 import { router } from 'expo-router';
 import type { ReactNode } from 'react';
 import {
@@ -67,26 +67,6 @@ export function Round({
     >
       <Icon name={icon} size={size > 40 ? 22 : 18} width={size > 40 ? 2 : 2.2} color={filled ? t.onAct : t.text} />
     </Pressable>
-  );
-}
-
-/** Icon buttons sharing one rounded outline. */
-export function Pill({ items }: { items: { icon: IconName; label: string; onPress: () => void; width?: number }[] }) {
-  const t = useTheme();
-  return (
-    <View style={[s.pill, { borderColor: t.line, backgroundColor: t.card }]}>
-      {items.map((it) => (
-        <Pressable
-          key={it.label}
-          accessibilityLabel={it.label}
-          accessibilityRole="button"
-          onPress={it.onPress}
-          style={({ pressed }) => [s.pillItem, { width: it.width ?? 40 }, pressed && { opacity: 0.6 }]}
-        >
-          <Icon name={it.icon} size={20} color={t.text} />
-        </Pressable>
-      ))}
-    </View>
   );
 }
 
@@ -299,8 +279,6 @@ export function themed(t: Theme) {
 
 const s = StyleSheet.create({
   round: { borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  pill: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 22, height: 44, paddingHorizontal: 4 },
-  pillItem: { height: 40, alignItems: 'center', justifyContent: 'center' },
   nav: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, paddingBottom: 8 },
   navTitle: { fontSize: 15, fontWeight: TITLE_WEIGHT },
   navBig: { fontSize: 18, fontWeight: TITLE_WEIGHT },

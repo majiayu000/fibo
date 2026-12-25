@@ -1,19 +1,20 @@
-// The top of a conversation: its title, where it is and its state, what its terminal can show,
-// and the line for what asks you in another one.
+// The top of a conversation: its title, where it is and its state, 完成 at the right, and the
+// line for what asks you in another one.
 import { router } from 'expo-router';
+import type { ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { tr } from '../i18n';
 import type { Machine } from '../remote/hub';
 import { cardTitle } from './format';
 import type { asksElsewhereLine } from './inbox';
-import { Nav, Pill } from './kit';
+import { Nav } from './kit';
 import { type Shown, chatParams } from './others';
 import { RunningWord, spaceName } from './row';
 import { statusColor } from './status';
 import { useTheme } from './theme';
 
 /** `c` is what names it: its card, or what was last known of it, then without `live`. */
-export function ChatNav({ m, c, live, named, onDiff, onTerminal }: { m?: Machine; c?: Shown; live: boolean; named: boolean; onDiff?: () => void; onTerminal?: () => void }) {
+export function ChatNav({ m, c, live, named, right }: { m?: Machine; c?: Shown; live: boolean; named: boolean; right?: ReactNode }) {
   const t = useTheme();
   return (
     <Nav
@@ -32,16 +33,7 @@ export function ChatNav({ m, c, live, named, onDiff, onTerminal }: { m?: Machine
           )}
         </View>
       }
-      right={
-        onDiff && onTerminal ? (
-          <Pill
-            items={[
-              { icon: 'diff', label: tr('改动'), onPress: onDiff },
-              { icon: 'terminal', label: tr('终端最后几行'), onPress: onTerminal },
-            ]}
-          />
-        ) : undefined
-      }
+      right={right}
     />
   );
 }
