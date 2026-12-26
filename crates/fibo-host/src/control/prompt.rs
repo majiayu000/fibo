@@ -206,4 +206,4 @@ fn wait(
 
 #[cfg(test)]
 #[path = "prompt_tests.rs"]
-mod tests;
+pub(super) mod tests;

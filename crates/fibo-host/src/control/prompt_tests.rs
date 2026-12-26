@@ -6,7 +6,7 @@ use std::os::unix::net::UnixListener;
 
 const ID: &str = "pty-review";
 
-fn with_host<T>(
+pub(in crate::control) fn with_host<T>(
     mut respond: impl FnMut(Request) -> Reply + Send,
     run: impl FnOnce(&Path) -> T,
 ) -> T {

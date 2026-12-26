@@ -1,5 +1,5 @@
 //! `fibo run`: starting an Agent beside the caller and handing it a task.
-use super::open::open;
+use super::open::{open, Opened};
 use super::*;
 
 /// `split`: a new shell beside a terminal, in its
@@ -79,26 +79,8 @@ pub(super) fn run_agent(a: Args) -> io::Result<()> {
             true
         }
     };
-    if let Err(e) = hand_over(&a.socket, agent, &opened.id, &task, timeout) {
-        // No such command: what is left is an empty shell nobody asked for. A worktree made for
-        // it keeps its terminal, the one place that says where it is.
-        if e.kind() == io::ErrorKind::NotFound && opened.worktree.is_none() {
-            let close = Request::Edit {
-                request: Some(RequestId::fresh()),
-                edit: Edit::ClosePane {
-                    terminal: opened.id.clone(),
-                },
-            };
-            if deliver(&a.socket, &close, PATIENCE).into_result().is_ok() {
-                return Err(e);
-            }
-        }
-        return Err(io::Error::other(t!(
-            "{e}（终端 {id} 留着，fibo read {id} 看画面）",
-            e,
-            id = opened.id
-        )));
-    }
+    let result = hand_over(&a.socket, agent, &opened.id, &task, timeout);
+    finish_handoff(&a.socket, &opened, result)?;
     if a.has("json") {
         let mut reply = serde_json::json!({
             "id": opened.id,
@@ -144,6 +126,75 @@ pub(super) fn run_agent(a: Args) -> io::Result<()> {
     }
     Ok(())
 }
+
+enum Handoff {
+    Sent,
+    MissingCommand,
+}
+
+fn finish_handoff(socket: &Path, opened: &Opened, result: io::Result<Handoff>) -> io::Result<()> {
+    let e = match result {
+        Ok(Handoff::Sent) => return Ok(()),
+        // The socket itself can disappear during a host restart. Even NotFound from a read
+        // or send says nothing about the program running in this terminal.
+        Err(e) => e,
+        Ok(Handoff::MissingCommand) => {
+            let e = io::Error::new(
+                io::ErrorKind::NotFound,
+                t!("找不到这个 Agent 的命令，没有交任务"),
+            );
+            // Keep a worktree's terminal: it is the one place that says where it is.
+            if opened.worktree.is_none() {
+                let close = Request::Edit {
+                    request: Some(RequestId::fresh()),
+                    edit: Edit::ClosePane {
+                        terminal: opened.id.clone(),
+                    },
+                };
+                if deliver(socket, &close, PATIENCE).into_result().is_ok() {
+                    return Err(e);
+                }
+            }
+            e
+        }
+    };
+    Err(io::Error::other(t!(
+        "{e}（终端 {id} 留着，fibo read {id} 看画面）",
+        e,
+        id = opened.id
+    )))
+}
+
+/// Unlike a handoff warning, closing a pane needs a shell diagnostic naming this exact
+/// command. A login script can complain about an unrelated program on the same screen.
+fn missing_command(tail: &str, executable: &str) -> bool {
+    tail.lines()
+        .rev()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(4)
+        .any(|line| {
+            let Some((shell, message)) = line.split_once(": ") else {
+                return false;
+            };
+            let shell = shell
+                .rsplit('/')
+                .next()
+                .unwrap_or(shell)
+                .trim_start_matches('-');
+            let name = match shell {
+                "zsh" | "zsh:1" => message.strip_prefix("command not found: "),
+                "bash" => message
+                    .strip_prefix("line 1: ")
+                    .unwrap_or(message)
+                    .strip_suffix(": command not found"),
+                "fish" => message.strip_prefix("Unknown command: "),
+                _ => None,
+            };
+            name == Some(executable)
+        })
+}
+
 /// Types `text` into the Agent starting in `id` once its input box shows and the screen
 /// has held still, as the workbench does with a todo's text.
 fn hand_over(
@@ -152,8 +203,7 @@ fn hand_over(
     id: &str,
     text: &str,
     timeout: Duration,
-) -> io::Result<()> {
-    use fibo_core::terminal::command_missing;
+) -> io::Result<Handoff> {
     let started = Instant::now();
     let mut last = String::new();
     let mut still = 0;
@@ -169,11 +219,8 @@ fn hand_over(
             Reply::Text(text) => text.trim_end().to_owned(),
             other => return Err(io::Error::other(format!("unexpected reply: {other:?}"))),
         };
-        if command_missing(&tail) {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                t!("找不到这个 Agent 的命令，没有交任务"),
-            ));
+        if missing_command(&tail, agent.executable()) {
+            return Ok(Handoff::MissingCommand);
         }
         if tail == last {
             still += 1;
@@ -181,7 +228,9 @@ fn hand_over(
             last = tail;
             still = 0;
         }
-        if still >= 2 && agent.input_ready(&last) {
+        // An ambiguous command failure can leave us at a shell prompt that also uses ❯.
+        // Wait for it to clear before typing the task, even when it cannot justify a close.
+        if still >= 2 && !fibo_core::terminal::command_missing(&last) && agent.input_ready(&last) {
             // What the host keeps of it from now on (`Request::HandingOver`): this task is the
             // first message, though typed in rather than on the command line. A screen cannot
             // say which conversation that is: Codex 0.172 logs a first prompt seconds after
@@ -196,7 +245,7 @@ fn hand_over(
                 },
             )
             .and_then(expect_ok);
-            return expect_ok(rpc(
+            expect_ok(rpc(
                 socket,
                 &Request::SendText {
                     session: None,
@@ -204,13 +253,134 @@ fn hand_over(
                     text: text.into(),
                     submit: true,
                 },
-            )?);
+            )?)?;
+            return Ok(Handoff::Sent);
         }
         if started.elapsed() >= timeout {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 t!("Agent 一直没有出现输入框（可能停在登录、信任目录或更新提示上），没有交任务"),
             ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shell_must_name_the_exact_executable_near_the_prompt() {
+        for line in [
+            "zsh: command not found: codex",
+            "zsh:1: command not found: codex",
+            "/bin/bash: codex: command not found",
+            "bash: line 1: codex: command not found",
+            "fish: Unknown command: codex",
+        ] {
+            assert!(missing_command(line, "codex"), "{line}");
+            assert!(!missing_command(line, "code"), "{line}");
+            assert!(!missing_command(line, "codex-helper"), "{line}");
+            assert!(!missing_command(&format!("{line}\na\nb\nc\nd"), "codex"));
+        }
+        assert!(!missing_command(
+            "startup log: command not found: codex",
+            "codex"
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_lost_while_sending_keeps_the_terminal() {
+        use super::super::prompt::tests::with_host;
+        use fibo_core::agent::Agent;
+        let socket = std::sync::OnceLock::<PathBuf>::new();
+        with_host(
+            |request| match request {
+                Request::ReadScreen { .. } => Reply::Text("› ".into()),
+                Request::HandingOver { .. } => {
+                    let path = socket.get().unwrap();
+                    std::fs::rename(path, path.with_extension("unavailable")).unwrap();
+                    Reply::Ok
+                }
+                request => panic!("unexpected request: {request:?}"),
+            },
+            |dir| {
+                let path = socket.get_or_init(|| dir.join("workbench.sock"));
+                let opened = child();
+                let result = hand_over(
+                    path,
+                    Agent::Codex,
+                    &opened.id,
+                    "work",
+                    Duration::from_secs(5),
+                );
+                assert!(matches!(&result, Err(e) if e.kind() == io::ErrorKind::NotFound));
+                std::fs::rename(path.with_extension("unavailable"), path).unwrap();
+                let error = finish_handoff(path, &opened, result).unwrap_err();
+                assert!(error.to_string().contains(&opened.id));
+            },
+        );
+    }
+
+    #[cfg(unix)]
+    fn child() -> Opened {
+        Opened {
+            id: "child".into(),
+            tab: None,
+            tab_title: String::new(),
+            beside: None,
+            overflow: None,
+            worktree: None,
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_returning_host_only_gets_a_close_for_the_missing_agent_without_a_worktree() {
+        use super::super::prompt::tests::with_host;
+        use fibo_core::agent::Agent;
+        let mut opened = child();
+        for (screen, worktree, should_close) in [
+            (None, false, false),
+            (
+                Some("zsh: command not found: helper\nStarting codex"),
+                false,
+                false,
+            ),
+            (Some("bash: codex-helper: command not found"), false, false),
+            (Some("zsh: command not found: codex"), true, false),
+            (Some("zsh: command not found: codex"), false, true),
+        ] {
+            opened.worktree = worktree.then(|| "worktree".into());
+            let mut closed = false;
+            let error = with_host(
+                |request| match request {
+                    Request::ReadScreen { .. } => Reply::Text(screen.unwrap().into()),
+                    Request::Edit {
+                        edit: Edit::ClosePane { terminal },
+                        ..
+                    } => {
+                        assert_eq!(terminal, opened.id);
+                        closed = true;
+                        Reply::Ok
+                    }
+                    request => panic!("unexpected request: {request:?}"),
+                },
+                |dir| {
+                    let socket = dir.join("workbench.sock");
+                    let absent = dir.join("disconnected.sock");
+                    let read_at = if screen.is_none() { &absent } else { &socket };
+                    let result =
+                        hand_over(read_at, Agent::Codex, &opened.id, "work", Duration::ZERO);
+                    if screen.is_none() {
+                        assert!(matches!(&result, Err(e) if e.kind() == io::ErrorKind::NotFound));
+                    }
+                    finish_handoff(&socket, &opened, result).unwrap_err()
+                },
+            );
+            assert_eq!(closed, should_close, "{screen:?}, {worktree}");
+            assert_eq!(error.to_string().contains(&opened.id), !should_close);
         }
     }
 }
