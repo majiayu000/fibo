@@ -108,6 +108,7 @@ pub(super) fn decide_outcome(
             .iter()
             .find(|s| &s.id == id)
             .map(|s| s.outcome.clone()),
+        Edit::SetTaskOutcome { id, .. } => w.task_outcomes.get(id).cloned(),
         _ => None,
     };
     let replay = |host: &Host| -> io::Result<Option<Reply>> {

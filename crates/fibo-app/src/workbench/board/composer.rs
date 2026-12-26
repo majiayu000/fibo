@@ -563,37 +563,49 @@ impl Workbench {
                 ),
             )
     }
-    /// You closed the todo, so what was left open for it goes too: a session that has
-    /// stopped can be resumed from its card. One still working, or asking you something,
-    /// keeps its terminal: ending it is not what 完成 says, and a note says it stayed.
+    /// A completion may close only idle panes working on the todo at this click.
+    /// Keep their original targets with the save, never a bare terminal ID in the queue.
     pub(in crate::workbench) fn complete_todo(&mut self, task: &str, cx: &mut Context<Self>) {
         if self.tasks.picking.as_ref().is_some_and(|(t, _)| t == task) {
             self.tasks.picking = None;
         }
-        self.set_todo_outcome(task, Outcome::Completed, cx);
-        let mut terminals: Vec<String> = (self.task_sessions(task).into_iter())
-            .filter_map(|s| live_terminal(&self.workspace, s))
-            .map(|t| t.id.clone())
+        let w = &self.workspace;
+        let mut sessions = self.task_sessions(task);
+        sessions.retain(|s| live_terminal(w, s).is_some());
+        if sessions.is_empty() {
+            return self.set_todo_outcome(task, Outcome::Completed, cx);
+        }
+        sessions.sort_unstable_by(|a, b| a.terminal.cmp(&b.terminal));
+        sessions.dedup_by(|a, b| a.terminal == b.terminal);
+        let panes = sessions
+            .into_iter()
+            .map(|s| {
+                fibo_core::status::close_refusal(w, s)
+                    .is_none()
+                    .then(|| ShownSession::capture(w, s))
+            })
             .collect();
-        terminals.sort_unstable();
-        terminals.dedup();
-        let mut kept = 0;
-        for terminal in terminals {
-            let closing = Closing::Pane(terminal);
-            if interrupts(&self.running_agents(&closing)) {
-                kept += 1;
-            } else {
-                self.close_now(closing, cx);
-            }
-        }
-        if kept > 0 {
-            self.show_toast(
-                t!("待办完成了；还有 {kept} 个 Agent 没停，终端留着", kept),
-                None,
-                false,
-                cx,
-            );
-        }
+        let id = RequestId::fresh();
+        let mut edit = Edit::SetTaskOutcome {
+            id: task.into(),
+            outcome: Outcome::Completed,
+            seen: None,
+        };
+        w.stamp(&mut edit);
+        let request = Some(id.clone());
+        let save = match w.task_outcome_version(task) {
+            Some(version) => Request::DecideOutcome {
+                edit,
+                version,
+                request,
+            },
+            // A plain save can complete the todo but cannot authorize closing anything.
+            None => Request::Edit { edit, request },
+        };
+        self.layout
+            .pending_marks
+            .insert(id, requests::PendingMark::Todo(panes));
+        self.request(save, cx);
     }
     pub(super) fn set_todo_outcome(&mut self, task: &str, to: Outcome, cx: &mut Context<Self>) {
         self.edit(

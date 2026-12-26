@@ -96,7 +96,7 @@ pub(super) struct LayoutState {
     pub(super) completing: HashMap<String, super::complete::Run>,
     pub(super) completing_seq: u64,
     /// Completion decision receipts still due, even if the user kept the pane.
-    pub(super) pending_marks: HashMap<RequestId, Option<(String, u64)>>,
+    pub(super) pending_marks: HashMap<RequestId, requests::PendingMark>,
     /// Where panes and sidebar rows were drawn, for the run's overlay to fly between.
     pub(super) spots: super::complete::SharedSpots,
 }

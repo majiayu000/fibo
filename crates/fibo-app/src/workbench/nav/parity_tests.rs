@@ -179,6 +179,7 @@ fn audit_parity_no_unconditional_close_before_task_receipt(cx: &mut TestAppConte
     ws.agent_sessions[0].task = Some("test".into());
     let owner = bench(cx, "same-instance", ws);
     owner.update(cx, |w, cx| {
+        w.nav.zoomed = Some("t0".into());
         w.store.begin_busy(None);
         w.complete_todo("test", cx);
         w.end_busy();
@@ -190,17 +191,23 @@ fn audit_parity_no_unconditional_close_before_task_receipt(cx: &mut TestAppConte
                 ..
             }
         ));
-        let next = w.store.next_queued().map(|item| item.0);
-        assert!(
-            !matches!(
-                next,
-                Some(Request::Edit {
-                    edit: Edit::ClosePane { .. },
-                    ..
-                })
-            ),
-            "unconditional close is already queued before task receipt: {next:?}"
+        assert_eq!(w.nav.zoomed.as_deref(), Some("t0"));
+        assert!(w.store.next_queued().is_none(), "close before receipt");
+        // Even an accepted plain edit lacks the original run and version.
+        let mut saved = w.workspace.clone();
+        if let Request::Edit { edit, .. } = &first {
+            saved.edit(edit.clone()).unwrap();
+        }
+        let mut receipt = requests::Receipt::new(
+            &first,
+            &fibo_core::delivery::Settled::Confirmed(Reply::Workspace(saved)),
+            true,
+            SystemTime::now(),
         );
+        assert!(w.settle_mark(&first, &mut receipt, cx));
+        assert!(receipt.notice.is_some());
+        assert!(w.store.next_queued().is_none());
+        assert_eq!(w.nav.zoomed.as_deref(), Some("t0"));
     });
 }
 

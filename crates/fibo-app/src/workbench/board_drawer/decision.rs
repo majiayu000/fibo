@@ -217,6 +217,177 @@ impl Workbench {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "visual-test")]
+    #[gpui::test]
+    fn a_lost_or_superseded_todo_receipt_never_arms_a_late_close(cx: &mut gpui::TestAppContext) {
+        use fibo_core::delivery::Settled;
+
+        let cx = cx.add_empty_window();
+        let mut ws = fibo_core::sample::every_state();
+        ws.outcome_versions = OutcomeVersions::begin("here".into());
+        Arc::make_mut(ws.content.get_mut("tasked").unwrap()).turn_key = "seen".into();
+        let owner = crate::workbench::tests::bench(cx, "here", ws);
+        owner.update(cx, |w, cx| {
+            let applied = |current| {
+                Settled::Confirmed(Reply::OutcomeApplied {
+                    version: Some("saved".into()),
+                    current,
+                })
+            };
+            for (result, current) in [
+                (
+                    Settled::Unknown {
+                        sent: true,
+                        error: std::io::Error::other("lost"),
+                    },
+                    false,
+                ),
+                (applied(None), true),
+                (applied(Some(Outcome::Completed)), false),
+            ] {
+                w.store.begin_busy(None);
+                w.complete_todo("task", cx);
+                w.end_busy();
+                let save = w.store.next_queued().unwrap().0;
+                let mut receipt =
+                    requests::Receipt::new(&save, &result, current, SystemTime::now());
+                assert!(w.settle_mark(&save, &mut receipt, cx));
+                assert!(receipt.message().is_some());
+                assert!(w.overview.toast.is_none());
+                let mut late = requests::Receipt::new(
+                    &save,
+                    &applied(Some(Outcome::Completed)),
+                    true,
+                    SystemTime::now(),
+                );
+                assert!(!w.settle_mark(&save, &mut late, cx));
+                assert!(w.store.next_queued().is_none());
+            }
+        });
+    }
+
+    #[cfg(feature = "visual-test")]
+    #[gpui::test]
+    fn offered_todos_wait_for_their_own_receipts_on_the_original_host(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::machines::{Link, Remote, Spec};
+        use crate::workbench::tests::bench;
+        use fibo_core::delivery::Settled;
+
+        let cx = cx.add_empty_window();
+        let mut ws = fibo_core::sample::every_state();
+        ws.outcome_versions = OutcomeVersions::begin("far".into());
+        ws.edit(Edit::AddTaskFrom {
+            task: Task {
+                id: "other".into(),
+                ..ws.tasks[0].clone()
+            },
+            session: Some("tasked".into()),
+        })
+        .unwrap();
+        for (id, task) in [("tasked", "task"), ("running", "task"), ("review", "other")] {
+            ws.edit(Edit::AssignTask {
+                id: id.into(),
+                task: Some(task.into()),
+            })
+            .unwrap();
+            Arc::make_mut(ws.content.get_mut(id).unwrap()).turn_key = "seen".into();
+        }
+        let local = bench(cx, "here", ws.clone());
+        let owner = bench(cx, "far", ws);
+        let todos = owner.update(cx, |w, _| {
+            w.hosts.embedded = true;
+            w.store.begin_busy(None);
+            w.session_todo_offer("tasked").unwrap().1
+        });
+        assert_eq!(todos, ["task", "other"]);
+        local.update(cx, |w, cx| {
+            w.store.begin_busy(None);
+            let route = Remote::new(Spec::new("far".into()));
+            route.view.lock().unwrap().link = Link::Online;
+            let (_, mut session) = drag_tests::card();
+            session.id = "tasked".into();
+            session.remote = Some(RemoteOwner::capture(&route, "far".into()));
+            w.machines.push(route);
+            w.hosts.views.push(("far".into(), owner.clone()));
+            let undo = Decision {
+                session,
+                outcome: Outcome::Open,
+            };
+            w.complete_offered_todos(Some(&undo), &todos, cx);
+            w.end_busy();
+            assert!(w.store.next_queued().is_none());
+        });
+        owner.update(cx, |w, cx| {
+            w.end_busy();
+            let save = w.store.next_queued().unwrap().0;
+            let refused = w.store.next_queued().unwrap().0;
+            let Request::DecideOutcome {
+                request: Some(_),
+                version,
+                edit:
+                    Edit::SetTaskOutcome {
+                        id,
+                        seen: Some(Outcome::Open),
+                        outcome: Outcome::Completed,
+                    },
+            } = &save
+            else {
+                panic!("expected a named to-do decision");
+            };
+            assert_eq!(id, "task");
+            assert_eq!(Some(version), w.workspace.task_outcome_version(id).as_ref());
+            assert!(w.store.next_queued().is_none());
+            let mut failure = requests::Receipt::new(
+                &refused,
+                &Settled::Refused("conflict".into()),
+                false,
+                SystemTime::now(),
+            );
+            assert!(w.settle_mark(&refused, &mut failure, cx));
+            assert!(failure.error.unwrap().contains("conflict"));
+            assert!(w.store.next_queued().is_none());
+            assert!(w.overview.toast.is_none());
+
+            let original = w.workspace.agent_run("pty-tasked").unwrap();
+            // A refresh while waiting must not lend the close its newer target.
+            let stamp = w.workspace.agent_runs.get_mut("tasked").unwrap();
+            stamp.token = "replacement".into();
+            stamp.input = Some(10);
+            Arc::make_mut(w.workspace.content.get_mut("tasked").unwrap()).turn_key = "later".into();
+            Arc::make_mut(w.workspace.content.get_mut("running").unwrap()).turn =
+                fibo_core::content::Turn::Completed;
+            let confirmed = Settled::Confirmed(Reply::OutcomeApplied {
+                version: Some("written".into()),
+                current: Some(Outcome::Completed),
+            });
+            let mut receipt = requests::Receipt::new(&save, &confirmed, true, SystemTime::now());
+            assert!(w.settle_mark(&save, &mut receipt, cx));
+            assert!(receipt.notice.is_some(), "the busy pane stayed open");
+            assert!(!w.settle_mark(&save, &mut receipt, cx));
+            let Request::Edit {
+                request: Some(id),
+                edit,
+            } = w.store.next_queued().unwrap().0
+            else {
+                panic!("expected a named close");
+            };
+            assert_ne!(Some(id), receipt.id);
+            assert_eq!(
+                edit,
+                Edit::CloseCompleted {
+                    run: original,
+                    turn: "seen".into(),
+                    input: 0,
+                    failed_at: None,
+                    version: "written".into(),
+                }
+            );
+            assert!(w.store.next_queued().is_none());
+        });
+    }
+
     #[test]
     fn undo_uses_the_written_version_and_the_original_turn_and_reminder() {
         let (_, mut session) = drag_tests::card();

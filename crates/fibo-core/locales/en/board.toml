@@ -42,7 +42,9 @@
 "✓ 你标完成 · {sessions} 个会话{when}" = "✓ Marked done by you · {sessions} {sessions|session|sessions}{when}"
 "✓ 自己完成{when}" = "✓ Done on its own{when}"
 "撤销" = "Undo"
-"待办完成了；还有 {kept} 个 Agent 没停，终端留着" = "To-do done; {kept} {kept|agent is|agents are} still running, terminals kept"
+"未能确认待办完成，已保留关联画面（{reason}）" = "Couldn't confirm the to-do was completed. Linked panes were kept open ({reason})."
+"无法核对这次待办完成记录，已保留关联画面" = "Couldn't verify this to-do completion. Linked panes were kept open."
+"待办完成了，有 {kept} 个画面仍在忙或无法确认，已保留" = "To-do done. Kept {kept} {kept|pane|panes} open because work may still be in progress."
 
 [board.remote]
 "{machine} 上的会话：{title}" = "Session on {machine}: {title}"

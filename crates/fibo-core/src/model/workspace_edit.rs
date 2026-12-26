@@ -584,8 +584,15 @@ impl Workspace {
                 let facts = snapshot.ok_or(changed)?;
                 let s = facts.current_agent(&run.terminal).ok_or(changed)?;
                 let c = facts.content.get(&s.id).ok_or(changed)?;
-                if s.outcome != Outcome::Completed
-                    || facts.session_outcome_version(&s.id).as_ref() != Some(&version)
+                // A task decision settles its linked sessions without writing their
+                // individual outcomes. The receipt names the task, host and exact change.
+                let completed = s.outcome == Outcome::Completed
+                    && facts.session_outcome_version(&s.id).as_ref() == Some(&version);
+                let task_completed = s.task.as_ref().is_some_and(|task| {
+                    facts.task_outcomes.get(task) == Some(&Outcome::Completed)
+                        && facts.task_outcome_version(task).as_ref() == Some(&version)
+                });
+                if !(completed || task_completed)
                     || facts.current_turn(&s.id) != Some(turn.as_str())
                     || facts.agent_run(&run.terminal).as_ref() != Some(&run)
                     || crate::status::live_terminal(facts, s).is_none()
