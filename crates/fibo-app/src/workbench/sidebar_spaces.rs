@@ -195,7 +195,7 @@ impl Workbench {
             .gap(px(T::S4))
             .pb(px(T::S4))
             .font_family(T::UI_FONT);
-        if let Some((_, field, _)) = self
+        if let Some((_, field, ..)) = self
             .layout
             .renaming_space
             .as_ref()
@@ -407,7 +407,7 @@ impl Workbench {
         owner: &Self,
         target: &SpaceFilter,
     ) -> Option<gpui::Div> {
-        let (_, field, _) = self
+        let (_, field, ..) = self
             .layout
             .renaming_space
             .as_ref()

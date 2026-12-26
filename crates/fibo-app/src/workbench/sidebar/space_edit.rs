@@ -23,7 +23,7 @@ impl Workbench {
             .layout
             .renaming_space
             .as_ref()
-            .is_some_and(|(_, f, _)| focused(f))
+            .is_some_and(|(_, f, ..)| focused(f))
             || window_owner
                 .layout
                 .folder_field
@@ -124,31 +124,24 @@ impl Workbench {
             this.save_space_name(cx)
         });
         window.focus(&field.focus_handle(cx), cx);
-        self.layout.renaming_space = Some((target, field, [events, blur]));
+        self.layout.renaming_space = Some((target, field, name, [events, blur]));
         cx.notify();
     }
     pub(in crate::workbench) fn save_space_name(&mut self, cx: &mut Context<Self>) {
-        let Some((target, field, _)) = self.layout.renaming_space.take() else {
+        let Some((target, field, seen, _)) = self.layout.renaming_space.take() else {
             return;
         };
         let name = field.read(cx).text.trim().to_owned();
-        if !name.is_empty() {
+        if !name.is_empty() && name != seen {
             self.on_sidebar_owner(target.host.as_deref(), cx, |owner, cx| {
-                // The directory may have changed while the name was being typed.
-                if let Some(space) = owner
-                    .workspace
-                    .spaces
-                    .iter()
-                    .find(|s| s.id == target.id && s.name != name)
-                {
-                    owner.edit(
-                        Edit::UpdateSpace(Space {
-                            name,
-                            ..space.clone()
-                        }),
-                        cx,
-                    );
-                }
+                owner.edit(
+                    Edit::RenameSpace {
+                        id: target.id,
+                        seen,
+                        name,
+                    },
+                    cx,
+                );
             });
         }
         cx.notify();
@@ -246,22 +239,23 @@ impl Workbench {
         self.layout.name_after_add = rename.then_some(target);
         cx.notify();
     }
-    /// Apply a chosen path to the current copy, so a rename during selection survives.
+    /// The picker passes the pinned path it opened on, even if the window has refreshed.
     pub(in crate::workbench) fn set_space_dir(
         &mut self,
         id: &str,
+        seen: String,
         cwd: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(space) = self.workspace.spaces.iter().find(|s| s.id == id) else {
-            return;
-        };
-        let pinned = Space {
-            cwd,
-            ..space.clone()
-        };
-        self.space_dir_chosen(id, &pinned.cwd);
-        self.edit(Edit::UpdateSpace(pinned), cx);
+        self.space_dir_chosen(id, &seen, &cwd);
+        self.edit(
+            Edit::SetSpaceDir {
+                id: id.into(),
+                seen,
+                cwd,
+            },
+            cx,
+        );
     }
     /// Asks macOS for a folder: for `target` it becomes that space's directory; with no
     /// target it starts a new space named after the folder and shows it, its empty tab
@@ -286,6 +280,14 @@ impl Workbench {
             cx.notify();
             return;
         }
+        let target = if let Some(id) = target {
+            let Some(space) = self.workspace.spaces.iter().find(|s| s.id == id) else {
+                return;
+            };
+            Some((id, space.cwd.clone()))
+        } else {
+            None
+        };
         let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
             directories: true,
@@ -300,8 +302,8 @@ impl Workbench {
                 return;
             };
             let _ = this.update_in(cx, |this, _, cx| {
-                if let Some(target) = target {
-                    this.set_space_dir(&target, dir.to_string_lossy().into_owned(), cx);
+                if let Some((id, seen)) = target {
+                    this.set_space_dir(&id, seen, dir.to_string_lossy().into_owned(), cx);
                 } else {
                     this.create_and_open_space(None, Some(dir), cx);
                 }

@@ -603,9 +603,15 @@ impl Workbench {
                 self.focus_terminal(&id, window, cx);
             }
             "rename" => {
-                let mut space = self.workspace.spaces[3].clone();
-                space.name = not_ui!("改过名字的空间").into();
-                self.edit(Edit::UpdateSpace(space), cx);
+                let space = &self.workspace.spaces[3];
+                self.edit(
+                    Edit::RenameSpace {
+                        id: space.id.clone(),
+                        seen: space.name.clone(),
+                        name: not_ui!("改过名字的空间").into(),
+                    },
+                    cx,
+                );
             }
             // The tab strip alone shows these: a tab beside the current one, so in view.
             "tab-switch" | "tab-rename" => {

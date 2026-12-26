@@ -186,6 +186,7 @@ impl Workbench {
         if last.is_empty() {
             return None;
         }
+        let seen = space.cwd.clone();
         let target = target.clone();
         Some(
             button(
@@ -201,7 +202,7 @@ impl Workbench {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.layout.space_menu = None;
                 this.on_sidebar_owner(target.host.as_deref(), cx, |w, cx| {
-                    w.set_space_dir(&target.id, last.clone(), cx);
+                    w.set_space_dir(&target.id, seen.clone(), last.clone(), cx);
                 });
                 cx.notify();
             }))

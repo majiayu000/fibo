@@ -54,7 +54,9 @@ pub(super) struct LayoutState {
     pub(super) changes_seen: u64,
     /// Wait for the owning workspace to list a new row before focusing it.
     pub(super) name_after_add: Option<SpaceFilter>,
-    pub(super) renaming_space: Option<(SpaceFilter, Entity<Field>, [gpui::Subscription; 2])>,
+    /// The field keeps the name it opened with across workspace refreshes.
+    pub(super) renaming_space:
+        Option<(SpaceFilter, Entity<Field>, String, [gpui::Subscription; 2])>,
     /// Window layers keep the original machine even when another tab is in front.
     pub(super) space_menu: Option<(SpaceFilter, gpui::Point<gpui::Pixels>)>,
     /// The space menu was opened from the dense presets' space line: it lists the spaces

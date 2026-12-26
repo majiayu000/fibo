@@ -62,8 +62,18 @@ pub enum Edit {
     Settings(Settings),
     SetSetting(Setting),
     AddSpace(Space),
-    /// Rename a space or point it at another directory.
-    UpdateSpace(Space),
+    /// Only the name shown when the editor opened can be replaced.
+    RenameSpace {
+        id: String,
+        seen: String,
+        name: String,
+    },
+    /// The pinned folder when the picker opened, even if empty.
+    SetSpaceDir {
+        id: String,
+        seen: String,
+        cwd: String,
+    },
     AddTask(Task),
     /// A phone submits the user's words. Resolve the new ID and default Agent
     /// on first application, never while reconstructing a retry.

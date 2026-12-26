@@ -63,7 +63,7 @@ impl Workbench {
             let counts = facts.space_counts(&id);
             let (count, waiting, errors, group) =
                 (counts.count, counts.waiting, counts.errors, counts.group());
-            if let Some((_, field, _)) = self
+            if let Some((_, field, ..)) = self
                 .layout
                 .renaming_space
                 .as_ref()

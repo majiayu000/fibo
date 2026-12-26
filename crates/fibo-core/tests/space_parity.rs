@@ -17,14 +17,16 @@ fn snapshot() -> Workspace {
 fn race(rename_first: bool) {
     let mut w = snapshot();
     let original = w.spaces[0].clone();
-    let mut rename = Edit::UpdateSpace(Space {
+    let mut rename = Edit::RenameSpace {
+        id: original.id.clone(),
+        seen: original.name,
         name: "new".into(),
-        ..original.clone()
-    });
-    let mut relocate = Edit::UpdateSpace(Space {
+    };
+    let mut relocate = Edit::SetSpaceDir {
+        id: original.id,
+        seen: original.cwd,
         cwd: "/example/new".into(),
-        ..original
-    });
+    };
     w.stamp(&mut rename);
     w.stamp(&mut relocate);
     let order = if rename_first {
@@ -47,6 +49,57 @@ fn rename_then_relocate() {
 #[test]
 fn relocate_then_rename() {
     race(false);
+}
+
+#[test]
+fn space_edits_accept_the_same_value_but_refuse_a_third_value() {
+    let mut w = snapshot();
+    let original = w.spaces[0].clone();
+    let rename = |name: &str| Edit::RenameSpace {
+        id: original.id.clone(),
+        seen: original.name.clone(),
+        name: name.into(),
+    };
+    let relocate = |cwd: &str| Edit::SetSpaceDir {
+        id: original.id.clone(),
+        seen: original.cwd.clone(),
+        cwd: cwd.into(),
+    };
+    for _ in 0..2 {
+        w.edit(rename("chosen")).unwrap();
+        w.edit(relocate("/chosen")).unwrap();
+    }
+    let revision = w.revision;
+    for mut stale in [rename("other"), relocate("/other")] {
+        // A refreshed copy must not replace what the field showed when it opened.
+        w.stamp(&mut stale);
+        assert!(w.edit(stale).is_err());
+        assert_eq!(w.revision, revision);
+    }
+    assert_eq!(w.spaces[0].name, "chosen");
+    assert_eq!(w.spaces[0].cwd, "/chosen");
+    assert_eq!(w.spaces[1], snapshot().spaces[1]);
+}
+
+#[test]
+fn a_space_edit_needs_the_original_field_even_for_an_unpinned_folder() {
+    let mut w = snapshot();
+    w.spaces[0].cwd.clear();
+    w.space_last_cwd.insert("a".into(), "/last".into());
+    let set = Edit::SetSpaceDir {
+        id: "a".into(),
+        seen: String::new(),
+        cwd: "/pinned".into(),
+    };
+    w.edit(set).unwrap();
+    assert_eq!(w.space_start_dir("a"), "/pinned");
+    for old in [
+        r#"{"UpdateSpace":{"id":"a","name":"before","cwd":"/before"}}"#,
+        r#"{"RenameSpace":{"id":"a","name":"new"}}"#,
+        r#"{"SetSpaceDir":{"id":"a","cwd":"/new"}}"#,
+    ] {
+        assert!(serde_json::from_str::<Edit>(old).is_err(), "{old}");
+    }
 }
 
 fn add_terminal(w: &mut Workspace, terminal: &str) {

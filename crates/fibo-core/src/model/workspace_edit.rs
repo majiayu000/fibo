@@ -55,6 +55,13 @@ impl Settings {
 }
 
 impl Workspace {
+    fn space_mut(&mut self, id: &str) -> Result<&mut Space, String> {
+        self.spaces
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or_else(|| t!("空间不存在").into())
+    }
+
     fn edit_review_branch(
         &mut self,
         parent: &str,
@@ -435,14 +442,22 @@ impl Workspace {
                 }
                 self.spaces.push(space);
             }
-            Edit::UpdateSpace(space) => {
-                if space.name.trim().is_empty() {
+            Edit::RenameSpace { id, seen, name } => {
+                if name.trim().is_empty() {
                     return Err(t!("空间名称不能为空").into());
                 }
-                let Some(existing) = self.spaces.iter_mut().find(|s| s.id == space.id) else {
-                    return Err(t!("空间不存在").into());
-                };
-                *existing = space;
+                let space = self.space_mut(&id)?;
+                if space.name != seen && space.name != name {
+                    return Err(t!("空间名称刚被改过，请核对后再改名").into());
+                }
+                space.name = name;
+            }
+            Edit::SetSpaceDir { id, seen, cwd } => {
+                let space = self.space_mut(&id)?;
+                if space.cwd != seen && space.cwd != cwd {
+                    return Err(t!("空间目录刚被改过，请核对后再选").into());
+                }
+                space.cwd = cwd;
             }
             Edit::AddTask(task) => self.push_task(task)?,
             Edit::NoteTask {

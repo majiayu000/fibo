@@ -273,30 +273,44 @@ fn task_edit_preserves_individual_criteria_and_tab_title_tracks_ownership() {
 fn update_space_renames_and_moves_only_an_existing_space() {
     let mut w = workspace();
     let id = w.spaces[0].id.clone();
-    w.edit(Edit::UpdateSpace(Space {
+    w.edit(Edit::RenameSpace {
         id: id.clone(),
+        seen: w.spaces[0].name.clone(),
         name: "新名字".into(),
+    })
+    .unwrap();
+    w.edit(Edit::SetSpaceDir {
+        id: id.clone(),
+        seen: w.spaces[0].cwd.clone(),
         cwd: "/tmp".into(),
-    }))
+    })
     .unwrap();
     assert_eq!(
         (w.spaces[0].name.as_str(), w.spaces[0].cwd.as_str()),
         ("新名字", "/tmp")
     );
     assert!(
-        w.edit(Edit::UpdateSpace(Space {
+        w.edit(Edit::RenameSpace {
             id: "missing".into(),
+            seen: "original".into(),
             name: "x".into(),
-            cwd: "/tmp".into(),
-        }))
+        })
         .is_err()
     );
     assert!(
-        w.edit(Edit::UpdateSpace(Space {
-            id,
-            name: " ".into(),
+        w.edit(Edit::SetSpaceDir {
+            id: "missing".into(),
+            seen: String::new(),
             cwd: "/tmp".into(),
-        }))
+        })
+        .is_err()
+    );
+    assert!(
+        w.edit(Edit::RenameSpace {
+            id,
+            seen: w.spaces[0].name.clone(),
+            name: " ".into(),
+        })
         .is_err()
     );
 }

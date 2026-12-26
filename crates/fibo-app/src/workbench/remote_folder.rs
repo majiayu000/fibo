@@ -12,7 +12,10 @@ const SETTLE: Duration = Duration::from_millis(150);
 const SHOWN: usize = 6;
 
 pub(super) enum FolderTarget {
-    Space(SpaceFilter),
+    Space {
+        space: SpaceFilter,
+        seen: String,
+    },
     /// The detail belongs to the attached workbench itself, even in a standalone window.
     DueTask(String),
 }
@@ -39,7 +42,7 @@ impl FolderField {
 
     pub(super) fn sidebar_host(&self) -> Option<&str> {
         match &self.target {
-            FolderTarget::Space(space) => space.host.as_deref(),
+            FolderTarget::Space { space, .. } => space.host.as_deref(),
             FolderTarget::DueTask(_) => None,
         }
     }
@@ -96,6 +99,31 @@ fn refusal(error: &str) -> String {
 }
 
 impl Workbench {
+    fn begin_space_folder_field(
+        &mut self,
+        target: SpaceFilter,
+        popup: Option<gpui::Point<gpui::Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(space) = self
+            .sidebar_source(target.host.as_deref(), cx)
+            .and_then(|w| w.workspace.spaces.iter().find(|s| s.id == target.id))
+        else {
+            return;
+        };
+        let seen = space.cwd.clone();
+        self.begin_folder_field(
+            FolderTarget::Space {
+                space: target,
+                seen,
+            },
+            popup,
+            window,
+            cx,
+        );
+    }
+
     /// 「输入那台电脑上的路径…」: the field, starting at home there.
     pub(super) fn begin_folder_field(
         &mut self,
@@ -223,10 +251,10 @@ impl Workbench {
             return;
         };
         match typing.target {
-            FolderTarget::Space(space) => {
+            FolderTarget::Space { space, seen } => {
                 self.layout.choosing_dir = None;
                 self.on_sidebar_owner(space.host.as_deref(), cx, |w, cx| {
-                    w.set_space_dir(&space.id, cwd.to_owned(), cx);
+                    w.set_space_dir(&space.id, seen, cwd.to_owned(), cx);
                 });
             }
             FolderTarget::DueTask(task) => self.set_due_folder(&task, cwd.to_owned()),
@@ -269,7 +297,8 @@ impl Workbench {
         cx: &Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         let typing = self.layout.folder_field.as_ref().filter(|t| {
-            t.popup.is_none() && matches!(&t.target, FolderTarget::Space(s) if s.id == space.id)
+            t.popup.is_none()
+                && matches!(&t.target, FolderTarget::Space { space: s, .. } if s.id == space.id)
         });
         let Some(typing) = typing else {
             let id = space.id.clone();
@@ -284,12 +313,7 @@ impl Workbench {
                 .text_size(px(T::SMALL))
                 .text_color(T::color(T::link()))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.begin_folder_field(
-                        FolderTarget::Space(SpaceFilter::local(id.clone())),
-                        None,
-                        window,
-                        cx,
-                    )
+                    this.begin_space_folder_field(SpaceFilter::local(id.clone()), None, window, cx)
                 }))
                 .into_any_element(),
             ];
@@ -314,7 +338,7 @@ impl Workbench {
             .space_menu
             .take()
             .map_or_else(|| gpui::point(px(T::S20), px(T::TOP)), |(_, at)| at);
-        self.begin_folder_field(FolderTarget::Space(target), Some(position), window, cx);
+        self.begin_space_folder_field(target, Some(position), window, cx);
     }
 
     pub(super) fn folder_popup(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
@@ -400,12 +424,7 @@ impl Workbench {
     ) {
         if self.layout.folder_field.is_none() {
             self.layout.choosing_dir = Some(space.to_owned());
-            self.begin_folder_field(
-                FolderTarget::Space(SpaceFilter::local(space.to_owned())),
-                None,
-                window,
-                cx,
-            );
+            self.begin_space_folder_field(SpaceFilter::local(space.to_owned()), None, window, cx);
         }
         if let Some(typing) = &self.layout.folder_field {
             typing.field.update(cx, |f, cx| {
