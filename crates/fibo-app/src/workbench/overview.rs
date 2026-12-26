@@ -111,7 +111,10 @@ impl Workbench {
     }
     /// The board, or 总管 when `overview.manager.on` says so.
     pub(super) fn open_overview(&mut self, cx: &mut Context<Self>) {
-        self.hosts.behind_board = self.hosts.showing.clone();
+        // The manager and the board share one way back to the original workbench.
+        if self.hosts.behind_board.is_none() {
+            self.hosts.behind_board = self.hosts.showing.clone();
+        }
         self.leave_host(cx);
         self.overview.closed_only = false;
         self.overview.welcome = false;

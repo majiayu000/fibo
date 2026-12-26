@@ -513,6 +513,47 @@ mod routes {
     }
 
     #[gpui::test]
+    fn switching_between_manager_and_board_keeps_the_original_alias_or_local_tab(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::keymap::Action;
+        let cx = cx.add_empty_window();
+        let local = bench(cx, "here", Workspace::default());
+        let ssh = bench(cx, "same-instance", Workspace::default());
+        let relay = bench(cx, "same-instance", Workspace::default());
+        relay.update(cx, |r, _| r.hosts.embedded = true);
+        local.update_in(cx, |w, window, cx| {
+            w.store.begin_busy(None);
+            w.machines = vec![alias("ssh"), alias("relay")];
+            w.hosts.views = vec![("ssh".into(), ssh), ("relay".into(), relay.clone())];
+            w.subscribe_host(&relay, window, cx);
+        });
+        for original in [None, Some("relay")] {
+            for (first, second) in [
+                (Action::Manager, Action::Overview),
+                (Action::Overview, Action::Manager),
+            ] {
+                local.update_in(cx, |w, window, cx| {
+                    if let Some(host) = original {
+                        w.draw_host(host.into(), cx);
+                    }
+                    assert!(w.shortcut(first, window, cx));
+                });
+                local.update_in(cx, |w, window, cx| {
+                    assert!(w.nav.overview());
+                    assert_eq!(w.hosts.behind_board.as_deref(), original);
+                    assert!(w.shortcut(second, window, cx));
+                    assert_eq!(w.manager_open(), matches!(second, Action::Manager));
+                    assert!(w.nav.overview());
+                    w.leave_overview(cx);
+                    assert_eq!(w.hosts.showing.as_deref(), original);
+                    assert!(w.hosts.behind_board.is_none());
+                });
+            }
+        }
+    }
+
+    #[gpui::test]
     fn leaving_a_hosted_queue_then_the_board_returns_to_the_original_alias(
         cx: &mut TestAppContext,
     ) {
