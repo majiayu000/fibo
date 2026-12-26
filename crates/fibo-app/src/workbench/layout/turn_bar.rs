@@ -16,7 +16,8 @@ pub(in crate::workbench) struct Branches {
 
 #[derive(Default)]
 struct Entry {
-    value: Branch,
+    // No reply yet (or a failed read) is distinct from a non-Git folder.
+    value: Option<Branch>,
     at: Option<std::time::Instant>,
     upstream: bool,
     loading: bool,
@@ -137,8 +138,17 @@ impl Workbench {
         upstream: bool,
         cx: &Context<Self>,
     ) -> Branch {
+        self.branch_reply(dir, upstream, cx).unwrap_or_default()
+    }
+
+    pub(in crate::workbench) fn branch_reply(
+        &self,
+        dir: &str,
+        upstream: bool,
+        cx: &Context<Self>,
+    ) -> Option<Branch> {
         if dir.is_empty() {
-            return Branch::default();
+            return Some(Branch::default());
         }
         let remote = self.host.attached() || self.hosts.embedded;
         let mut cache = self.layout.branches.borrow_mut();
@@ -182,7 +192,7 @@ impl Workbench {
             let mut cache = branches.borrow_mut();
             let mut changed = false;
             for (dir, counted) in dirs.into_iter().zip(upstream) {
-                let branch = read.next().unwrap_or_default();
+                let branch = read.next();
                 let Some(entry) = cache.known.get_mut(&dir) else {
                     continue;
                 };
@@ -634,11 +644,22 @@ fn audit_parity_remembered_worktree_choice_survives_failed_lookup(cx: &mut gpui:
         w.tasks.in_worktree = true;
         let path = w.workspace.space_start_dir("space").to_owned();
         assert!(!path.is_empty());
-        let mut entry = Entry {
+        w.workspace.tasks.push(Task {
+            id: "task".into(),
+            space: "space".into(),
+            title: "work".into(),
+            description: String::new(),
+            acceptance: vec![],
+            agent: Agent::Codex,
+        });
+        let entry = Entry {
+            value: Some(Branch {
+                name: Some("main".into()),
+                upstream: None,
+            }),
             at: Some(std::time::Instant::now()),
             ..Default::default()
         };
-        entry.value.name = Some("main".into());
         w.layout
             .branches
             .borrow_mut()
@@ -663,12 +684,25 @@ fn audit_parity_remembered_worktree_choice_survives_failed_lookup(cx: &mut gpui:
         assert!(!w.layout.branches.borrow().known[path].loading);
         assert!(w.git_branch(path, cx).is_none());
         assert!(w.tasks.in_worktree);
+        assert!(w.worktree_wanted_for_task("task", cx));
         w.store.begin_busy(None);
         w.start_from_empty_tab(None, cx);
         w.end_busy();
-        assert!(
-            w.store.next_launch().is_none_or(|l| l.worktree.is_some()),
-            "same directory after failed branch lookup: a regular launch was queued"
-        );
+        assert!(w.store.next_launch().unwrap().worktree.is_some());
+
+        // A successful reply for a plain directory is different from no reply.
+        let path = w.workspace.space_start_dir("space");
+        w.layout
+            .branches
+            .borrow_mut()
+            .known
+            .get_mut(path)
+            .unwrap()
+            .value = Some(Branch::default());
+        assert!(!w.worktree_wanted_for_task("task", cx));
+        w.store.begin_busy(None);
+        w.start_from_empty_tab(None, cx);
+        w.end_busy();
+        assert!(w.store.next_launch().unwrap().worktree.is_none());
     });
 }
