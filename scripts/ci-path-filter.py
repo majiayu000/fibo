@@ -18,7 +18,8 @@ def compile_pattern(glob):
     if re.search(r"[?+\[\]]", glob):
         raise SystemExit(f"{glob!r}: only ** and * are understood here")
     regex = re.escape(glob).replace(r"\*\*/", "(?:.*/)?").replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
-    return re.compile(regex)
+    # Git paths are NUL-delimited. A directory name can contain a newline.
+    return re.compile(regex, re.DOTALL)
 
 
 def touches(path, rules):
