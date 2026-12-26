@@ -633,5 +633,25 @@ mod routes {
         });
     }
 
-    include!("parity_tests.rs");
+    fn audit_active() -> Workspace {
+        let mut w = crate::workbench::tests::fixture();
+        let s = &mut w.agent_sessions[0];
+        s.current = true;
+        s.terminal = Some("t0".into());
+        s.outcome = Outcome::Open;
+        w.content.insert(
+            s.id.clone(),
+            Content {
+                interactive: true,
+                turn: Turn::Completed,
+                updated: now(),
+                ..Default::default()
+            }
+            .into(),
+        );
+        w
+    }
+
+    mod parity;
+    mod sidebar_parity;
 }
