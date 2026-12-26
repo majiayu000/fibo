@@ -361,16 +361,44 @@ fn desktop_open_inherits_once_and_replays_only_the_same_placed_shell() {
     else {
         panic!("missing baseline");
     };
-    let Reply::WorkspaceDelta(delta) = h
-        .call(Request::BriefAll(
-            Some(base.stamp),
-            Box::new(new_tab.clone()),
-        ))
-        .unwrap()
-    else {
+    // No second client request should be needed to attach after the edit.
+    use fibo_core::protocol::{read_frame, receive_reply, send, send_client_hello, CONTROL, READY};
+    let connect = || {
+        let mut stream = fibo_platform::local::Stream::connect(&h.socket()).unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        send_client_hello(&mut stream).unwrap();
+        receive_reply(&mut stream).unwrap();
+        stream
+    };
+    let mut writer = connect();
+    send(
+        &mut writer,
+        CONTROL,
+        &Request::BriefAll(Some(base.stamp), Box::new(new_tab.clone())),
+    )
+    .unwrap();
+    let Reply::WorkspaceDelta(delta) = receive_reply(&mut writer).unwrap() else {
         panic!("missing incremental receipt");
     };
     assert_eq!(delta.base.as_ref(), Some(&base.stamp));
+    assert!(matches!(
+        receive_reply(&mut writer).unwrap(),
+        Reply::Attached { writable: true, .. }
+    ));
+    while read_frame(&mut writer).unwrap().0 != READY {}
+    let mut replay = connect();
+    send(&mut replay, CONTROL, &new_tab).unwrap();
+    receive_reply(&mut replay).unwrap();
+    assert!(matches!(
+        receive_reply(&mut replay).unwrap(),
+        Reply::Attached {
+            writable: false,
+            ..
+        }
+    ));
+    drop(replay);
     h.call(split.clone()).unwrap();
     let w = h.workspace();
     assert_eq!(w.terminal_tab("new").unwrap().space, "deep");
