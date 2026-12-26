@@ -236,7 +236,7 @@ pub fn round_trip(
     }
 }
 
-pub(super) fn greet(stream: &mut local::Stream, wait: Duration) -> std::io::Result<String> {
+pub(crate) fn greet(stream: &mut local::Stream, wait: Duration) -> std::io::Result<String> {
     stream.set_read_timeout(Some(wait))?;
     stream.set_write_timeout(Some(wait))?;
     fibo_core::protocol::send_client_hello(stream)?;
@@ -270,36 +270,39 @@ pub(super) fn time_ways(
     local: &Path,
     relay: bool,
     host: &str,
-    stopped: &dyn Fn() -> bool,
+    stopped: &(dyn Fn() -> bool + Sync),
 ) {
-    let mut kept: [Option<local::Stream>; 2] = [None, None];
-    while !stopped() {
-        for via in [Via::Ssh, Via::Relay] {
-            if ways.is_stopped() {
-                return;
-            }
-            if via == Via::Relay && (!relay || ways.relay_rejected()) {
-                kept[slot(via)] = None;
-                continue;
-            }
-            let (rtt, link) = round_trip(&beside(local, via), kept[slot(via)].take(), PROBE_WAIT);
-            kept[slot(via)] = link;
+    // A silent greeting or probe on one way must not delay the other's first
+    // response or its next sample. Each worker owns a single, reused probe link.
+    let time_way = |via| {
+        let socket = beside(local, via);
+        let mut kept = None;
+        let running = |s: &State| !(s.stopped || via == Via::Relay && s.relay_rejected);
+        while !stopped() && running(&crate::sync::lock(&ways.state)) {
+            let (rtt, link) = round_trip(&socket, kept, PROBE_WAIT);
+            kept = link;
             if let Some(next) = ways.probed(via, rtt) {
                 log::info!("forward {host}: now {}", next.word());
             }
+            let s = crate::sync::lock(&ways.state);
+            let delay = if s.active.is_none() {
+                Duration::from_millis(100)
+            } else {
+                EVERY
+            };
+            drop(
+                ways.changed
+                    .wait_timeout_while(s, delay, |s| running(s))
+                    .unwrap_or_else(|e| e.into_inner()),
+            );
         }
-        let s = crate::sync::lock(&ways.state);
-        let delay = if s.active.is_none() {
-            Duration::from_millis(100)
-        } else {
-            EVERY
-        };
-        drop(
-            ways.changed
-                .wait_timeout_while(s, delay, |s| !s.stopped)
-                .unwrap_or_else(|e| e.into_inner()),
-        );
-    }
+    };
+    std::thread::scope(|scope| {
+        if relay {
+            scope.spawn(|| time_way(Via::Relay));
+        }
+        time_way(Via::Ssh);
+    });
 }
 
 /// Detach old owned listeners before any new splitter, supervisor or probe starts.
