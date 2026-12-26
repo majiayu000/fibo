@@ -469,6 +469,9 @@ export default function Inbox() {
               data={rows}
               keyExtractor={homeRowKey}
               renderItem={renderRow}
+              // Android disables clipping for sticky headers. Keep it off while
+              // empty too, so the first group never swaps out detached rows.
+              removeClippedSubviews={Platform.OS === 'android' ? false : undefined}
               contentContainerStyle={{ paddingTop: headerH + 4, paddingBottom: undo ? 72 : 16 }}
               scrollIndicatorInsets={{ top: headerH }}
               onScroll={hold.onScroll}

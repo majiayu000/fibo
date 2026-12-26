@@ -594,6 +594,8 @@ pub fn explain(rules: Arc<Rules>, tail: &str) -> Explained {
     }
     let joined = if rules.id == "codex" {
         crate::screen_lines::codex_lines(tail)
+    } else if rules.id == "opencode" && rules.source == Source::Bundled {
+        crate::screen_lines::opencode_lines(tail)
     } else {
         crate::screen_lines::logical(tail)
     };

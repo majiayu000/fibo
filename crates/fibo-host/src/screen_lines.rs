@@ -104,8 +104,12 @@ fn continues(above: &Row, row: &Row, room: usize) -> Option<&'static str> {
 /// The non-empty lines of `tail`, frames trimmed, with wrapped rows joined by a space.
 pub fn logical(tail: &str) -> Vec<String> {
     let lines: Vec<_> = tail.lines().collect();
-    let question = crate::screen_ask::last_question(&lines);
     let room = lines.iter().map(|l| width(l.trim_end())).max().unwrap_or(0);
+    join_rows(lines, room)
+}
+
+fn join_rows(lines: Vec<&str>, room: usize) -> Vec<String> {
+    let question = crate::screen_ask::last_question(&lines);
     let mut out: Vec<String> = vec![];
     let mut above: Option<Row> = None;
     for (i, line) in lines.into_iter().enumerate() {
@@ -130,6 +134,55 @@ pub fn logical(tail: &str) -> Vec<String> {
         above = Some(r);
     }
     out
+}
+
+/// Wide OpenCode panes draw the project directory beside the last menu entries
+/// and a version beside the empty bottom border. Keep the anchor check strict:
+/// only remove text aligned with that sidebar, never a subsequent output row.
+pub(crate) fn opencode_lines(tail: &str) -> Vec<String> {
+    let sidebar = tail.trim_end().lines().next_back().and_then(|bottom| {
+        let (pad, version) = bottom.split_once("• OpenCode ")?;
+        (pad.trim() == "┃"
+            && pad.ends_with("  ")
+            && version.split('.').count() == 3
+            && version.split('.').all(|part| part.parse::<u32>().is_ok()))
+        .then(|| width(pad))
+    });
+    let mut lines = if let Some(column) = sidebar {
+        let left = tail.lines().map(|line| {
+            if !line.trim_start().starts_with('┃') || line.len() <= column {
+                return line;
+            }
+            let (mut col, mut byte) = (0, 0);
+            for part in line.split_inclusive(' ') {
+                col += width(part);
+                byte += part.len();
+                if col >= column {
+                    break;
+                }
+            }
+            if col == column && line[..byte].ends_with("  ") {
+                line[..byte].trim_end()
+            } else {
+                line
+            }
+        });
+        // Keep the actual room. Inferring it from a short footer could join
+        // the next output row to that footer and revive an answered question.
+        join_rows(left.collect(), column)
+    } else {
+        logical(tail)
+    };
+    // The shortcut legend moves to its own row in narrow panes. Its padding
+    // must not replace a still-open permission, even on a resize without input.
+    for line in lines.iter_mut().rev().take(3) {
+        if let Some(buttons) = line.strip_suffix("ctrl+f fullscreen  ⇆ select  enter confirm") {
+            if buttons.starts_with("Allow once") && buttons.trim_end().ends_with("Reject") {
+                line.truncate(buttons.trim_end().len());
+            }
+        }
+    }
+    lines
 }
 
 /// Codex 0.179 lays out the three shortcuts on one, two or three rows.
