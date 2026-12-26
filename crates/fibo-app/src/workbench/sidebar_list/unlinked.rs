@@ -1,7 +1,6 @@
-//! 未关联的终端: Agents and programs in a tab here that no conversation is tied to, whether
-//! Fibo cannot read it (Codex on the shared daemon) or none is kept (a Claude Code that
-//! writes no record). They are not history, so they get a heading of their own, and their
-//! rows take the columns of the rows around them.
+//! Terminals with no linked conversation. In a recent list an active shell and
+//! Agents awaiting their first turn sit with fresh sessions. Other shells fold away.
+//! Directory and plugin lists keep their own unlinked heading.
 use super::*;
 use crate::ui::theme::Flat as F;
 use crate::workbench::sidebar_flat::{flat_row_box, flat_selected_edge};
@@ -15,8 +14,43 @@ pub(in crate::workbench) struct Unlinked {
     pub why: String,
     /// What its program reported; none when nothing did.
     pub group: Option<Status>,
+    agent: Option<Agent>,
+    shell: bool,
+    space: String,
     /// Another machine's: its index and the key its peek goes by.
     pub there: Option<(usize, String)>,
+}
+
+/// An adapter's specific message (e.g. recording is disabled) takes priority
+/// over the generic first-turn label. Don't infer a state from its prose.
+fn waiting_for_input(r: &RecognitionStatus, terminal: &str) -> bool {
+    !r.asks_first(terminal)
+        && !r.terminal_reports.contains_key(terminal)
+        && (!r.terminal_notes.contains_key(terminal)
+            || r.terminal_hints
+                .get(terminal)
+                .is_some_and(|hint| hint.starts_with(fibo_core::i18n::say(AGENT_UNBOUND_PREFIX))))
+}
+
+impl Unlinked {
+    pub(in crate::workbench) fn focused(&self, here: Option<&str>, route: Option<usize>) -> bool {
+        let (owner, key) = match &self.there {
+            Some((index, key)) => (Some(*index), key),
+            None => (None, &self.terminal),
+        };
+        owner == route && here == Some(key.as_str())
+    }
+
+    /// None goes in 其他终端. A question or a self-reported state takes precedence.
+    pub(in crate::workbench) fn section(&self, focused: bool) -> Option<Bucket> {
+        match self.group.map(bucket) {
+            Some(Bucket::Attention) => Some(Bucket::Attention),
+            Some(Bucket::Running) => Some(Bucket::Running),
+            _ if self.shell && !focused => None,
+            None | Some(Bucket::Fresh) => Some(Bucket::Fresh),
+            _ => None,
+        }
+    }
 }
 
 /// The heading, or none: no such terminal, no empty group.
@@ -101,37 +135,113 @@ impl Workbench {
         }
     }
 
-    /// Agents running in a tab of this workbench's machine that no evidence has tied to a
-    /// conversation yet, where `keep` lists their terminal: listed rather than missing, so
-    /// a CLI Fibo cannot read is never silent. A program that reports its own status
-    /// (OSC 7501) is listed the same way, its dot saying what it reported.
-    pub(in crate::workbench) fn unlinked_in(&self, keep: impl Fn(&str) -> bool) -> Vec<Unlinked> {
+    /// Count earlier waiting panes on this machine, whether or not the host
+    /// has already linked them. Binding alone should not rename the row.
+    pub(in crate::workbench) fn waiting_title(&self, agent: Agent, id: &str) -> String {
         let recognition = self.store.recognition();
-        let mut rows: Vec<_> = (recognition.terminal_notes.keys())
-            .chain(recognition.terminal_reports.keys())
-            .chain(recognition.terminal_trust.keys())
-            .chain(recognition.terminal_update.keys())
-            .chain(recognition.terminal_hooks.keys())
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .filter(|terminal| self.current_agent(terminal).is_none() && keep(terminal))
-            .map(|terminal| {
-                let (group, n) = crate::model::session_state::unlinked_view(
-                    recognition,
-                    &self.workspace,
-                    terminal,
-                )
-                .expect("listed from notes, reports or trust prompts");
-                Unlinked {
-                    terminal: terminal.clone(),
-                    note: n.note,
-                    why: n.why,
-                    group,
-                    there: None,
+        let facts = self.facts();
+        let number = 1 + self
+            .workspace
+            .terminals
+            .iter()
+            .take_while(|t| t.id != id)
+            .filter(|t| t.state == ProcessState::Running)
+            .filter(|t| match facts.current_agent(&self.workspace, &t.id) {
+                Some(s) => s.runtime == agent && status_of(&self.workspace, s) == Status::Fresh,
+                None => {
+                    recognition.terminal_agents.get(&t.id) == Some(&agent)
+                        && waiting_for_input(recognition, &t.id)
                 }
             })
-            .collect();
-        rows.sort_by(|a, b| a.terminal.cmp(&b.terminal));
+            .count();
+        let name = agent.name();
+        let agent = if number == 1 {
+            name.to_owned()
+        } else {
+            format!("{name} {number}")
+        };
+        t!("{agent} · 等待输入", agent)
+    }
+
+    /// A tab in the owner's space, without a current (or resuming) conversation.
+    pub(in crate::workbench) fn unlinked_in(
+        &self,
+        recent: bool,
+        keep: impl Fn(&Tab) -> bool,
+    ) -> Vec<Unlinked> {
+        let recognition = self.store.recognition();
+        let facts = self.facts();
+        let mut names = HashMap::new();
+        let mut rows = Vec::new();
+        for t in &self.workspace.terminals {
+            if t.state != ProcessState::Running
+                || facts.current_agent(&self.workspace, &t.id).is_some()
+                || self.resuming.resumed.values().any(|id| id == &t.id)
+            {
+                continue;
+            }
+            let Some(tab) = self
+                .workspace
+                .terminal_tab(&t.id)
+                .filter(|tab| !self.workspace.space_quiet(&tab.space) && keep(tab))
+            else {
+                continue;
+            };
+            let view = unlinked_view(recognition, &self.workspace, &t.id);
+            if !recent && view.is_none() {
+                continue;
+            }
+            let agent = recognition.terminal_agents.get(&t.id).copied();
+            let shell = view.is_none() && agent.is_none();
+            let (group, note, why) = match (view, agent) {
+                (Some((group, n)), _)
+                    if !recent || agent.is_none() || !waiting_for_input(recognition, &t.id) =>
+                {
+                    (group, n.note, n.why)
+                }
+                (view, Some(a)) => {
+                    let why = view
+                        .map_or_else(|| t.cwd.clone(), |(_, n)| format!("{}\n{}", n.note, n.why));
+                    (None, self.waiting_title(a, &t.id), why)
+                }
+                (_, None) => {
+                    let name = if let Some(title) = tab.custom_title() {
+                        title.to_owned()
+                    } else {
+                        let program = t.program_name();
+                        let folder = folder_name(&t.cwd);
+                        if folder.is_empty() {
+                            program.into()
+                        } else {
+                            format!("{folder} · {program}")
+                        }
+                    };
+                    let number = names.entry(name.clone()).or_insert(0);
+                    *number += 1;
+                    let note = if *number == 1 {
+                        name
+                    } else {
+                        format!("{name} {number}")
+                    };
+                    (None, note, t.cwd.clone())
+                }
+            };
+            rows.push(Unlinked {
+                terminal: t.id.clone(),
+                note,
+                why,
+                group,
+                agent,
+                shell,
+                space: tab.space.clone(),
+                there: None,
+            });
+        }
+        if recent {
+            rows.reverse();
+        } else {
+            rows.sort_by(|a, b| a.terminal.cmp(&b.terminal));
+        }
         rows
     }
     /// Machine `index`'s such terminals, from its workbench here, in `space` when given;
@@ -146,13 +256,11 @@ impl Workbench {
         else {
             return Vec::new();
         };
-        let v = crate::sync::lock(&remote.view);
         let w = view.read(cx);
-        let mut rows = w.unlinked_in(|t| {
-            !w.workspace.terminal_quiet(t)
-                && (w.workspace.terminal_tab(t))
-                    .is_some_and(|tab| space.is_none_or(|s| tab.space == s))
+        let mut rows = w.unlinked_in(self.sidebar.preset().group == Grouping::Recent, |tab| {
+            space.is_none_or(|s| tab.space == s)
         });
+        let v = crate::sync::lock(&remote.view);
         for r in &mut rows {
             r.there = Some((index, super::super::machines::remote_key(&v, &r.terminal)));
         }
@@ -173,93 +281,108 @@ impl Workbench {
             _ => Vec::new(),
         }
     }
-    /// The group under the column's lists, in the chosen preset's look.
+    /// Directory and plugin lists retain the separate unlinked group.
     pub(in crate::workbench) fn unlinked_rows(
         &self,
         rows: Vec<Unlinked>,
-        recent: bool,
         cx: &Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         let Some((title, count)) = heading_text(rows.len()) else {
             return vec![];
         };
         let here = self.in_front(cx);
-        let remote = self.front_listed_route();
+        let route = self.front_listed_route();
+        std::iter::once(self.heading(title.to_owned(), count, cx).into_any_element())
+            .chain(rows.iter().filter_map(|row| {
+                self.unlinked_row(row, row.focused(here.as_deref(), route), false, cx)
+            }))
+            .collect()
+    }
+
+    pub(in crate::workbench) fn unlinked_row(
+        &self,
+        row: &Unlinked,
+        focused: bool,
+        recent: bool,
+        cx: &Context<Self>,
+    ) -> Option<gpui::AnyElement> {
         let look = match (recent, self.sidebar.dense()) {
             (true, _) => Look::Flat,
             (false, true) => Look::Dense,
             (false, false) => Look::Standard,
         };
-        let head = if recent {
-            Self::flat_group(title, count)
-        } else {
-            self.heading(title.to_owned(), count, cx)
+        let terminal = row.terminal.clone();
+        let why = row.why.clone();
+        let (id, host) = match &row.there {
+            Some((index, _)) => (
+                format!("remote-unread-{index}-{terminal}"),
+                Some(self.machine_host(*index)?),
+            ),
+            None => (format!("unread-row-{terminal}"), None),
         };
-        std::iter::once(head.into_any_element())
-            .chain(rows.into_iter().filter_map(|row| {
-                let Unlinked {
-                    terminal,
-                    note,
-                    why,
-                    group,
-                    there,
-                } = row;
-                let key = there.as_ref().map_or(&terminal, |(_, key)| key);
-                let focused = here.as_ref() == Some(key)
-                    && there
-                        .as_ref()
-                        .map_or(remote.is_none(), |(i, _)| remote == Some(*i));
-                let id = gpui::SharedString::from(match &there {
-                    Some((index, _)) => format!("remote-unread-{index}-{terminal}"),
-                    None => format!("unread-row-{terminal}"),
-                });
-                let host = match &there {
-                    Some((i, _)) => Some(self.machine_host(*i)?),
-                    None => None,
-                };
-                Some(
-                    row_box(id, look, focused)
-                        .child(self.row_mark(look, group, cx))
-                        .child(row_text(look, note))
-                        .when(recent && focused, |d| d.child(flat_selected_edge()))
-                        .tooltip(move |_, cx| {
-                            cx.new(|_| super::super::render::TextTip(why.clone().into()))
-                                .into()
-                        })
-                        .map(|d| {
-                            let host = host.clone();
-                            let terminal = terminal.clone();
-                            d.on_mouse_down(
-                                gpui::MouseButton::Right,
-                                cx.listener(
-                                    move |this, event: &gpui::MouseDownEvent, window, cx| {
-                                        cx.stop_propagation();
-                                        this.unlinked_menu(
-                                            host.as_deref(),
-                                            &terminal,
-                                            event.position,
-                                            window,
-                                            cx,
-                                        );
-                                    },
-                                ),
-                            )
-                        })
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if let Some(host) = &host {
-                                if let Some(index) = this.machine_index(host) {
-                                    this.click_there(index, &terminal, false, window, cx);
-                                }
-                                return;
-                            }
-                            // As a session row's click does, or the peek stays over the terminal.
-                            this.close_peek(cx);
-                            this.focus_terminal(&terminal, window, cx);
-                        }))
-                        .into_any_element(),
-                )
-            }))
-            .collect()
+        let mark = if recent && row.group.is_none() && (row.shell || row.agent.is_some()) {
+            crate::workbench::sidebar_flat::fresh_mark(row.agent, focused)
+        } else {
+            self.row_mark(look, row.group, cx)
+        };
+        let space = if recent
+            && row.agent.is_some()
+            && self.sidebar.filtered_space(host.as_deref()).is_none()
+        {
+            self.sidebar_source(host.as_deref(), cx)
+                .and_then(|w| w.workspace.spaces.iter().find(|s| s.id == row.space))
+                .map(|s| self.space_tag(&s.id, &s.name))
+        } else {
+            None
+        };
+        Some(
+            row_box(id.into(), look, focused)
+                .child(mark)
+                .child(row_text(look, row.note.clone()))
+                .children(space)
+                .when(recent && focused, |d| {
+                    let key = row.there.as_ref().map_or(&terminal, |(_, key)| key);
+                    d.child(flat_selected_edge()).child(
+                        self.note_remote_row(
+                            key.clone(),
+                            row.section(true).unwrap_or(Bucket::Stopped),
+                        ),
+                    )
+                })
+                .tooltip(move |_, cx| {
+                    cx.new(|_| super::super::render::TextTip(why.clone().into()))
+                        .into()
+                })
+                .map(|d| {
+                    let host = host.clone();
+                    let terminal = terminal.clone();
+                    d.on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.unlinked_menu(
+                                host.as_deref(),
+                                &terminal,
+                                event.position,
+                                window,
+                                cx,
+                            );
+                        }),
+                    )
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(host) = &host {
+                        if let Some(index) = this.machine_index(host) {
+                            this.click_there(index, &terminal, false, window, cx);
+                        }
+                        return;
+                    }
+                    // As a session row's click does, or the peek stays over the terminal.
+                    this.close_peek(cx);
+                    this.focus_terminal(&terminal, window, cx);
+                }))
+                .into_any_element(),
+        )
     }
 
     /// A terminal with no linked session gets its owner's ordinary pane menu.
@@ -337,6 +460,65 @@ mod tests {
     fn no_such_terminal_means_no_heading() {
         assert_eq!(heading_text(0), None);
         assert_eq!(heading_text(2), Some((TITLE, 2)));
+    }
+
+    #[cfg(feature = "visual-test")]
+    #[gpui::test]
+    fn the_heading_plus_and_fresh_shell_belong_to_the_selected_machine(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::machines::{Link, Remote, Spec};
+        use crate::workbench::tests::{bench, fixture};
+        let cx = cx.add_empty_window();
+        let here = bench(cx, "here", fixture());
+        let there = bench(cx, "far", fixture());
+        let remote = Remote::new(Spec::new("far".into()));
+        {
+            let mut v = remote.view.lock().unwrap();
+            v.link = Link::Online;
+            v.snapshot = Some(("far".into(), 1));
+        }
+        there.update(cx, |w, _| {
+            w.store.begin_busy(None);
+            w.nav.focused = Some("t0".into());
+        });
+        here.update(cx, |w, cx| {
+            w.store.begin_busy(None);
+            w.nav.focused = Some("t0".into());
+            w.machines.push(remote);
+            w.hosts.views.push(("far".into(), there.clone()));
+            w.sidebar.preset = "machine-fold".into();
+            let key = Workbench::machine_section_key("far");
+            w.sidebar.toggled.insert(key.clone(), false);
+            w.sidebar.toggled.insert("machine:local".into(), false);
+            let local = w.unlinked_in(true, |_| true);
+            let far = w.remote_unlinked(0, Some("space"), cx);
+            let shell = far.iter().find(|row| row.terminal == "t0").unwrap();
+            let home = local.iter().find(|row| row.terminal == "t0").unwrap();
+            let active = |w: &Workbench, row: &Unlinked, cx: &gpui::App| {
+                row.section(row.focused(w.in_front(cx).as_deref(), w.front_listed_route()))
+            };
+            assert_eq!(active(w, home, cx), Some(Bucket::Fresh));
+            assert_eq!(active(w, shell, cx), None);
+            assert!(w.remote_unlinked(0, Some("away"), cx).is_empty());
+            w.open_heading_shell(Some("far"), cx);
+            assert!(w.sidebar.open(&key, true));
+            w.store.end_busy();
+            assert!(w.store.next_launch().is_none());
+            assert!(there.update(cx, |owner, _| {
+                owner.store.end_busy();
+                owner.store.next_launch().is_some()
+            }));
+            assert_eq!(active(w, home, cx), None);
+            assert_eq!(active(w, shell, cx), Some(Bucket::Fresh));
+            w.store.begin_busy(None);
+            w.open_heading_shell(None, cx);
+            assert!(w.sidebar.open("machine:local", true));
+            w.store.end_busy();
+            assert!(w.store.next_launch().is_some());
+            assert_eq!(active(w, home, cx), Some(Bucket::Fresh));
+            assert_eq!(active(w, shell, cx), None);
+        });
     }
 
     /// 「两个栏不是一样宽的」: a row's box starts where the search field and the chips do,

@@ -72,6 +72,27 @@ pub(super) fn flat_unknown() -> gpui::AnyElement {
     crate::ui::widgets::unknown_mark(F::STATE, F::STATE + 3., ink(F::idle())).into_any_element()
 }
 
+/// A new terminal takes the same mark as its pane, in the state column.
+pub(super) fn fresh_mark(agent: Option<Agent>, selected: bool) -> gpui::AnyElement {
+    let color = ink(if selected { T::link() } else { F::second() });
+    let icon = match agent {
+        Some(a) => super::board::agent_mark(a, color),
+        None => gpui::svg()
+            .path("icons/terminal.svg")
+            .size(px(T::BOARD_MARK))
+            .flex_shrink_0()
+            .text_color(color)
+            .into_any_element(),
+    };
+    div()
+        .w(px(F::STATE))
+        .flex_shrink_0()
+        .flex()
+        .justify_center()
+        .child(icon)
+        .into_any_element()
+}
+
 /// A row of the list, without its contents: where its state and text go, its corners, and
 /// its background selected and under the pointer. `two` is for a second line below the first.
 pub(super) fn flat_row_box(
@@ -252,11 +273,6 @@ impl Workbench {
             )
             .child(div().text_color(ink(F::third())).child(count.to_string()))
     }
-    /// The room a group heading leaves above itself, for rows on top under no heading
-    /// (the sessions just opened), so they do not sit against the space chips.
-    pub(super) fn flat_gap() -> gpui::AnyElement {
-        div().h(px(T::S14)).into_any_element()
-    }
     /// Closed sessions past the ones listed under 更早: one line that opens them in 鸟瞰.
     pub(super) fn flat_closed_more(&self, count: usize, cx: &Context<Self>) -> gpui::AnyElement {
         div()
@@ -330,17 +346,21 @@ impl Workbench {
             .renaming_session
             .as_ref()
             .filter(|(id, ..)| id == &session.id);
+        let title = div()
+            .flex_1()
+            .min_w_0()
+            .text_size(px(F::TITLE))
+            .line_height(px(F::TITLE_LINE))
+            .text_color(ink(title_ink));
         let title = match renaming {
             Some((_, field, _)) => div().flex_1().min_w_0().child(field.clone()),
-            None => from.session_title_cell(
-                session,
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(F::TITLE))
-                    .line_height(px(F::TITLE_LINE))
-                    .text_color(ink(title_ink)),
-            ),
+            None if g == Status::Fresh && from.workspace.session_name(session).is_none() => {
+                let id = session.terminal.as_deref().unwrap_or_default();
+                title
+                    .truncate()
+                    .child(from.waiting_title(session.runtime, id))
+            }
+            None => from.session_title_cell(session, title),
         };
         // Narrowed to one space, every row's space is the same and goes unsaid.
         let narrowed = match there {
@@ -407,6 +427,8 @@ impl Workbench {
             .when(two, |d| d.mt(px(T::S4)))
             .child(if quiet {
                 super::sidebar_machines::quiet::quiet_ring().into_any_element()
+            } else if g == Status::Fresh {
+                fresh_mark(Some(session.runtime), selected)
             } else {
                 self.flat_session_mark(if set_aside { Status::Paused } else { g }, attention, cx)
             });

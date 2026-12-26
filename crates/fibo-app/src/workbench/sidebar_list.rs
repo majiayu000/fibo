@@ -18,6 +18,7 @@ mod unlinked;
 
 pub(super) use list_scroll::ListScroll;
 pub(super) use prefs::SidebarPrefs;
+pub(super) use unlinked::Unlinked;
 
 /// How a row's second line opens when the session asks you something.
 pub(super) const ASKS: &str = tk!("问你：");
@@ -105,8 +106,8 @@ pub(super) enum End {
     Nothing,
 }
 
-/// 会话优先's sections: sessions just opened and not spoken to yet (on top, under no
-/// heading), 要你处理 (asking, failed, or a finished turn to check), 在跑, the stopped
+/// 会话优先's sections: sessions just opened and not spoken to yet (新开的),
+/// 要你处理 (asking, failed, or a finished turn to check), 在跑, the stopped
 /// ones (stopped short or put off), and what has gone quiet, each newest first. `when` is the turn's start for a running row, so two running rows never trade
 /// places while they print, and its last update otherwise.
 pub(super) struct RecentOrder<R> {

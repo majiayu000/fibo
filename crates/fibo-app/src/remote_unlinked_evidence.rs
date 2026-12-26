@@ -9,7 +9,9 @@ pub(super) async fn opens(handle: WindowHandle<workbench::Workbench>, cx: &mut g
     for _ in 0..120 {
         clicked = handle
             .update(cx, |v, window, cx| {
-                v.visual_click_remote_unlinked("loose", window, cx)
+                // A row can arrive while connecting. The pane menu needs a live owner.
+                v.visual_machine_rows("me@far").is_some_and(|r| r.0)
+                    && v.visual_click_remote_unlinked("loose", window, cx)
             })
             .unwrap();
         if clicked {
@@ -18,7 +20,13 @@ pub(super) async fn opens(handle: WindowHandle<workbench::Workbench>, cx: &mut g
         executor.timer(Duration::from_millis(250)).await;
     }
     assert!(clicked, "the other machine's 未关联的终端 row never showed");
-    executor.timer(Duration::from_millis(400)).await;
+    // The embedded workbench applies the requested focus on its first frame.
+    // An offscreen window may not receive a display tick while the test waits.
+    cx.update_window(handle.into(), |_, window, app| {
+        window.refresh();
+        window.draw(app).clear(app);
+    })
+    .unwrap();
     // Peek on: it floats up. Peek off: that machine's workbench is drawn here, on it.
     let (peek, hosted) = handle
         .update(cx, |v, _, cx| {

@@ -349,6 +349,7 @@ impl Workbench {
             true
         });
         if opened == Some(true) {
+            self.reveal_machine(host.and_then(|host| self.machine_index(host)), id);
             self.close_peek(cx);
             if let Some(host) = host {
                 self.draw_host(host.to_owned(), cx);

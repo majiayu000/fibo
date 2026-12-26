@@ -83,6 +83,7 @@ impl Workbench {
         sessions: Vec<Listed>,
         closed: &super::super::sidebar_wasm::Closed,
         current: Option<&str>,
+        unlinked: &[Unlinked],
         cx: &Context<Self>,
     ) -> (Vec<gpui::AnyElement>, usize, bool) {
         let preset = self.sidebar.preset();
@@ -207,7 +208,16 @@ impl Workbench {
                 }
             }
             Grouping::Recent => {
-                self.recent_rows(None, sessions, &remote, Some(closed), current, &mut out, cx);
+                self.recent_rows(
+                    None,
+                    sessions,
+                    &remote,
+                    unlinked,
+                    Some(closed),
+                    current,
+                    &mut out,
+                    cx,
+                );
                 owns_closed = true;
             }
             Grouping::Wasm => {

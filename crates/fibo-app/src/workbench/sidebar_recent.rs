@@ -1,7 +1,9 @@
 //! 会话优先's list: what needs you, what runs, then 今天 and 更早. With other machines
 //! configured their rows sort into the same sections by the same rule; each machine's own
 //! host said what state they are in.
-use super::sidebar_list::{End, Listed, RecentOrder, RowDetail, recent_order, split_today};
+use super::sidebar_list::{
+    End, Listed, RecentOrder, RowDetail, Unlinked, recent_order, split_today,
+};
 use super::sidebar_machines::MachineRow;
 use super::sidebar_wasm::Closed;
 use super::*;
@@ -61,6 +63,7 @@ impl Workbench {
         host: Option<&str>,
         sessions: Vec<Listed>,
         remote: &[MachineRow],
+        terminals: &[Unlinked],
         closed: Option<&Closed>,
         current: Option<&str>,
         out: &mut Vec<gpui::AnyElement>,
@@ -113,34 +116,85 @@ impl Workbench {
                     .map(RowDetail::Text)
             })
         };
-        // Just opened, nothing said yet: on top under no heading, outside history.
-        if !fresh.is_empty() {
-            out.push(Self::flat_gap());
+        // No second source of "new": the frontmost shell, then its recognised
+        // Agent, then its fresh conversation occupy the same place in this list.
+        let here = self.in_front(cx);
+        let route = self.front_listed_route();
+        let mut pending = Vec::new();
+        let mut asking = Vec::new();
+        let mut working = Vec::new();
+        let mut other = Vec::new();
+        for t in terminals {
+            let focused = t.focused(here.as_deref(), route);
+            let group = match t.section(focused) {
+                Some(Bucket::Fresh) => &mut pending,
+                Some(Bucket::Attention) => &mut asking,
+                Some(Bucket::Running) => &mut working,
+                _ => &mut other,
+            };
+            group.push((t, focused));
+        }
+        let count = fresh.len() + pending.len();
+        if count > 0 {
+            out.push(Self::flat_group(Status::Fresh.label(), count).into_any_element());
+        }
+        // Keep the selected pane first across the binding handoff.
+        let linked = |item: &Item| match item {
+            Item::Here(l) => current == Some(l.0.id.as_str()),
+            Item::There(r) => r.shown,
+        };
+        let (front, fresh): (Vec<_>, Vec<_>) = fresh.into_iter().partition(linked);
+        let render_fresh = |item: Item, out: &mut Vec<gpui::AnyElement>| match item {
+            Item::Here(l) => push(out, l, None, End::State),
+            Item::There(r) => out.push(self.machine_row(r, None, cx)),
+        };
+        for item in front {
+            render_fresh(item, out);
+        }
+        pending.sort_by_key(|(_, focused)| !focused);
+        for (row, focused) in pending {
+            out.extend(self.unlinked_row(row, focused, true, cx));
         }
         for item in fresh {
-            match item {
-                Item::Here(l) => push(out, l, None, End::State),
-                Item::There(r) => out.push(self.machine_row(r, None, cx)),
-            }
+            render_fresh(item, out);
         }
-        for (key, title, rows) in [
-            ("recent:need", fibo_core::status::needs_you_word(), need),
-            ("recent:running", Status::Running.label(), running),
+        for (key, title, rows, loose, default) in [
+            (
+                "recent:need",
+                fibo_core::status::needs_you_word(),
+                need,
+                asking,
+                true,
+            ),
+            (
+                "recent:running",
+                Status::Running.label(),
+                running,
+                working,
+                true,
+            ),
+            ("recent:terminals", t!("其他终端"), Vec::new(), other, false),
         ] {
-            if rows.is_empty() {
+            let count = rows.len() + loose.len();
+            if count == 0 {
                 continue;
             }
             let part = key;
             let key = &fold_key(part);
-            out.push(self.flat_fold(key, title, rows.len(), true, cx));
-            let open = self.sidebar.open(key, true);
-            let showing = self.sidebar.showing(key, true);
+            out.push(self.flat_fold(key, title, count, default, cx));
+            let open = self.sidebar.open(key, default);
+            let showing = self.sidebar.showing(key, default);
             let (start, mut keep) = (out.len(), Vec::new());
+            for (row, focused) in loose {
+                if !open && focused {
+                    keep.push(out.len());
+                }
+                if showing || focused {
+                    out.extend(self.unlinked_row(row, focused, true, cx));
+                }
+            }
             for item in rows {
-                let stays = match item {
-                    Item::Here(l) => current == Some(l.0.id.as_str()),
-                    Item::There(r) => r.shown,
-                };
+                let stays = linked(&item);
                 if !showing && !stays {
                     continue;
                 }
