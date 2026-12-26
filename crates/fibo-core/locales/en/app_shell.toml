@@ -91,6 +91,8 @@
 "已复制原回复草稿" = "Reply draft copied"
 "终端尚未恢复" = "Terminal has not resumed yet"
 "⌘ 点击在浏览器打开" = "⌘ click to open in browser"
+"服务在 {host} 上，点击复制链接" = "Service runs on {host}. Click to copy the link"
+"已复制链接，服务在 {host} 上" = "Link copied. The service runs on {host}"
 "在访达中显示（可执行文件不运行）" = "Reveal in Finder (executables won't run)"
 "在访达中打开" = "Open in Finder"
 "在 {name} 打开第 {line} 行" = "Open line {line} in {name}"

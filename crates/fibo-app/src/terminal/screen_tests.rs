@@ -138,6 +138,37 @@ fn osc_links_keep_cell_bounds_and_reject_executable_schemes() {
     assert!(!allowed_link("file://remote.example/a.command"));
 }
 #[test]
+fn only_machine_local_web_links_on_a_forwarded_terminal_are_copied() {
+    for uri in [
+        "http://localhost:3000",
+        "https://foo.LOCALHOST.:4000/",
+        "http://127.0.0.2/",
+        "http://127.1/",
+        "http://[::1]:5173/",
+        "http://[::ffff:127.0.0.1]/",
+        "http://0.0.0.0/",
+        "http://[::]/",
+    ] {
+        assert!(remote_service(uri, true), "{uri}");
+        assert!(!remote_service(uri, false), "{uri}");
+    }
+    for uri in [
+        "https://localhost.example/a",
+        "https://localhost@example.org/",
+        "http://example.org/?next=127.0.0.1",
+        "file:///tmp/report",
+    ] {
+        assert!(!remote_service(uri, true), "{uri}");
+    }
+    let mut vt = Vt::new(60, 3).unwrap();
+    vt.feed(b"http://localhost:3000/\r\n\x1b]8;;http://[::1]:3000/\x1b\\dev\x1b]8;;\x1b\\");
+    let screen = capture(&vt).unwrap();
+    for row in [0, 1] {
+        assert!(remote_service(&screen.link_at(row, 0).unwrap().uri, true));
+    }
+}
+
+#[test]
 fn plain_text_urls_become_links_without_the_prose_around_them() {
     let mut vt = Vt::new(80, 6).unwrap();
     vt.feed(
