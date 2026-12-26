@@ -4,11 +4,13 @@ use fibo_core::model::{Edit, Tab, Workspace};
 use fibo_core::protocol::{CONTROL, MAJOR, Reply, Request, receive, send};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// A host that launches anything, refuses what `refuse` names (`"pending"`, `"place"`,
 /// `"workspace"`), and shows the terminal placed when `shown` says so.
 struct Fake {
+    connections: AtomicUsize,
     asked: Mutex<Vec<Request>>,
     refuse: &'static [&'static str],
     shown: bool,
@@ -20,6 +22,7 @@ fn serve(name: &str, refuse: &'static [&'static str], shown: bool) -> (PathBuf, 
     let socket = dir.join("workbench.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     let fake = Arc::new(Fake {
+        connections: AtomicUsize::default(),
         asked: Mutex::default(),
         refuse,
         shown,
@@ -37,55 +40,64 @@ fn serve(name: &str, refuse: &'static [&'static str], shown: bool) -> (PathBuf, 
                 build: Default::default(),
             };
             send(&mut stream, CONTROL, &hello).unwrap();
-            let request: Request = match receive(&mut stream) {
-                Ok(request) => request,
-                Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => continue,
-                Err(error) => panic!("read launch request: {error}"),
-            };
-            if matches!(request, Request::WatchRecognition) {
-                watching.push(stream);
-                continue;
-            }
-            let refused = |what| host.refuse.contains(&what);
-            let reply = match &request {
-                Request::LaunchTab { .. } | Request::LaunchTaskSplit { .. }
-                    if refused("occupied") =>
-                {
-                    Reply::Error("待办正在启动".into())
+            let mut first = true;
+            while let Ok(request) = receive(&mut stream) {
+                if matches!(request, Request::WatchRecognition) {
+                    watching.push(stream);
+                    break;
                 }
-                Request::LaunchTab { .. } | Request::LaunchTaskSplit { .. }
-                    if refused("atomic") =>
-                {
-                    Reply::Error("unsupported request".into())
+                if first {
+                    host.connections.fetch_add(1, Ordering::Relaxed);
+                    first = false;
                 }
-                // The host chose a suffix because the requested name was taken.
-                Request::NewWorktree { name, .. } => {
-                    Reply::Text(format!("/app.worktrees/{name}-2"))
+                let refused = |what| host.refuse.contains(&what);
+                let reply = match &request {
+                    Request::LaunchTab { .. } | Request::LaunchTaskSplit { .. }
+                        if refused("occupied") =>
+                    {
+                        Reply::Error("待办正在启动".into())
+                    }
+                    Request::LaunchTab { .. } | Request::LaunchTaskSplit { .. }
+                        if refused("atomic") =>
+                    {
+                        Reply::Error("unsupported request".into())
+                    }
+                    // The host chose a suffix because the requested name was taken.
+                    Request::NewWorktree { name, .. } => {
+                        Reply::Text(format!("/app.worktrees/{name}-2"))
+                    }
+                    Request::TerminalCwd { id } if id == "original" => {
+                        Reply::Cwd("/remote/sub".into())
+                    }
+                    Request::Launch { .. } => Reply::Workspace(Workspace::default()),
+                    Request::LaunchTab { .. } | Request::LaunchTaskSplit { .. } => {
+                        Reply::Workspace(placed(true))
+                    }
+                    Request::Edit {
+                        edit: Edit::SetPendingTask { .. },
+                        ..
+                    } if refused("pending") => Reply::Error("待办不存在".into()),
+                    Request::Edit {
+                        edit: Edit::CreateTab { .. },
+                        ..
+                    } if refused("place") => Reply::Error("画面不存在".into()),
+                    Request::Edit { .. } => Reply::Workspace(Workspace::default()),
+                    Request::Workspace if refused("workspace") => Reply::Error("超时".into()),
+                    Request::Workspace => Reply::Workspace(placed(host.shown)),
+                    Request::Stop { .. } => Reply::Ok,
+                    other => panic!("not asked by a launch: {other:?}"),
+                };
+                let mut asked = host.asked.lock().unwrap();
+                let lose = (refused("lost tab receipt")
+                    && matches!(&request, Request::LaunchTab { .. })
+                    && !asked.iter().any(|r| matches!(r, Request::LaunchTab { .. })))
+                    || (refused("lost worktree receipt")
+                        && matches!(&request, Request::NewWorktree { .. }));
+                asked.push(request);
+                drop(asked);
+                if lose {
+                    break;
                 }
-                Request::Launch { .. } => Reply::Workspace(Workspace::default()),
-                Request::LaunchTab { .. } | Request::LaunchTaskSplit { .. } => {
-                    Reply::Workspace(placed(true))
-                }
-                Request::Edit {
-                    edit: Edit::SetPendingTask { .. },
-                    ..
-                } if refused("pending") => Reply::Error("待办不存在".into()),
-                Request::Edit {
-                    edit: Edit::CreateTab { .. },
-                    ..
-                } if refused("place") => Reply::Error("画面不存在".into()),
-                Request::Edit { .. } => Reply::Workspace(Workspace::default()),
-                Request::Workspace if refused("workspace") => Reply::Error("超时".into()),
-                Request::Workspace => Reply::Workspace(placed(host.shown)),
-                Request::Stop { .. } => Reply::Ok,
-                other => panic!("not asked by a launch: {other:?}"),
-            };
-            let mut asked = host.asked.lock().unwrap();
-            let lose = refused("lost tab receipt")
-                && matches!(&request, Request::LaunchTab { .. })
-                && !asked.iter().any(|r| matches!(r, Request::LaunchTab { .. }));
-            asked.push(request);
-            if !lose {
                 send(&mut stream, CONTROL, &reply).unwrap();
             }
         }
@@ -127,17 +139,7 @@ fn launch_placed(
 ) -> std::io::Result<Reply> {
     let (tx, _rx) = futures::channel::mpsc::unbounded();
     let store = Store::new(socket, tx);
-    let request = Request::Launch {
-        id: "new".into(),
-        space: "s".into(),
-        argv: vec!["/bin/sh".into()],
-        cwd: "/tmp".into(),
-        cols: 100,
-        rows: 30,
-        scheme: Default::default(),
-        colors: None,
-        start: None,
-    };
+    let request = shell();
     futures::executor::block_on(store.launch(
         None,
         worktree,
@@ -149,6 +151,20 @@ fn launch_placed(
         false,
     ))
     .1
+}
+
+fn shell() -> Request {
+    Request::Launch {
+        id: "new".into(),
+        space: "s".into(),
+        argv: vec!["/bin/sh".into()],
+        cwd: "/tmp".into(),
+        cols: 100,
+        rows: 30,
+        scheme: Default::default(),
+        colors: None,
+        start: None,
+    }
 }
 
 #[test]
@@ -296,19 +312,22 @@ fn a_host_before_atomic_task_start_leaves_the_ordinary_task_request_refused() {
     assert_eq!(asked(&fake), ["launch-tab"]);
 }
 
+fn split_down() -> Edit {
+    Edit::SplitPane {
+        target: "original".into(),
+        terminal: "new".into(),
+        axis: fibo_core::layout::Axis::Down,
+        before: false,
+        share: 5000,
+        forced: true,
+    }
+}
+
 #[test]
 fn a_refused_task_split_never_falls_back_to_starting_an_unplaced_shell() {
     use fibo_core::layout::Axis;
     let (socket, fake) = serve("task-split-old-host", &["atomic"], false);
-    let split = Edit::SplitPane {
-        target: "original".into(),
-        terminal: "new".into(),
-        axis: Axis::Down,
-        before: false,
-        share: 5000,
-        forced: true,
-    };
-    assert!(launch_placed(socket, Some("todo"), Some("existing"), split, None).is_err());
+    assert!(launch_placed(socket, Some("todo"), Some("existing"), split_down(), None).is_err());
     assert_eq!(asked(&fake), ["launch-task-split"]);
     let asks = fake.asked.lock().unwrap();
     assert!(matches!(
@@ -469,4 +488,140 @@ fn remote_tab_and_splits_attach_on_the_launch_stream() {
         server.join().unwrap();
         std::fs::remove_file(socket).unwrap();
     }
+}
+
+fn launch_remote_worktree(socket: PathBuf) -> std::io::Result<Reply> {
+    let place = Edit::CreateTab {
+        tab: Tab {
+            title: String::new(),
+            ..tab()
+        },
+    };
+    let tree = WorktreeStart {
+        name: "amber-cat".into(),
+        base: None,
+    };
+    crate::attach::as_far(&socket, || {
+        launch_placed(socket.clone(), None, None, place, Some(tree))
+    })
+}
+
+#[test]
+fn remote_worktree_launch_places_the_tab_on_the_same_connection() {
+    let (socket, fake) = serve("far-worktree", &[], false);
+    launch_remote_worktree(socket).unwrap();
+    assert_eq!(fake.connections.load(Ordering::Relaxed), 1);
+    let requests = fake.asked.lock().unwrap();
+    let [
+        Request::NewWorktree { .. },
+        Request::LaunchTab {
+            launch,
+            tab,
+            task_to_start: None,
+        },
+    ] = requests.as_slice()
+    else {
+        panic!("unexpected worktree launch: {requests:?}");
+    };
+    assert!(tab.title.is_empty());
+    assert!(
+        matches!(&**launch, Request::Launch { id, cwd, .. } if id == "new" && cwd == "/app.worktrees/amber-cat-2")
+    );
+}
+
+#[test]
+fn remote_worktree_creation_is_never_replayed_or_guessed_after_a_lost_reply() {
+    let (socket, fake) = serve("far-worktree-lost", &["lost worktree receipt"], false);
+    assert!(launch_remote_worktree(socket).is_err());
+    assert!(matches!(
+        fake.asked.lock().unwrap().as_slice(),
+        [Request::NewWorktree { .. }]
+    ));
+}
+
+#[test]
+fn another_remote_task_run_still_records_the_pending_task() {
+    let (socket, fake) = serve("far-another", &[], false);
+    crate::attach::as_far(&socket, || launch(socket.clone(), Some("todo"), false)).unwrap();
+    assert_eq!(asked(&fake), ["launch", "pending", "place"]);
+    assert_eq!(fake.connections.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn remote_resume_keeps_the_original_command_and_does_not_attach_a_writer() {
+    use fibo_core::model::{Agent, AgentStart};
+    let (socket, fake) = serve("far-resume", &["lost tab receipt"], false);
+    let (tx, _rx) = futures::channel::mpsc::unbounded();
+    let store = Store::new(socket.clone(), tx);
+    let mut request = shell();
+    if let Request::Launch { argv, start, .. } = &mut request {
+        *argv = vec!["codex".into(), "resume".into(), "cli-session".into()];
+        *start = Some(AgentStart::resuming(Agent::Codex, "cli-session"));
+    }
+    let (_, reply, _, stream) = crate::attach::as_far(&socket, || {
+        futures::executor::block_on(store.launch(
+            None,
+            None,
+            None,
+            request.clone(),
+            Edit::CreateTab { tab: tab() },
+            None,
+            None,
+            false,
+        ))
+    });
+    assert!(matches!(reply.unwrap(), Reply::Workspace(_)));
+    assert!(stream.is_none());
+    assert_eq!(asked(&fake), ["launch-tab", "launch-tab"]);
+    for ask in fake.asked.lock().unwrap().iter() {
+        let Request::LaunchTab {
+            launch,
+            tab,
+            task_to_start: None,
+        } = ask
+        else {
+            panic!()
+        };
+        assert_eq!(tab.id, "tab");
+        assert_eq!(
+            serde_json::to_value(&**launch).unwrap(),
+            serde_json::to_value(&request).unwrap()
+        );
+    }
+}
+
+#[test]
+fn remote_unguarded_launch_never_retries_an_atomic_refusal_as_an_unplaced_shell() {
+    let (socket, fake) = serve("remote-tab-refused", &["atomic"], false);
+    let result = crate::attach::as_far(&socket, || launch(socket.clone(), None, false));
+    assert_eq!(asked(&fake), ["launch-tab"]);
+    assert_eq!(result.unwrap_err().to_string(), "unsupported request");
+}
+
+#[test]
+fn remote_command_split_reads_launches_and_places_on_one_link_without_taking_input() {
+    let (socket, fake) = serve("far-command-split", &[], false);
+    let (tx, _rx) = futures::channel::mpsc::unbounded();
+    let store = Store::new(socket.clone(), tx);
+    let (_, reply, _, stream) = crate::attach::as_far(&socket, || {
+        futures::executor::block_on(store.launch(
+            Some("original".into()),
+            None,
+            None,
+            shell(),
+            split_down(),
+            None,
+            None,
+            false,
+        ))
+    });
+    assert!(matches!(reply.unwrap(), Reply::Workspace(_)));
+    assert!(stream.is_none());
+    assert_eq!(fake.connections.load(Ordering::Relaxed), 1);
+    assert!(matches!(
+        fake.asked.lock().unwrap().as_slice(),
+        [Request::TerminalCwd { .. }, Request::Launch { cwd, .. },
+         Request::Edit { edit: Edit::SplitPane { target, .. }, .. }]
+            if cwd == "/remote/sub" && target == "original"
+    ));
 }

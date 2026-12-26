@@ -45,7 +45,10 @@ fn serve(name: &str) -> (std::path::PathBuf, Arc<Fake>) {
                 Request::BriefAll(since, request) => (since, true, request),
                 other => panic!("not brief: {other:?}"),
             };
-            if matches!(*request, Request::Edit { .. }) {
+            if matches!(
+                *request,
+                Request::Edit { .. } | Request::LaunchTaskSplit { .. }
+            ) {
                 *host.edits.lock().unwrap() += 1;
             } else if *host.refuse_reads.lock().unwrap() {
                 send(&mut stream, CONTROL, &Reply::Error("refresh failed".into())).unwrap();
@@ -259,4 +262,38 @@ fn an_edit_retries_across_an_ordinary_host_restart_without_its_old_delta_base() 
     );
     std::fs::remove_file(socket).unwrap();
     std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn task_split_launch_uses_the_last_workspace_as_its_base() {
+    use fibo_core::layout::Axis;
+    let (socket, fake) = serve("brief-task-split");
+    let held = Held::default();
+    let first = workspace(
+        held.deliver(&socket, Request::Workspace, ALL, Some("fake"))
+            .1,
+    );
+    let split = Request::LaunchTaskSplit {
+        tab: "tab".into(),
+        target: "original".into(),
+        axis: Axis::Right,
+        task: "todo".into(),
+        launch: Box::new(Request::Launch {
+            id: "new".into(),
+            space: "s".into(),
+            argv: vec!["/bin/sh".into()],
+            cwd: "/tmp".into(),
+            cols: 80,
+            rows: 24,
+            scheme: Default::default(),
+            colors: None,
+            start: None,
+        }),
+    };
+    let stamp = held.latest().unwrap();
+    fake.now.lock().unwrap().revision += 1;
+    let after = workspace(held.deliver(&socket, split, ALL, Some("fake")).1);
+    assert_eq!(after.revision, first.revision + 1);
+    assert_eq!(*fake.asked.lock().unwrap(), [None, Some(stamp)]);
+    assert_eq!(*fake.edits.lock().unwrap(), 1);
 }

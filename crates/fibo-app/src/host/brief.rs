@@ -69,6 +69,7 @@ impl Held {
                 | Request::Launch { .. }
                 | Request::LaunchTab { .. }
                 | Request::OpenTerminal { .. }
+                | Request::LaunchTaskSplit { .. }
         );
         let send = |request: &Request, since| {
             let mut observed = None;
