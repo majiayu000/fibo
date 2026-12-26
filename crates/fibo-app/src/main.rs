@@ -470,6 +470,16 @@ fn run() -> io::Result<()> {
         };
         let socket = root.join("workbench.sock");
         let mut desktop_events = desktop::start(&socket, workspace.clone(), cx);
+        if fibo_core::update::SUPPORTED && fibo_core::update::KEEPS_TERMINALS && attach.is_none() {
+            match fibo_core::update::RunningTerminals::check_record(&root, &workspace) {
+                Ok(Some(n)) => log::info!("verified {n} terminals after update"),
+                Ok(None) => {}
+                Err(e) => {
+                    log::warn!("update handoff: {e}");
+                    cx.set_global(desktop::Status(t!("无法核对更新前后的终端（{e}）", e)));
+                }
+            }
+        }
         let desktop_root = root.clone();
         cx.spawn(async move |cx| {
             while let Some(event) = desktop_events.next().await {

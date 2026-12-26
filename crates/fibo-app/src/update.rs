@@ -271,7 +271,11 @@ pub fn install(cx: &mut App) {
                         .map(Some);
                 }
                 let real = core::api_base().1;
+                let root = fibo_core::plugin_context::runtime();
                 let job = core::Install {
+                    local_runtime: root
+                        .as_deref()
+                        .filter(|r| !crate::attach::Host::of(r).attached()),
                     release: &job_release,
                     bundle: &job_bundle,
                     cache: &cache,

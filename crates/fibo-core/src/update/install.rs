@@ -98,6 +98,8 @@ pub struct Install<'a> {
     pub bundle: &'a Path,
     /// Where the download goes; nothing of the old or new bundle is kept there.
     pub cache: &'a Path,
+    /// Only the local macOS window owns the terminal handoff.
+    pub local_runtime: Option<&'a Path>,
     pub brew_prefixes: &'a [PathBuf],
     /// Accept a build Gatekeeper rejects only for not being notarized (`UNNOTARIZED_ENV`).
     pub allow_unnotarized: bool,
@@ -161,10 +163,45 @@ fn fetch_and_swap(
     let _ = std::fs::remove_dir_all(&folder);
     verified?;
     let app = single_app(stage)?;
-    verify_app(&app, &job.release.version, job.allow_unnotarized, tools)?;
-    step(Step::Swapping);
-    fibo_platform::app_bundle::exchange(job.bundle, &app)
-        .map_err(|e| Failure::Swap(t!("{display}：{e}", display = job.bundle.display(), e)))
+    swap_staged(
+        job.bundle,
+        &app,
+        &job.release.version,
+        job.allow_unnotarized,
+        tools,
+        || {
+            if let Some(root) = job.local_runtime {
+                super::RunningTerminals::record(root)
+                    .map_err(|e| Failure::Verify(e.to_string()))?;
+            }
+            step(Step::Swapping);
+            Ok(())
+        },
+    )
+    .inspect_err(|e| {
+        if matches!(e, Failure::Swap(_))
+            && let Some(root) = job.local_runtime
+        {
+            super::RunningTerminals::discard(root);
+        }
+    })
+}
+
+/// The release updater and a locally staged demo both finish verification *before* the
+/// old GUI exits. The caller snapshots the live shells here, after any long download.
+pub fn swap_staged<T>(
+    bundle: &Path,
+    staged: &Path,
+    version: &Version,
+    allow_unnotarized: bool,
+    tools: &dyn Tools,
+    before_swap: impl FnOnce() -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    verify_app(staged, version, allow_unnotarized, tools)?;
+    let before = before_swap()?;
+    fibo_platform::app_bundle::exchange(bundle, staged)
+        .map_err(|e| Failure::Swap(t!("{display}：{e}", display = bundle.display(), e)))?;
+    Ok(before)
 }
 
 /// Downloads `asset` into `folder` and checks it against the release's `SHA256SUMS`; the

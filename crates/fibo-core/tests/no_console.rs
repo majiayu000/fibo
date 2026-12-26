@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 /// Files whose processes run only on macOS or Linux, with why.
 const UNIX_ONLY: &[&str] = &[
+    // /usr/bin/ditto and /usr/bin/swift, only for local macOS bundle installation.
+    "crates/fibo-core/examples/install_local.rs",
     // /bin/ps and /usr/sbin/ioreg, behind the macOS diagnostics.
     "crates/fibo-host/src/diagnostics.rs",
     // /bin/ps.
