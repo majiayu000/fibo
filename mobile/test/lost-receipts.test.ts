@@ -6,7 +6,12 @@ const run = (file: string) => JSON.parse(execFileSync(process.execPath, [new URL
 }));
 
 test('an open whose answer was lost keeps its request until something in the form changes', () => {
-  const { ids, uploads, resumed, refused, models } = run('lost-receipts.ts');
+  const { ids, uploads, resumed, refused, models, created, pickedUp } = run('lost-receipts.ts');
+  expect(created).toEqual({ refreshing: 't', went: { pathname: '/chat', params: { machine: 'mac', terminal: 't', newConversation: '1' } } });
+  expect(pickedUp).toEqual({
+    refreshing: 'picked-up', text: 'unsent',
+    went: { pathname: '/chat', params: { machine: 'mac', terminal: 'picked-up', session: 'old' } },
+  });
   const [first, again, changed, other, after] = ids;
   expect(first).toBeTruthy();
   // The same form: the same request, and its pictures are not uploaded twice.
@@ -27,6 +32,7 @@ test('an open whose answer was lost keeps its request until something in the for
 
 test('a todo with nothing open asks which Agent, and tapping again starts it once', () => {
   expect(run('todo-start.ts')).toEqual({
+    whileRefreshing: { to: '/chat', refreshing: 'fresh' },
     going: { label: '接着做', to: '/chat', opened: [] },
     choose: { label: '开始', sheet: { picked: 'codex', agents: ['codex', 'claude'] }, opened: [] },
     started: { opened: [{ task: 'one', agent: 'claude' }, { task: 'one', agent: 'claude' }, { task: 'one', agent: 'codex' }], same: true, another: true },

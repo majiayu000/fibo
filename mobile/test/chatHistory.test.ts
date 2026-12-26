@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-import { mergeChat, readChatPage, type HistoryPage, type HistoryMessage } from '../src/remote/chatHistory';
+import { ChatPoll, mergeChat, readChatPage, type HistoryPage, type HistoryMessage } from '../src/remote/chatHistory';
 import { closed, opened } from '../src/ui/opening';
 
 const message = (seq: number, text: string): HistoryMessage => ({ seq, text, at: seq, role: 'agent' });
@@ -102,4 +102,47 @@ test('the chat route remounts its read state when the selected machine is paired
   expect(route.includes('key={JSON.stringify({ machine, terminal, device, session })}')).toBe(true);
   expect(route.includes('cachedChat<Message>(machine, shelf, device)')).toBe(true);
   expect(route.includes('getMachine(machine)?.link.device === device ? remote(machine) : null')).toBe(true);
+});
+
+test('only returning to the same loaded chat asks now, without waiting two seconds', () => {
+  const poll = new ChatPoll();
+  const reads: string[] = [];
+  const read = async (session: string) => { reads.push(session); };
+  poll.watch(true, null, read);
+  poll.watch(true, 's', read)?.();
+  poll.watch(false, 's', read);
+  poll.watch(true, 'other', read)?.();
+  poll.watch(false, 'other', read);
+  poll.watch(true, null, read);
+  poll.watch(true, 'other', read)?.();
+  expect(reads).toEqual([]);
+  poll.watch(false, 'other', read);
+  const leave = poll.watch(true, 'other', read);
+  expect(reads).toEqual(['other']);
+  leave?.();
+});
+
+test('rapid returns discard the old answer and coalesce into one follow-up read', async () => {
+  const poll = new ChatPoll();
+  const first = Promise.withResolvers<void>();
+  const received: number[] = [];
+  let reads = 0;
+  const read = async (_session: string, current: () => boolean) => {
+    const n = ++reads;
+    if (n === 1) await first.promise;
+    if (current()) received.push(n);
+  };
+  const back = () => {
+    poll.watch(false, 's', read);
+    return poll.watch(true, 's', read);
+  };
+  back()?.();
+  back()?.();
+  const leave = back();
+  expect(reads).toBe(1);
+  first.resolve();
+  await Bun.sleep(0);
+  expect(reads).toBe(2);
+  expect(received).toEqual([2]);
+  leave?.();
 });

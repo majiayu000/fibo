@@ -7,7 +7,7 @@ import { ActivityIndicator, FlatList, Keyboard, Pressable, Text, View } from 're
 import { approve, canAnswer, deny, oops, pressWaitKey } from '@/actions';
 import { type ControlTarget, approvalScope, stopTurn, writeAgentControl } from '@/remote/agentControl';
 import { Hole } from '@/remote/gap';
-import { type HistoryPage, mergeChat as merge, pageLines, readChatPage } from '@/remote/chatHistory';
+import { ChatPoll, type HistoryPage, mergeChat as merge, pageLines, readChatPage } from '@/remote/chatHistory';
 import { type Card, type Machine, getMachine, refresh, remote, speaksV2, supports, transcribe, useHub } from '@/remote/hub';
 import { UNSURE } from '@/remote/named';
 import { sendOrKeep, upload } from '@/remote/sendMessage';
@@ -63,7 +63,6 @@ import { useSettled } from '@/ui/useHold';
 import { useLivePermission } from '@/ui/useLivePermission';
 import { lang, tr } from '@/i18n';
 
-const POLL_MS = 2000;
 type ControlSelection = { machine: string; terminal: string; target: ControlTarget };
 type Line = { kind: 'msg'; m: Message } | { kind: 'pending'; p: Pending; awaitingLog: boolean } | { kind: 'unsent'; item: Unsent } | { kind: 'live'; p: LiveProps };
 
@@ -79,9 +78,19 @@ function Visit({ machine, route }: { machine: string; route: Route }) {
   const device = m?.link.device;
   const [held, setHeld] = useState<Held | null>(null);
   const [saved] = useState(() => (route.terminal ? cachedChat<Message>(machine, route.terminal, device)?.session ?? null : null));
+  const t = useTheme();
   const writing = held ? hasWords(chatDraft({ machine, device, terminal: held.terminal, session: held.session })) : false;
   const target = chatTarget(m, route, held, saved, writing);
   if (target.held !== held) setHeld(target.held);
+  // Do not bind a cached session or mount a composer from the pre-open snapshot.
+  if (target.state === 'opening') {
+    return (
+      <View style={{ flex: 1, backgroundColor: t.bg }}>
+        <ChatNav m={m} live={false} named={machines.length > 1} />
+        {m?.error ? <Notice text={m.error} /> : <ActivityIndicator style={{ marginTop: 40 }} />}
+      </View>
+    );
+  }
   const { terminal, card, session } = target;
   return <ChatDetail key={JSON.stringify({ machine, terminal, device, session })} {...{ machine, terminal, device, machines, m, card, target, cardSession: session }} />;
 }
@@ -258,6 +267,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
       return;
     }
     let live = true;
+    setLoading(true);
     const extra = tools ? { tools: true } : {};
     const requestedGeneration = generation.current;
     // Catch-up belongs to the page this request installs.
@@ -288,6 +298,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
         // Another conversation: its messages replace the old one's, not join them.
         setMessages((have) => (same ? merge(have, page.messages, page.reset) : page.messages));
         setError('');
+        setLoading(false); // Newer messages can arrive while the older gap is filling.
         // Back after a while: what came between the last one seen and this page.
         const gap = await hole.current.fill<Message>(`${page.session} ${page.generation}`,
           async (after, limit) => {
@@ -313,39 +324,29 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
     return () => clearTimeout(keep);
   }, [online, session, fromCache, messages, saveChat]);
 
-  // New messages: the Agent's words mid-turn raise no event, so ask every two seconds.
-  // Only while this screen shows: a tool's page opened over it asks nothing, and the next tick
-  // after coming back asks for whatever came meanwhile.
-  useEffect(() => {
-    if (!session || !online || !focused) return;
-    let polling = false;
-    let live = true;
-    const timer = setInterval(async () => {
-      if (polling) return;
-      const r = readRemote();
-      if (!r) return;
-      polling = true;
-      const requestedGeneration = generation.current;
-      try {
-        const page = await readChatPage<Message>(fields => r.request<HistoryPage<Message>>('chat', fields),
-          { session, after: last.current, ...(tools ? { tools: true } : {}) }, requestedGeneration);
-        // Drop a late answer after another request reset the history or left this screen.
-        if (!live || shown.current !== session || generation.current !== requestedGeneration) return;
-        generation.current = page.generation;
-        if (page.reset) {
-          setMore(page.more);
-          setPartial(!!page.partial);
-          setReadAll(false);
-          setReadFailed('');
-          saveChat(page.session, page.messages);
-        }
-        if (page.messages.length || page.reset) setMessages((have) => merge(have, page.messages, page.reset));
-      } catch {
-        // The next tick or the reconnect tries again.
-      } finally { polling = false; }
-    }, POLL_MS);
-    return () => { live = false; clearInterval(timer); };
-  }, [session, online, readRemote, tools, focused, saveChat]);
+  // The Agent's words mid-turn raise no event. Poll while visible and catch up on return.
+  const [poll] = useState(() => new ChatPoll());
+  useEffect(() => poll.watch(focused, online && !loading ? session : null, async (id, current) => {
+    const r = readRemote();
+    if (!r || shown.current !== id) return;
+    const requestedGeneration = generation.current;
+    const stillCurrent = () => current() && shown.current === id && generation.current === requestedGeneration && readRemote() === r;
+    const page = await readChatPage<Message>(fields => {
+      // A history rewrite can request a second page. Don't follow it into a different visit.
+      if (!stillCurrent() || fields.session !== id) throw new Error('stale chat history');
+      return r.request<HistoryPage<Message>>('chat', fields);
+    }, { session: id, after: last.current, ...(tools ? { tools: true } : {}) }, requestedGeneration);
+    if (!stillCurrent() || page.session !== id) return;
+    generation.current = page.generation;
+    if (page.reset) {
+      setMore(page.more);
+      setPartial(!!page.partial);
+      setReadAll(false);
+      setReadFailed('');
+      saveChat(page.session, page.messages);
+    }
+    if (page.messages.length || page.reset) setMessages((have) => merge(have, page.messages, page.reset));
+  }), [poll, session, online, loading, readRemote, tools, focused, saveChat]);
 
   // A sent message shows until the log has it. Sent while the Agent works, it waits in the
   // Agent's own queue until the step at hand is done, which can take minutes: it stays as long

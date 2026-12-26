@@ -147,3 +147,15 @@ test('a draft goes with its conversation to the terminal it is picked up in, and
   moveChatDraft(from, to);
   expect(chatDraft(to)).toMatchObject({ text: '还没发的话', saved: [{ text: '第二句' }] });
 });
+
+test('opening waits for the post-receipt list before binding a cache, a resume or a writable card', () => {
+  const newChat = visit(T, 'old');
+  const resume = visit({ ...T, session: 'expected' });
+  for (const see of [newChat, resume]) {
+    for (const cards of [[], [card('t', 'stale')]]) {
+      expect(see(machine(cards, { opening: ['t'] }))).toEqual({ state: 'opening', terminal: 't', session: null, held: null });
+    }
+    expect(see(machine([card('t', 'expected')], { opening: ['other'] }))).toMatchObject({ state: 'live', session: 'expected' });
+  }
+  expect(visit(T)(machine([]))).toMatchObject({ state: 'closed' });
+});

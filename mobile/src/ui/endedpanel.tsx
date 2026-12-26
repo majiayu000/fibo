@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { oops, setSpaceQuiet } from '../actions';
 import { hostWords, tr } from '../i18n';
-import { type Card, type Machine, refresh, supports, write } from '../remote/hub';
+import { type Card, type Machine, getMachine, refresh, supports, write } from '../remote/hub';
 import { type ChatDraftTarget, moveChatDraft, useChatDraft } from '../store/chatDraft';
 import { getDraft, keepFailed, setDraft } from '../store/draft';
 import type { Target } from './chatTarget';
@@ -56,9 +56,9 @@ export function EndedPanel({ m, target, draft }: { m?: Machine; target: Target; 
     if (!m || !session) return;
     // Its answer names the terminal it is in now: a new one, or the one it still runs in.
     const ok = await write<{ terminal?: string }>(m.id, 'open', { resume: session }, { device: draft.device });
-    if (!ok?.terminal) return;
+    if (!ok?.terminal || getMachine(m.id)?.link.device !== draft.device) return;
     moveChatDraft(draft, { ...draft, terminal: ok.terminal, session });
-    await refresh(m.id);
+    void refresh(m.id, ok.terminal);
     router.replace({ pathname: '/chat', params: { machine: m.id, terminal: ok.terminal, session } });
   }
   const can = online && !!other?.resumable && supports(m, 'open');

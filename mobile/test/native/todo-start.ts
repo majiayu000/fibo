@@ -17,6 +17,8 @@ mock.module('react', () => ({
 }));
 mock.module('react-native', () => rn({ ScrollView: 'scroll', Text: 'text', View: 'view', StyleSheet: { create: (s: unknown) => s } }));
 let to = '';
+let success = false;
+let refreshing = '';
 mock.module('expo-router', () => ({
   router: { push: (r: { pathname: string }) => { to = r.pathname; } },
   useLocalSearchParams: () => ({ machine: 'mac', id: 'one' }), useFocusEffect: (run: () => unknown) => run(),
@@ -26,9 +28,12 @@ const { UnknownWrite } = await import('../../src/remote/named');
 type Sent = { task: string; agent?: string; request?: string };
 let sent: Sent[] = [];
 mock.module('../../src/remote/hub', () => ({
-  useHub: () => ({ machines: [machine] }), getMachine: () => machine, refresh: async () => undefined,
+  useHub: () => ({ machines: [machine] }), getMachine: () => machine, refresh: (_id: string, terminal: string) => {
+    refreshing = terminal;
+    return new Promise<void>(() => {});
+  },
   supports: (_m: unknown, op: string) => machine.ops.includes(op),
-  write: async (_m: string, _op: string, f: Sent) => { sent.push(f); throw new UnknownWrite('lost'); },
+  write: async (_m: string, _op: string, f: Sent) => { sent.push(f); if (success) return { terminal: 'fresh' }; throw new UnknownWrite('lost'); },
 }));
 mock.module('../../src/actions', () => ({ oops: () => undefined }));
 mock.module('../../src/ui/kit', () => ({ Nav: 'nav', Notice: 'notice', Wide: 'wide', useBottom: () => 0 }));
@@ -71,4 +76,7 @@ const older = { label: await tap(), opened: plain() };
 machine.ops = ['open', 'todoadd', 'agents'];
 read = { failed: true, choices: { default: 'claude', agents: [] } };
 const unread = { label: await tap(), opened: plain() };
-console.log(JSON.stringify({ going, choose, started, older, unread }));
+success = true;
+to = '';
+await tap();
+console.log(JSON.stringify({ going, choose, started, older, unread, whileRefreshing: { to, refreshing } }));

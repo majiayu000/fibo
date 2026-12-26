@@ -38,6 +38,7 @@ test('交给另一个 Agent shows all of it first, sends back what was read, and
       read: { start: true, text: true, label: '发给 Codex，开始' },
       away: { start: true, disabled: true, text: true },
       viewOnly: { start: false, why: '这台手机的配对权限不能开始新会话' },
+      refreshing: 't9',
       went: { pathname: '/chat', params: { machine: 'mac', terminal: 't9', newConversation: '1' } },
     },
   });

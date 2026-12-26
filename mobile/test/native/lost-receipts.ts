@@ -2,11 +2,13 @@
 // what each write hears back.
 import { mock } from 'bun:test';
 import { rn } from '../rn';
+import type { Machine, Other } from '../../src/remote/types';
 
 const React = await import('react');
 mock.module('react', () => ({
   ...React,
   useEffect: () => undefined,
+  useLayoutEffect: () => undefined,
   useState: (initial: unknown) => [typeof initial === 'function' ? initial() : initial, () => undefined],
   useRef: (value: unknown) => ({ current: value }),
   useMemo: (make: () => unknown) => make(),
@@ -14,12 +16,14 @@ mock.module('react', () => ({
   useSyncExternalStore: (_subscribe: unknown, get: () => unknown) => get(),
 }));
 mock.module('react-native', () => rn({ View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView', StyleSheet: { create: (s: unknown) => s } }));
-mock.module('expo-router', () => ({ router: { replace: () => undefined, back: () => undefined, push: () => undefined }, useFocusEffect: (run: () => unknown) => run() }));
-mock.module('../../src/actions', () => ({ confirm: async () => false, oops: () => undefined }));
+let went: unknown;
+let refreshing = '';
+mock.module('expo-router', () => ({ router: { replace: (to: unknown) => { went = to; }, back: () => undefined, push: () => undefined }, useFocusEffect: (run: () => unknown) => run() }));
+mock.module('../../src/actions', () => ({ confirm: async () => false, setSpaceQuiet: async () => undefined, oops: () => undefined }));
 for (const [file, name] of [['composer', 'Composer'], ['startsheet', 'StartSheet'], ['icons', 'Icon'], ['keyboard', 'KeyboardSafe'], ['spacefield', 'SpaceField']]) {
   mock.module(`../../src/ui/${file}`, () => ({ [name]: name }));
 }
-mock.module('../../src/ui/kit', () => ({ mono: {}, Label: 'Label', Nav: 'Nav', Notice: 'Notice', Switch: 'Switch' }));
+mock.module('../../src/ui/kit', () => ({ mono: {}, Btn: 'Btn', Label: 'Label', Nav: 'Nav', Notice: 'Notice', Switch: 'Switch' }));
 mock.module('../../src/ui/theme', () => ({ useTheme: () => ({}), ago: () => '' }));
 mock.module('../../src/store/kv', () => ({ remembered: (_k: string, v: object) => ({ get: () => v, set: () => undefined, subscribe: () => () => undefined }) }));
 mock.module('../../src/store/sentPictures', () => ({ rememberSent: () => undefined }));
@@ -29,7 +33,8 @@ let answer: () => unknown = () => { throw new UnknownWrite('lost'); };
 const opened: string[] = [];
 let uploads = 0;
 mock.module('../../src/remote/hub', () => ({
-  useHub: () => ({ machines: [machine] }), getMachine: () => machine, refresh: async () => undefined, remote: () => null,
+  useHub: () => ({ machines: [machine] }), getMachine: () => machine, remote: () => null,
+  refresh: (_id: string, terminal: string) => { refreshing = terminal; return new Promise<void>(() => {}); },
   speaksV2: () => true, supports: (_m: unknown, op: string) => machine.ops.includes(op), transcribe: async () => '',
   write: async (_m: string, op: string, f: { request: string }) => {
     if (op === 'image') return { path: `/p/${++uploads}` };
@@ -73,4 +78,17 @@ answer = () => { throw new UnknownWrite('lost'); };
 machine.ops.push('openmodel');
 const model = { model: 'luna', effort: 'low' };
 const models = [await tap('think'), await tap('think', model), await tap('think', model), await tap('think', { ...model, effort: 'high' })];
-console.log(JSON.stringify({ ids, uploads: after1, resumed, refused, models }));
+const created = { refreshing, went };
+const { EndedPanel } = await import('../../src/ui/endedpanel');
+const { keepChatDraft, chatDraft } = await import('../../src/store/chatDraft');
+const draft = { machine: 'mac', device: 'pair', terminal: 'previous', session: 'old' };
+keepChatDraft(draft, (d) => ({ ...d, text: 'unsent' }));
+answer = () => ({ terminal: 'picked-up' });
+const panel = EndedPanel({
+  m: machine as unknown as Machine, draft,
+  target: { state: 'ended', terminal: draft.terminal, session: draft.session, held: null, other: { session: 'old', resumable: true } as Other },
+});
+(find(panel, 'Btn')!.props!.onPress as () => void)();
+await Bun.sleep(0);
+const pickedUp = { refreshing, went, text: chatDraft({ ...draft, terminal: 'picked-up' }).text };
+console.log(JSON.stringify({ ids, uploads: after1, resumed, refused, models, created, pickedUp }));

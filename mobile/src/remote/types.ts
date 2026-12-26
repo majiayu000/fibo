@@ -341,6 +341,8 @@ export type Machine = {
   role?: 'view' | 'answer' | 'full';
   ops: string[];
   cards: Card[];
+  /** Terminals just opened, until a snapshot requested after their receipts arrives. */
+  opening?: string[];
   /** Conversations with no running terminal; none from hosts before 12-24. */
   others?: Other[];
   /** How many more ended ones the computer has. */

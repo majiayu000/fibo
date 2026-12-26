@@ -141,9 +141,9 @@ export function lastSnapshotAt(id: string): number | undefined {
 /** The `rev` each connection last gave, what its next `cards` is relative to. */
 const revs = new WeakMap<Remote, number>();
 
-function publishSnapshot(id: string, r: Remote, read: Snapshot, hello?: Partial<Machine>) {
+function publishSnapshot(id: string, r: Remote, read: Snapshot, updates: Partial<Machine>) {
   if (read.rev !== undefined) revs.set(r, read.rev);
-  set(id, { ...hello, ...read.fields, status: 'online', error: undefined });
+  set(id, { ...updates, ...read.fields, status: 'online', error: undefined });
   shelve(id);
 }
 
@@ -158,7 +158,10 @@ async function load(id: string, r: Remote) {
     revs.delete(r);
     return load(id, r);
   }
-  publishSnapshot(id, r, read);
+  // Only a successful list requested after the receipt can confirm a terminal is gone.
+  // Keep later receipts pending through the follow-up read, including across a failed sync.
+  const opening = get(id)?.opening?.filter((t) => !m?.opening?.includes(t));
+  publishSnapshot(id, r, read, { opening });
 }
 
 /** The refresh on its way for a machine, and the one that follows it if more were asked for. */
@@ -166,9 +169,11 @@ type CardFlight = { remote: Remote; done: Promise<void>; again?: Promise<void> }
 const flights = new Map<string, CardFlight>();
 
 /** Reads the list now, or once more after the read in flight: their answers would race. */
-function refresh(id: string): Promise<void> {
+function refresh(id: string, opened?: string): Promise<void> {
+  const m = get(id);
+  if (m && opened && !m.opening?.includes(opened)) set(id, { opening: [...(m.opening ?? []), opened] });
   const r = remotes.get(id);
-  const status = get(id)?.status;
+  const status = m?.status;
   if (!r || (status !== 'syncing' && status !== 'online')) return Promise.resolve();
   const flying = flights.get(id);
   if (flying?.remote === r) return (flying.again ??= flying.done.then(() => refresh(id)));
@@ -315,7 +320,7 @@ async function connect(id: string, confirmed?: Connection) {
       appVersion: typeof hello.app_version === 'string' ? hello.app_version : undefined,
       seen: Date.now() / 1000,
     };
-    if (initial) publishSnapshot(id, r, initial.read, details);
+    if (initial) publishSnapshot(id, r, initial.read, { ...details, opening: undefined });
     learn?.();
     if (!initial) set(id, details);
     ping(id, r);
