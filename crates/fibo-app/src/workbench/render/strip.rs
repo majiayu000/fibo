@@ -337,6 +337,16 @@ impl Workbench {
             ))
             .map(|d| self.new_tab_landing(d, cx));
         let isolated_tab = worktree.then(|| self.worktree_tab_button(cx));
+        let pending = self
+            .opening_here()
+            .filter(|o| o.beside.is_none() && self.workspace.terminal_tab(&o.terminal).is_none())
+            .map(|_| {
+                div()
+                    .flex_shrink_0()
+                    .px(px(T::S8))
+                    .text_color(T::color(T::link()))
+                    .child(label(t!("连接中…")))
+            });
         // Terminal style puts the tabs in a status line under the panes, tmux-like:
         // the space, the tabs, then what needs you on the right.
         if terminal_style {
@@ -352,6 +362,7 @@ impl Workbench {
                 .child(label(space_name.to_owned()).flex_shrink_0())
                 .child(strip.flex_1())
                 .children(right)
+                .children(pending)
                 .child(new_tab)
                 .children(isolated_tab)
                 .child(self.status_glyphs(cx))
@@ -366,6 +377,7 @@ impl Workbench {
                 .gap(px(T::S2))
                 .child(strip)
                 .children(right)
+                .children(pending)
                 .child(new_tab)
                 .children(isolated_tab)
         }

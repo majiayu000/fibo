@@ -218,6 +218,15 @@ impl Focusable for Pane {
 }
 impl Pane {
     pub fn new(socket: &Path, id: &str, takeover: bool, cx: &mut Context<Self>) -> Self {
+        Self::on_stream(socket, id, takeover, None, cx)
+    }
+    pub(crate) fn on_stream(
+        socket: &Path,
+        id: &str,
+        takeover: bool,
+        launched: Option<crate::connection::Launched>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let (tx, rx) = unbounded();
         // A socket thread cannot wake the single-threaded GPUI test scheduler.
         // Tests of real connections exercise Connection::new directly.
@@ -233,7 +242,7 @@ impl Pane {
                 cx,
             );
         }
-        let connection = Connection::new(socket, id, takeover, tx.clone());
+        let connection = Connection::on_stream(socket, id, takeover, tx.clone(), launched);
         let mut pane = Self::with(connection, socket.to_owned(), id, tx, rx, cx);
         pane.restore_last_screen();
         pane

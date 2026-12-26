@@ -146,6 +146,7 @@ fn launch_placed(
         place,
         task.map(Into::into),
         start_in.map(Into::into),
+        false,
     ))
     .1
 }
@@ -315,4 +316,124 @@ fn a_refused_task_split_never_falls_back_to_starting_an_unplaced_shell() {
         Request::LaunchTaskSplit { tab, target, task, axis: Axis::Down, .. }
             if tab == "existing" && target == "original" && task == "todo"
     ));
+}
+
+/// A new forwarded socket is a whole relay session. Follow the desktop's wire
+/// through the switch to writable terminal I/O, including the incremental reply.
+#[test]
+fn remote_tab_and_splits_attach_on_the_launch_stream() {
+    use fibo_core::layout::Axis;
+    use fibo_core::protocol::RecognitionStatus;
+    use std::time::Duration;
+    for axis in [None, Some(Axis::Right), Some(Axis::Down)] {
+        let socket = std::env::temp_dir().join(format!("fl-{}-{axis:?}", std::process::id()));
+        let listener = UnixListener::bind(&socket).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut watchers = vec![];
+            let mut s = loop {
+                let (mut s, _) = listener.accept().unwrap();
+                s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let _: Request = receive(&mut s).unwrap();
+                send(
+                    &mut s,
+                    CONTROL,
+                    &Reply::Hello {
+                        major: MAJOR,
+                        instance: "far".into(),
+                        build: Default::default(),
+                    },
+                )
+                .unwrap();
+                match receive::<Request>(&mut s).unwrap() {
+                    Request::WatchRecognition => watchers.push(s),
+                    Request::TerminalCwd { id } if id == "source" => break s,
+                    other => panic!("unexpected first request: {other:?}"),
+                }
+            };
+            send(&mut s, CONTROL, &Reply::Cwd("/".into())).unwrap();
+            let next = |s: &mut std::os::unix::net::UnixStream| {
+                let Request::BriefAll(_, inner) = receive::<Request>(s).unwrap() else {
+                    panic!("launch should request a delta")
+                };
+                *inner
+            };
+            let launch = match (axis, next(&mut s)) {
+                (
+                    None,
+                    Request::LaunchTab {
+                        launch,
+                        task_to_start: None,
+                        tab,
+                    },
+                ) => {
+                    assert_eq!(tab.id, "tab");
+                    *launch
+                }
+                (Some(_), launch) => launch,
+                (_, other) => panic!("expected atomic tab, got {other:?}"),
+            };
+            assert!(matches!(launch, Request::Launch { id, cwd, .. } if id == "new" && cwd == "/"));
+            send(&mut s, CONTROL, &Reply::Workspace(placed(true))).unwrap();
+            if let Some(direction) = axis {
+                assert!(matches!(next(&mut s), Request::Edit { request: Some(_),
+                    edit: Edit::SplitPane { axis, target, terminal, .. } }
+                    if axis == direction && target == "source" && terminal == "new"));
+                send(&mut s, CONTROL, &Reply::Workspace(placed(true))).unwrap();
+            }
+            assert!(matches!(receive::<Request>(&mut s).unwrap(),
+                Request::Attach { id, takeover:true, watch:false, .. } if id == "new"));
+        });
+        let (tx, _rx) = futures::channel::mpsc::unbounded();
+        let mut store = Store::new(socket.clone(), tx);
+        store.observe_instance("far");
+        store.set_recognition(
+            RecognitionStatus {
+                brief: true,
+                brief_all: true,
+                ..Default::default()
+            },
+            0,
+        );
+        let place = match axis {
+            None => Edit::CreateTab { tab: tab() },
+            Some(axis) => Edit::SplitPane {
+                axis,
+                target: "source".into(),
+                terminal: "new".into(),
+                before: false,
+                share: 5000,
+                forced: true,
+            },
+        };
+        let request = Request::Launch {
+            id: "new".into(),
+            space: "s".into(),
+            argv: vec!["/bin/sh".into()],
+            cwd: "/old".into(),
+            cols: 80,
+            rows: 24,
+            scheme: Default::default(),
+            colors: None,
+            start: None,
+        };
+        let (instance, reply, error, stream) = futures::executor::block_on(store.launch(
+            Some("source".into()),
+            None,
+            None,
+            request,
+            place,
+            None,
+            None,
+            true,
+        ));
+        assert_eq!(instance.as_deref(), Some("far"));
+        assert!(matches!(reply.unwrap(), Reply::Workspace(_)) && error.is_none());
+        let stream = stream.unwrap();
+        assert_eq!(stream.1, "far");
+        let (wake, _rx) = futures::channel::mpsc::unbounded();
+        let _connection =
+            crate::connection::Connection::on_stream(&socket, "new", true, wake, Some(stream));
+        server.join().unwrap();
+        std::fs::remove_file(socket).unwrap();
+    }
 }

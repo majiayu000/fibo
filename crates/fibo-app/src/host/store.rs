@@ -447,14 +447,33 @@ impl Store {
         mut place: Edit,
         task: Option<String>,
         start_in: Option<String>,
-    ) -> impl Future<Output = (Option<String>, io::Result<Reply>, Option<String>)> + use<> {
+        direct: bool,
+    ) -> impl Future<
+        Output = (
+            Option<String>,
+            io::Result<Reply>,
+            Option<String>,
+            Option<crate::connection::Launched>,
+        ),
+    > + use<> {
         let socket = self.socket.clone();
         let (feed, brief) = (self.feed.clone(), Understood::of(&self.recognition));
         async move {
-            let deliver = |request| feed.deliver(request, brief);
+            let link = direct.then(|| fibo_core::delivery::LaunchLink::new(&socket));
+            let deliver = |request| match &link {
+                Some(link) => feed.launch(request, brief, link),
+                None => feed.deliver(request, brief),
+            };
+            let read_dir = |id| {
+                let cwd = Request::TerminalCwd { id };
+                match &link {
+                    Some(link) => link.deliver(&cwd, Duration::ZERO, |_| &cwd).into_result(),
+                    None => rpc(&socket, &cwd),
+                }
+            };
             // A shell that ended or moved somewhere unreadable keeps the recorded directory.
             if let Some(id) = cwd_source
-                && let Ok(Reply::Cwd(current)) = rpc(&socket, &Request::TerminalCwd { id })
+                && let Ok(Reply::Cwd(current)) = read_dir(id)
                 // An attached host's folders are on its machine, and it just read this one.
                 && (crate::attach::Host::of(&socket).attached() || Path::new(&current).is_dir())
                 && let Request::Launch { cwd, .. } = &mut request
@@ -477,9 +496,9 @@ impl Store {
                     Ok(Reply::Text(path)) => *cwd = path,
                     Ok(other) => {
                         let why = format!("unexpected reply: {other:?}");
-                        return (None, Err(io::Error::other(why)), None);
+                        return (None, Err(io::Error::other(why)), None, None);
                     }
-                    Err(e) => return (None, Err(worktree_refusal(e)), None),
+                    Err(e) => return (None, Err(worktree_refusal(e)), None, None),
                 }
             }
             if let Some(spaces) = spaces
@@ -489,6 +508,19 @@ impl Store {
             {
                 space.clone_from(&narrower.id);
                 tab.space.clone_from(&narrower.id);
+            }
+            if direct && let Edit::CreateTab { tab } = place {
+                let (instance, result, sync_error) = deliver(Request::LaunchTab {
+                    launch: Box::new(request),
+                    tab,
+                    task_to_start: None,
+                });
+                return (
+                    instance,
+                    result.into_result(),
+                    sync_error,
+                    link.and_then(|l| l.into_stream()),
+                );
             }
             if let (Some(tab_id), Some(task)) = (start_in, &task) {
                 let atomic = match place {
@@ -509,11 +541,12 @@ impl Store {
                             None,
                             Err(io::Error::other("invalid task start placement")),
                             None,
+                            None,
                         );
                     }
                 };
                 let (instance, result, sync_error) = deliver(atomic);
-                return (instance, result.into_result(), sync_error);
+                return (instance, result.into_result(), sync_error, None);
             }
             let terminal = match &request {
                 Request::Launch { id, .. } => Some(id.clone()),
@@ -546,7 +579,7 @@ impl Store {
                     })()
                 }
                 Ok(_) => Err(io::Error::other("launch response missing")),
-                Err(e) if !maybe => return (instance, Err(e), None),
+                Err(e) if !maybe => return (instance, Err(e), None, None),
                 Err(e) => Err(e),
             };
             if placed.is_err()
@@ -554,7 +587,12 @@ impl Store {
             {
                 stop_unplaced(&socket, terminal);
             }
-            (instance, placed, sync_error)
+            (
+                instance,
+                placed,
+                sync_error,
+                link.and_then(|l| l.into_stream()),
+            )
         }
     }
 }

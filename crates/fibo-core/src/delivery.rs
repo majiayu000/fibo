@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 mod links;
-pub use links::Links;
+pub use links::{LaunchLink, Links};
 
 /// How long the window and the CLI keep resending before saying the outcome is unknown:
 /// longer than a host takes to restart and hand its terminals over.
@@ -236,7 +236,7 @@ fn deliver_keeping<'a>(
     keep: Option<&Links>,
 ) -> Settled {
     let opening = match request {
-        Request::Workspace => Some(request),
+        Request::Workspace | Request::TerminalCwd { .. } => Some(request),
         Request::Brief(_, inner) | Request::BriefAll(_, inner)
             if matches!(**inner, Request::Workspace) =>
         {

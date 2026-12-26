@@ -602,6 +602,7 @@ impl Workbench {
                 split_bounds: HashMap::new(),
                 drop: Default::default(),
                 split_target: None,
+                opening: None,
                 pending_command: None,
                 menu: None,
                 tab_menu: None,

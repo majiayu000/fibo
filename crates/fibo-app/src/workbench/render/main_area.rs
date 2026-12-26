@@ -98,6 +98,8 @@ impl Workbench {
         main = main.children(self.quiet_space_strip(cx));
         if let Some(form) = &self.tasks.form {
             main = main.child(self.form_panel(form, window, cx));
+        } else if let Some(opening) = self.opening_here().filter(|o| o.beside.is_none()) {
+            main = main.child(opening.placeholder().flex_1());
         } else if let Some(page) = page {
             // Enter must target the same rendered card as the button, even if
             // the workspace changes before this listener runs.

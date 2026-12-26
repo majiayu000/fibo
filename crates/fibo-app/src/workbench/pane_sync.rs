@@ -77,7 +77,14 @@ impl Workbench {
         // window can inherit a free terminal; a window through an SSH forward only watches
         // until it is used (`take_input`).
         for id in ids {
-            if !undrawn && !self.layout.panes.contains_key(&id) {
+            if !undrawn
+                && !self.layout.panes.contains_key(&id)
+                && !self
+                    .layout
+                    .opening
+                    .as_ref()
+                    .is_some_and(|o| o.terminal == id)
+            {
                 let bookmark = self.layout.reading.remove(&id);
                 let pane = cx.new(|cx| {
                     let mut pane = Pane::new(self.store.socket(), &id, false, cx);

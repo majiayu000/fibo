@@ -51,9 +51,23 @@ impl Held {
         host: Understood,
         expected: Option<&str>,
     ) -> (Option<String>, Settled, Option<String>) {
+        self.deliver_on(socket, request, host, expected, None)
+    }
+
+    pub(super) fn deliver_on(
+        &self,
+        socket: &Path,
+        request: Request,
+        host: Understood,
+        expected: Option<&str>,
+        launch: Option<&fibo_core::delivery::LaunchLink>,
+    ) -> (Option<String>, Settled, Option<String>) {
         let briefed = matches!(
             request,
-            Request::Workspace | Request::Edit { .. } | Request::Launch { .. }
+            Request::Workspace
+                | Request::Edit { .. }
+                | Request::Launch { .. }
+                | Request::LaunchTab { .. }
         );
         let send = |request: &Request, since| {
             let mut observed = None;
@@ -64,13 +78,17 @@ impl Held {
             } else {
                 request
             };
-            let reply = crate::attach::deliver(socket, first, PATIENCE, |instance| {
+            let envelope = |instance: String| {
                 // An ordinary rollover may happen between retries. The request still
                 // belongs to this machine, but only its previous instance knows our base.
                 let brief = host.brief && briefed && Some(instance.as_str()) == expected;
                 observed = Some(instance);
                 if brief { &wrapped } else { request }
-            });
+            };
+            let reply = match launch {
+                Some(link) => link.deliver(first, PATIENCE, envelope),
+                None => crate::attach::deliver(socket, first, PATIENCE, envelope),
+            };
             // A read may have crossed a restart. Never install its delta in
             // the old feed, even if the stamp also exists in this process.
             if refresh
