@@ -60,14 +60,7 @@ impl Workbench {
     /// they are. A window attached to one machine (「在新窗口打开」) runs its own forward
     /// there instead: when the way to it changes, that forward starts again the new way.
     pub(super) fn follow_machines_file(&mut self, cx: &mut Context<Self>) {
-        let own = (self.host.attached())
-            .then(|| {
-                Some((
-                    self.host.name(),
-                    self.store.socket().parent()?.to_path_buf(),
-                ))
-            })
-            .flatten();
+        let own = self.host.attached().then(|| self.host.name());
         let stopped = Arc::new(AtomicBool::new(false));
         let stop = stopped.clone();
         cx.on_release(move |_, _| {
@@ -103,18 +96,33 @@ impl Workbench {
             .detach();
         cx.spawn(async move |this, cx| {
             let way = |host: &str| Remote::new(crate::machines::current(host));
-            let mut kept = own.as_ref().map(|(host, _)| way(host));
+            let mut kept = own.as_deref().map(way);
             while rx.next().await.is_some() {
-                if let (Some((host, root)), Some(kept)) = (&own, kept.as_mut()) {
+                if let (Some(host), Some(kept)) = (&own, kept.as_mut()) {
                     let fresh = way(host);
                     if !kept.same_way(&fresh) {
                         *kept = fresh;
-                        let (host, root) = (host.clone(), root.clone());
+                        let Ok(mut attached) = this.read_with(cx, |w, _| w.host.clone()) else {
+                            return;
+                        };
                         let restart = cx.background_executor().spawn(async move {
-                            crate::attach::restart(&host, &root).map_err(|e| (host, e))
+                            let result = attached.restart();
+                            (attached, result)
                         });
-                        if let Err((host, e)) = restart.await {
+                        // Restarts run in order. The registered forward can change even
+                        // when the initial wait times out and its supervisor keeps trying.
+                        let (attached, result) = restart.await;
+                        if let Err(e) = result {
                             log::warn!("reaching {host} the new way: {e}");
+                        }
+                        if this
+                            .update(cx, |w, cx| {
+                                w.host = attached;
+                                cx.notify();
+                            })
+                            .is_err()
+                        {
+                            return;
                         }
                     }
                     continue;

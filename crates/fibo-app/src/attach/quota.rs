@@ -41,6 +41,11 @@ impl Asked {
 }
 
 impl Host {
+    /// A manual route switch keeps the same socket and workspace but replaces this cache.
+    pub fn quota_source(&self) -> Option<u64> {
+        self.0.as_ref().map(|f| std::sync::Arc::as_ptr(f) as u64)
+    }
+
     /// That machine's plugin readings, as its host last gave them; none for this machine,
     /// whose window reads its own.
     pub fn quotas(&self) -> Vec<(Agent, Quota)> {
@@ -77,6 +82,50 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_quotas_follow_the_same_machine_across_route_changes() {
+        use super::super::{FORWARDS, Forward};
+        use crate::machines::{Spec, Via};
+        use std::sync::Arc;
+
+        let root = std::env::temp_dir().join(format!("fibo-quota-switch-{}", std::process::id()));
+        let route = |via, id: &str, agent| {
+            let mut spec = Spec::new("far".into());
+            spec.via = via;
+            let forward = Arc::new(Forward::new(spec, root.join("workbench.sock"), false));
+            let machine = (id.to_owned(), "far".into());
+            forward
+                .learn(
+                    via,
+                    (String::new(), String::new(), String::new(), machine, None),
+                )
+                .unwrap();
+            let mut asked = crate::sync::lock(&forward.quotas);
+            let request = asked.begin().unwrap();
+            asked.publish(request, vec![(agent, Quota::default())]);
+            drop(asked);
+            forward
+        };
+        let first = route(Via::Ssh, "a", Agent::Claude);
+        crate::sync::lock(&FORWARDS).push(first.clone());
+        let mut window = Host::of(&root);
+        let old = window.clone();
+        let wrong = route(Via::Relay, "b", Agent::Codex);
+        assert!(window.replace_forward(&wrong).is_err());
+        assert_eq!(window.quotas()[0].0, Agent::Claude);
+        let relay = route(Via::Relay, "a", Agent::Codex);
+        window.replace_forward(&relay).unwrap();
+        assert_ne!(old.quota_source(), window.quota_source());
+        assert_eq!(Host::of(&root).quota_source(), window.quota_source());
+        assert!(old.quotas().is_empty());
+        old.ask_quotas_again();
+        assert_eq!(window.quotas()[0].0, Agent::Codex);
+        let ssh = route(Via::Ssh, "a", Agent::Claude);
+        window.replace_forward(&ssh).unwrap();
+        assert_eq!(window.quotas()[0].0, Agent::Claude);
+        crate::sync::lock(&FORWARDS).retain(|f| !Arc::ptr_eq(f, &ssh));
+    }
 
     #[test]
     fn a_retired_forward_cannot_reset_a_replacement_using_its_socket() {

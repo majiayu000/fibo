@@ -29,7 +29,6 @@ pub use kept::{ask, deliver};
 pub use launch::{launch_link, prepare_launch};
 pub use paths::{EmbeddedPath, root};
 use restart::prepare;
-pub use restart::restart;
 pub(crate) use routes::greet;
 pub use routes::{Route, round_trip};
 use supervisor::supervise;

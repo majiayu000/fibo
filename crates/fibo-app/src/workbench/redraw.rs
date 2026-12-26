@@ -27,11 +27,9 @@ const CATCH_UP: Duration = Duration::from_secs(1);
 pub(super) fn quotas(w: &Workspace, now: u64, host: &crate::attach::Host) -> Rc<[(Agent, Quota)]> {
     type Seen = Option<(usize, u64, u64, u64, Rc<[(Agent, Quota)]>)>;
     thread_local!(static SEEN: std::cell::RefCell<Seen> = const { std::cell::RefCell::new(None) });
-    let generation = if host.attached() {
-        0
-    } else {
-        async_cache::plugin_quota_generation()
-    };
+    let generation = host
+        .quota_source()
+        .unwrap_or_else(async_cache::plugin_quota_generation);
     SEEN.with_borrow_mut(|seen| match seen {
         Some((at, r, t, g, q))
             if *at == at_of(w) && *r == w.revision && *t == now && *g == generation =>
