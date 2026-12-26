@@ -738,7 +738,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
           controls={card?.controls}
           canStop={!!displayedSession && !!displayedTurn && supports(m, 'stop')}
           offline={!online}
-          suggestion={suggestion}
+          suggestion={turnEnded && displayedSession && !pending.length && !outbox.length ? suggestion : null}
           onSend={send}
           question={answering ? instance : undefined}
           placeholder={answering ? tr('填写这道题的答案…') : view?.queued ? tr('给当前任务补充消息…') : undefined}
