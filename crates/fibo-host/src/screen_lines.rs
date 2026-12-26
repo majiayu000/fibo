@@ -173,11 +173,15 @@ pub(crate) fn opencode_lines(tail: &str) -> Vec<String> {
     } else {
         logical(tail)
     };
-    // The shortcut legend moves to its own row in narrow panes. Its padding
-    // must not replace a still-open permission, even on a resize without input.
+    // OpenCode moves the shortcuts to their own row in narrow panes. Just
+    // above that breakpoint the last word is clipped. Ignore only a prefix
+    // of the known legend, keeping the buttons and the request intact.
     for line in lines.iter_mut().rev().take(3) {
-        if let Some(buttons) = line.strip_suffix("ctrl+f fullscreen  ⇆ select  enter confirm") {
-            if buttons.starts_with("Allow once") && buttons.trim_end().ends_with("Reject") {
+        if let Some((buttons, end)) = line.split_once("ctrl+f fullscreen  ⇆ select  enter ") {
+            if buttons.starts_with("Allow once")
+                && buttons.trim_end().ends_with("Reject")
+                && "confirm".starts_with(end)
+            {
                 line.truncate(buttons.trim_end().len());
             }
         }
