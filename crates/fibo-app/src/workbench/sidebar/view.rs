@@ -252,22 +252,16 @@ impl Workbench {
         // The one row lit: what is in front, wherever the view went (a peek, another
         // machine drawn here, this machine's focused pane).
         let current = self.in_front(cx);
-        // Agents running in a tab here that no evidence has tied to a conversation yet:
-        // listed rather than missing, so a CLI Fibo cannot read is never silent.
-        // A program that reports its own status (OSC 7501) is listed the same way, its dot
-        // saying what it reported.
-        let mut unread = self.unlinked_in(|terminal| {
-            !local_hidden
-                && self.workspace.terminal_tab(terminal).is_some_and(|tab| {
-                    match (all_spaces, self.space_filter()) {
-                        (true, None) => true,
-                        (true, Some(only)) => tab.space == only,
-                        (false, _) => tab.space == self.nav.space,
-                    }
-                })
-        });
+        let mut unread = if local_hidden {
+            Vec::new()
+        } else {
+            self.unlinked_in(recent, |tab| match (all_spaces, self.space_filter()) {
+                (true, None) => true,
+                (true, Some(only)) => tab.space == only,
+                (false, _) => tab.space == self.nav.space,
+            })
+        };
         unread.extend(self.listed_remote_unlinked(cx));
-        unread.sort_by(|a, b| a.terminal.cmp(&b.terminal));
         if !local_hidden {
             sidebar = sidebar.child(
                 div()
@@ -279,7 +273,8 @@ impl Workbench {
         let listed_count = sessions.len();
         sidebar = sidebar.child(self.sessions_header(listed_count, cx));
         let listed = sessions.into_iter().map(|(s, g, a, _)| (s, g, a)).collect();
-        let (rows, more, owns_closed) = self.session_list(listed, &ended, current.as_deref(), cx);
+        let (rows, more, owns_closed) =
+            self.session_list(listed, &ended, current.as_deref(), &unread, cx);
         // The combined list can have remote or ended rows with no local sessions.
         let empty = listed_count == 0 && unread.is_empty() && rows.is_empty();
         if empty
@@ -362,7 +357,9 @@ impl Workbench {
             }
         }
         // Last of this machine's list, so 另有 and 已关闭 stay with the sessions they count.
-        sidebar = sidebar.children(self.unlinked_rows(unread, recent, cx));
+        if !recent {
+            sidebar = sidebar.children(self.unlinked_rows(unread, cx));
+        }
         sidebar = sidebar.children(self.after_local_list(recent, cx));
         if recent {
             return Some(self.flat_column(sidebar, cx));

@@ -36,6 +36,8 @@
 "停在 {r}" = "Stopped at {r}"
 "正在{d}" = "Now: {d}"
 "未关联的终端" = "Unlinked terminals"
+"其他终端" = "Other terminals"
+"{agent} · 等待输入" = "{agent} · Waiting for input"
 
 [machine_views]
 "{unfinished} 个没收尾" = "{unfinished} open"

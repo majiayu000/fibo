@@ -58,11 +58,14 @@ fn next_stop(rows: &[(usize, bool)], at: Option<usize>) -> usize {
     }
 }
 
-/// A machine's square letter: gray so it never reads as a state or a space's color.
-/// Whether a machine's terminal is a row: an Agent with no conversation tied to it is
-/// listed too, as at home.
+/// Plain shells have their own section, but a click or 回到刚才 can still open them.
+fn navigable_card(c: &Card) -> bool {
+    c.outcome.as_deref() != Some("abandoned")
+}
+
+/// Session counts and the attention queue leave plain shells out.
 pub(super) fn listed_card(c: &Card) -> bool {
-    (c.phase != Phase::Shell || c.note.is_some()) && c.outcome.as_deref() != Some("abandoned")
+    navigable_card(c) && (c.phase != Phase::Shell || c.note.is_some())
 }
 
 /// How wide a machine's square mark is.
@@ -194,7 +197,7 @@ impl Workbench {
         let card = view
             .terminals
             .iter()
-            .find(|c| listed_card(c) && remote_key(&view, &c.id) == key)?
+            .find(|c| navigable_card(c) && remote_key(&view, &c.id) == key)?
             .clone();
         let host_name = view
             .machine

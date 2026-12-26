@@ -219,7 +219,11 @@ impl FrameFacts {
             .collect()
     }
 
-    fn current_agent<'a>(&self, w: &'a Workspace, terminal: &str) -> Option<&'a AgentSession> {
+    pub(super) fn current_agent<'a>(
+        &self,
+        w: &'a Workspace,
+        terminal: &str,
+    ) -> Option<&'a AgentSession> {
         w.agent_sessions
             .get(*self.current.get(terminal)?.first()?)
             .map(|s| &**s)
