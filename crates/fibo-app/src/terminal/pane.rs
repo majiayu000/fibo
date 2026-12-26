@@ -22,6 +22,8 @@ mod mouse;
 mod notes;
 #[path = "pane_offline.rs"]
 mod offline;
+#[path = "pane_opening.rs"]
+mod opening;
 #[path = "pane_overlays.rs"]
 mod overlays;
 #[path = "pane_paste.rs"]
@@ -102,6 +104,7 @@ pub struct Pane {
     /// Typed into a look at another machine's terminal while its input was being taken
     /// over: sent once the new link has the screen.
     held: Vec<u8>,
+    opening: Option<opening::OpeningInput>,
     /// Typed while the link to the host was down, offered once it is back (#517).
     offline: offline::OfflineInput,
     handoff: Option<Handoff>,
@@ -341,6 +344,7 @@ impl Pane {
             cell_px: (0, 0),
             local_error: None,
             held: Vec::new(),
+            opening: None,
             offline: Default::default(),
             handoff: None,
             select: Selection::new(),
@@ -391,6 +395,10 @@ impl Pane {
                 offline::link_back(&s),
             )
         };
+        if dropped && self.opening.is_some() {
+            self.cancel_opening_input();
+            self.opening = None;
+        }
         // A window in the background may not paint again after READY.
         if ready && !self.peek && !self.held.is_empty() {
             self.size_and_send_held();
@@ -467,6 +475,9 @@ impl Pane {
             return;
         }
         self.last_focus = focused;
+        if !focused && self.opening.is_some() {
+            self.cancel_opening_input();
+        }
         self.restart_blink(cx);
         // Notifications skip the terminal the user is already looking at.
         if focused {

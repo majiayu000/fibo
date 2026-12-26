@@ -371,18 +371,29 @@ fn a_remote_open_waits_for_its_receipt_and_follows_only_the_original_page(
             origin: Origin::here(this),
             terminal: "pty-a".into(),
             beside: None,
-            focus: cx.focus_handle(),
+            pane: cx.new(|cx| Pane::opening(this.store.socket(), "pty-a", Some("host"), cx)),
         });
         // A pushed workspace can beat the receipt on another socket.
         this.apply_host_workspace(None, workspace_with_a(this), cx);
         assert!(this.opening_here().is_some());
         assert!(!this.layout.panes.contains_key("pty-a"));
         this.close_key(cx);
+        assert!(this.layout.opening.is_none());
         assert!(this.layout.confirm_close.is_none());
         assert!(this.store.next_queued().is_none());
+        this.layout.opening = Some(Opening {
+            origin: Origin::here(this),
+            terminal: "pty-b".into(),
+            beside: Some(("pty-a".into(), Axis::Right)),
+            pane: cx.new(|cx| Pane::opening(this.store.socket(), "pty-b", Some("host"), cx)),
+        });
         this.nav.tab = Some("other".into());
         this.go(Navigate::ChooseTab, cx);
         assert!(this.opening_here().is_none());
         assert!(!this.layout.panes.contains_key("pty-a"));
+        this.nav.tab = Some("tab-a".into());
+        this.nav.focused = Some("pty-a".into());
+        this.go(Navigate::ChooseTab, cx);
+        assert!(this.layout.opening.is_none(), "old opening must not return");
     });
 }

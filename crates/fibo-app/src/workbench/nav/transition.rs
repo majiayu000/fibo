@@ -235,6 +235,10 @@ impl Workbench {
                 self.overview.show_closed = false;
             }
         }
+        // A → B → A must not bring back keys typed into an unfinished launch.
+        if self.layout.opening.is_some() && self.opening_here().is_none() {
+            self.layout.opening = None;
+        }
         if matches!(next.panes, Panes::Focus | Panes::SyncAndFocus) {
             self.nav.pending_focus = true;
         }

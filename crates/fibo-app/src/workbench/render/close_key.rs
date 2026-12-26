@@ -98,13 +98,18 @@ impl Workbench {
                 self.nav.pending_focus = true;
             }
             CloseTarget::ReviewChanges => self.close_review_changes(cx),
+            // The pending pane covers the current tab or board. Never close its source.
+            CloseTarget::Pane | CloseTarget::TaskDetail | CloseTarget::Overview
+                if self.opening_here().is_some() =>
+            {
+                self.layout.opening = None;
+                self.nav.pending_focus = true;
+            }
             CloseTarget::Overview => self.leave_overview(cx),
             CloseTarget::TaskDetail => {
                 self.nav.task_detail = None;
                 self.nav.pending_focus = true;
             }
-            // The pending pane has no closeable terminal yet. Never close its source.
-            CloseTarget::Pane if self.opening_here().is_some() => {}
             CloseTarget::Pane => self.close_focused(cx),
         }
         cx.notify();
