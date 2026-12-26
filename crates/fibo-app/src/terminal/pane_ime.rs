@@ -91,7 +91,7 @@ impl EntityInputHandler for Pane {
         if self.opening.is_some() {
             return Some(Bounds::new(
                 view.center(),
-                gpui::size(gpui::px(1.), gpui::px(T::S16)),
+                gpui::size(gpui::px(T::CARET_WIDTH), gpui::px(T::S16)),
             ));
         }
         let bounds = self.grid_bounds()?;
