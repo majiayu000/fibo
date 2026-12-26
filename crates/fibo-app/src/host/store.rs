@@ -385,7 +385,7 @@ impl Store {
     }
     pub fn send(&self, request: Request) -> impl Future<Output = io::Result<Reply>> + use<> {
         let socket = self.socket.clone();
-        async move { read_compatible(&request, |ask| rpc(&socket, ask)) }
+        async move { read_compatible(&request, |ask| crate::attach::ask(&socket, ask)) }
     }
 
     /// Keep the delivery evidence for a restore. The window must distinguish

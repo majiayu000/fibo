@@ -62,7 +62,7 @@ mod tests {
         let count = opened.clone();
         std::thread::spawn(move || {
             while let Ok(mut stream) = listener.accept() {
-                count.fetch_add(1, SeqCst);
+                let link = count.fetch_add(1, SeqCst);
                 std::thread::spawn(move || {
                     let _: Request = receive(&mut stream).unwrap();
                     let hello = Reply::Hello {
@@ -73,7 +73,11 @@ mod tests {
                     send(&mut stream, CONTROL, &hello).unwrap();
                     while let Ok(request) = receive::<Request>(&mut stream) {
                         let reply = match request {
+                            Request::WatchRecognition => continue,
                             Request::TerminalCwd { .. } => Reply::Cwd("/there".into()),
+                            Request::TurnChanges { .. } | Request::TurnFile { .. } => {
+                                Reply::Text(link.to_string())
+                            }
                             _ => Reply::Workspace(Default::default()),
                         };
                         send(&mut stream, CONTROL, &reply).unwrap();
@@ -93,6 +97,32 @@ mod tests {
             let cwd = super::ask(socket, &ask).unwrap();
             assert!(matches!(cwd, Reply::Cwd(c) if c == "/there"));
         }
+    }
+
+    #[test]
+    fn the_turn_summary_and_its_file_use_the_same_remote_store_link() {
+        let (far, _) = host("turn");
+        super::as_far(&far, || {
+            let (tx, _rx) = futures::channel::mpsc::unbounded();
+            let store = crate::host::store::Store::new(far.clone(), tx);
+            let link = |request| {
+                let Reply::Text(id) = futures::executor::block_on(store.send(request)).unwrap()
+                else {
+                    panic!("expected the test host's connection id");
+                };
+                id
+            };
+            let summary = link(Request::TurnChanges {
+                session: "s".into(),
+            });
+            let file = link(Request::TurnFile {
+                session: "s".into(),
+                log: 1,
+                path: "file".into(),
+                lines: vec![1],
+            });
+            assert_eq!(summary, file);
+        });
     }
 
     /// 12-24: each refresh of the other Mac was a new relay session, 10 to 40 a minute.

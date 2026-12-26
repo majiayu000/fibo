@@ -2,7 +2,7 @@
 //! its own. Through the relay that is a whole session there (TLS, handshake, about a
 //! second), so a window following a busy machine connected and left it 10 to 40 times a
 //! minute, and spent the wait of every refresh on it (12-24).
-use super::{Settled, deliver_keeping};
+use super::{ATTEMPT_TIMEOUT, Settled, deliver_keeping};
 use crate::protocol::{CONTROL, Reply, Request, receive_reply, send};
 use fibo_platform::local::Stream;
 use std::path::{Path, PathBuf};
@@ -27,14 +27,24 @@ pub(super) struct Link {
 }
 
 /// Changes nothing, so a try that may have arrived can be made again on another link.
-fn reads(request: &Request) -> bool {
+pub(super) fn read_timeout(request: &Request) -> Option<Duration> {
     match request {
-        Request::Brief(_, inner) | Request::BriefAll(_, inner) => reads(inner),
+        Request::Brief(_, inner) | Request::BriefAll(_, inner) => read_timeout(inner),
         Request::Workspace
         | Request::TerminalCwd { .. }
         | Request::GitBranches { .. }
-        | Request::Quotas => true,
-        _ => false,
+        | Request::Quotas => Some(SILENT),
+        // Searching logs and inspecting a worktree can be slow on a healthy link.
+        // Keep the full one-shot RPC budget for these user actions.
+        Request::ListDirs { .. }
+        | Request::SearchMessages { .. }
+        | Request::ReadSearchMessage { .. }
+        | Request::GitChanges { .. }
+        | Request::GitReview { .. }
+        | Request::TurnChanges { .. }
+        | Request::TurnFile { .. }
+        | Request::WorktreeOptions { .. } => Some(ATTEMPT_TIMEOUT),
+        _ => None,
     }
 }
 
@@ -53,16 +63,27 @@ impl Links {
         patience: Duration,
         mut envelope: impl FnMut(String) -> &'a Request,
     ) -> Settled {
-        if !reads(request) {
+        let Some(timeout) = read_timeout(request) else {
             return deliver_keeping(&self.socket, request, patience, envelope, None);
-        }
+        };
         if let Some(mut link) = self.take() {
             // The host restarted, or the way there changed: whatever failed, a new link tells.
-            match link.ask(envelope(link.instance.clone()), SILENT) {
+            match link.ask(envelope(link.instance.clone()), timeout) {
                 Ok(Reply::Error(message)) => return Settled::Refused(message),
                 Ok(reply) => {
                     self.keep(link);
                     return Settled::Confirmed(reply);
+                }
+                // A full-length timeout already cost the user one attempt. Do not
+                // start another expensive scan just because this link was warm.
+                Err(error)
+                    if timeout == ATTEMPT_TIMEOUT
+                        && matches!(
+                            error.kind(),
+                            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                        ) =>
+                {
+                    return Settled::Unknown { sent: true, error };
                 }
                 Err(e) => log::debug!("kept link to {}: {e}", self.socket.display()),
             }
@@ -141,7 +162,7 @@ impl Link {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{MAJOR, read_frame};
+    use crate::protocol::{MAJOR, MessagePosition, read_frame, receive};
     use fibo_platform::local::Listener;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -217,6 +238,99 @@ mod tests {
         }
         assert_eq!(far.opened.load(SeqCst), 1);
         assert_eq!(far.asked.load(SeqCst), 5);
+    }
+
+    #[test]
+    fn browsing_another_machine_reuses_one_read_link_but_creating_a_folder_does_not() {
+        let far = far(usize::MAX, false);
+        let detail = [
+            Request::ListDirs {
+                path: "~".into(),
+                query: "dev".into(),
+            },
+            Request::SearchMessages {
+                query: "abc".into(),
+                sessions: vec!["s".into()],
+                before: None,
+                redacted: false,
+            },
+            Request::ReadSearchMessage {
+                position: MessagePosition {
+                    at: 1,
+                    session: "s".into(),
+                    inode: 2,
+                    offset: 3,
+                    ordinal: 4,
+                },
+                generation: "g".into(),
+            },
+            Request::GitReview {
+                terminal: "t".into(),
+            },
+            Request::GitChanges {
+                terminal: "t".into(),
+            },
+            Request::TurnChanges {
+                session: "s".into(),
+            },
+            Request::TurnFile {
+                session: "s".into(),
+                log: 1,
+                path: "f".into(),
+                lines: vec![1],
+            },
+            Request::WorktreeOptions {
+                from: "/there".into(),
+            },
+        ];
+        assert_eq!(far.read(&cwd()), "instance-1");
+        for request in detail {
+            assert_eq!(far.read(&request), "instance-1", "{request:?}");
+        }
+        assert_eq!(
+            far.read(&Request::MakeDir {
+                path: "~/dev".into()
+            }),
+            "instance-2"
+        );
+        assert_eq!(far.read(&cwd()), "instance-1");
+        assert_eq!(far.opened.load(SeqCst), 2);
+    }
+
+    #[test]
+    fn a_cold_directory_read_is_sent_before_the_hello_reply() {
+        let dir = std::env::temp_dir().join(format!("fb-dir-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("s");
+        let listener = Listener::bind(&socket).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut stream = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            assert!(matches!(
+                receive(&mut stream).unwrap(),
+                Request::Hello { .. }
+            ));
+            assert!(
+                matches!(receive(&mut stream).unwrap(), Request::ListDirs { path, query } if path == "~" && query == "dev")
+            );
+            let hello = Reply::Hello {
+                major: MAJOR,
+                instance: "far".into(),
+                build: Default::default(),
+            };
+            send(&mut stream, CONTROL, &hello).unwrap();
+            send(&mut stream, CONTROL, &Reply::Dirs(vec!["dev".into()])).unwrap();
+        });
+        let request = Request::ListDirs {
+            path: "~".into(),
+            query: "dev".into(),
+        };
+        let result = Links::new(&socket).deliver(&request, Duration::ZERO, |_| &request);
+        server.join().unwrap();
+        assert!(matches!(result, Settled::Confirmed(Reply::Dirs(dirs)) if dirs == ["dev"]));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The host there restarted, or the window moved to the other way: the reader learns whose

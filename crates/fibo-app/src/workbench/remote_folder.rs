@@ -160,7 +160,7 @@ impl Workbench {
                 cx.background_executor().timer(SETTLE).await;
             }
             let reply = cx
-                .background_spawn(async move { rpc(&socket, &request) })
+                .background_spawn(async move { crate::attach::ask(&socket, &request) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let Some(typing) = &mut this.layout.folder_field else {
