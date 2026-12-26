@@ -191,6 +191,19 @@ fn homebrew_installs_are_left_to_brew() {
 }
 
 #[test]
+fn an_unreadable_local_workspace_aborts_before_swap() {
+    let installed = Installed::new("offline");
+    let tools = Fake::good(&installed);
+    let mut job = installed.job(&[]);
+    job.local_runtime = Some(&installed.apps);
+    let steps = RefCell::new(Vec::new());
+    let error = install(&job, &tools, &|s| steps.borrow_mut().push(s)).unwrap_err();
+    assert!(matches!(error, Failure::Verify(_)));
+    assert_eq!(*steps.borrow(), [Step::Downloading, Step::Verifying]);
+    installed.untouched();
+}
+
+#[test]
 fn a_good_release_replaces_the_bundle_by_rename() {
     let installed = Installed::new("good");
     let tools = Fake::good(&installed);
@@ -357,6 +370,7 @@ impl Installed {
             release: &self.release,
             bundle: &self.bundle,
             cache: &self.cache,
+            local_runtime: None,
             brew_prefixes: prefixes,
             allow_unnotarized: false,
         }

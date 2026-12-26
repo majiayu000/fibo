@@ -35,6 +35,9 @@
 "当前 {current}；点击打开发布页，下载新的安装包" = "Current {current}; click to open the release page and download the new package"
 
 [app]
+"运行中的终端缺少进程号，无法核对交接" = "A running terminal has no process ID. Could not verify the handoff."
+"更新前的 {total} 个终端中，{changed} 个已停止或进程号发生变化" = "{changed} of the {total} terminals running before the update stopped or changed process ID."
+"无法核对更新前后的终端（{e}）" = "Could not verify terminals across the update ({e})"
 "无法保存 {display}：{e}" = "Couldn't save {display}: {e}"
 "找不到缓存目录" = "No cache folder found"
 "已安装 {version}，但自动重启失败（{e}）。也可以退出后重新打开 Fibo。" = "{version} is installed, but the automatic restart failed ({e}). You can also quit and reopen Fibo."

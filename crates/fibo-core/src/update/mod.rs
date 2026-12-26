@@ -23,6 +23,7 @@ mod installer;
 mod notice;
 mod release;
 mod system;
+mod terminals;
 mod version;
 
 pub use install::*;
@@ -30,6 +31,7 @@ pub use installer::*;
 pub use notice::*;
 pub use release::*;
 pub use system::System;
+pub use terminals::RunningTerminals;
 pub use version::Version;
 
 use std::path::{Path, PathBuf};

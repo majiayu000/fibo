@@ -59,3 +59,25 @@ Windows 此时还要运行安装包，启动安装程序失败时仍引导用户
 窗口把发起操作时看到的后台实例带到重启确认和接管进程。候选进程在发送交接请求的同一条连接上核对实例。交接确认后还要等新后台以预期进程、构建和新实例答复。等候超时时，候选可能已经接手终端，不能因超时把它结束。命令行显式使用不带实例的 `--takeover` 时仍以当前后台为目标。
 
 需要停止原后台时，窗口核对实例、进程号和进程创建时间。旧后台缺乏这些依据时提示人工检查。Windows 用同一句柄核对和停止，Unix 在每次发信号前核对创建时间，最后一次核对与信号之间仍有短暂间隙。见 `cargo test -p fibo-app --bin fibo-app -- lifecycle::` 和 `cargo test -p fibo-host --test managed_session -- handoff`。
+
+## 2026-12-26 补充 · 本机试用包和应用内升级共用换包顺序
+
+在 macOS 27.2.1 上，让一次目录交换落在签名校验过程中，可以复现 `-67061`。先完成交换再开始校验的对照组全部通过。这支持了时序冲突的判断，无法还原当时系统校验的确切起止时间。
+
+这两条路径都在旧窗口运行时用 `update::swap_staged` 验证待装包，读取本机运行中的终端，再用现有的 `renameatx_np(RENAME_SWAP)` 一次交换两个目录。上文最初的两次改名已由原子交换取代。交换完成才请求旧窗口退出。还是由新窗口复用相同的后台，或通过原有的 `--takeover` 交接。不要先给旧窗口发退出信号再改包，也不要在交接结果不明时自动再换一次。
+
+应用内升级把运行中终端的 ID 和 PID 写到本机运行目录下的私有文件 `update-terminals.json`。读不到本机工作区或无法记录时中止安装，交换失败就清理记录。新窗口第一次读到本机工作区时消费该文件，逐个核对，允许新增终端。原终端已退出或进程号改变时会在状态栏提示并写日志，期间自行结束的任务也会被计入。通过时只记核对数量。远程窗口不核对远端终端。旧版升级到首个带这项检查的版本时没有记录，从这个版本发起的升级才有。
+
+### 本机换包
+
+使用已运行的独立安装版和另一个目录下用本团队 Developer ID 签名的试用包。先在隔离副本演练。最后一行会实际替换第一个参数指向的应用。
+
+```sh
+cargo build --locked --release -p fibo-app -p fibo-host
+python3 package-macos.py --output target/bundle/Fibo.app
+cargo run --locked -p fibo-core --example install_local -- "$HOME/Applications/Fibo.app" target/bundle/Fibo.app
+```
+
+本机工具通过 `scripts/relaunch-local-macos.swift` 在交换前定位指定路径的窗口，交换后请它正常退出，由 Launch Services 打开新包。工具在进程内保存原终端清单，等目标后台就绪后核对，失败返回非零。交换后旧包保存在应用旁的 `.fibo-backups/<uuid>/Fibo.app`。本机允许已签名但尚未公证的构建，正式下载仍要求原来的校验和、签名及 Gatekeeper 检查。
+
+用 `cargo test -p fibo-core --lib update::` 检查清单核对和换包前中止。升级演练还要核对持续输出的进程在后台复用和后台交接两种情况下都保留原 ID、PID，且输出继续增加，见[发布验收](../release/acceptance.md)。
