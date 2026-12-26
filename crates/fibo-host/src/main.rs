@@ -164,13 +164,14 @@ fn run() -> std::io::Result<()> {
             match args.next().as_deref() {
                 None => print!("{}", control::skill()),
                 Some("plugins") => print!("{}", control::plugins_skill()),
+                Some("manager") => print!("{}", fibo_host::manager::rules()),
                 Some("session") => {
                     print!("{}", control::session_skill());
                     print!("{}", control::session_reminder());
                 }
                 Some(other) => {
                     return Err(std::io::Error::other(t!(
-                        "没有叫 {other} 的说明；有：fibo --skill、fibo --skill plugins、fibo --skill session",
+                        "没有叫 {other} 的说明；有：fibo --skill、fibo --skill plugins、fibo --skill manager、fibo --skill session",
                         other
                     )));
                 }

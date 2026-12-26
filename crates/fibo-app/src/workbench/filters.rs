@@ -57,6 +57,28 @@ pub(super) fn matches_session_scope(
     }) && changed_after.is_none_or(|since| changed_since(w, s, since))
 }
 
+/// One choice of a segmented switch; the pressed one is raised.
+pub(super) fn segment(id: &'static str, text: String, pressed: bool) -> gpui::Stateful<gpui::Div> {
+    button(id, text)
+        .h(px(T::SEGMENT_HEIGHT))
+        .px(px(T::S10))
+        .rounded(px(T::SEGMENT_RADIUS))
+        .text_color(T::color(if pressed {
+            T::primary()
+        } else {
+            T::secondary()
+        }))
+        .when(pressed, |b| b.bg(T::color(T::popover())))
+}
+/// What the segments lie in.
+pub(super) fn track() -> gpui::Div {
+    div()
+        .flex()
+        .p(px(T::S2))
+        .rounded(px(T::SEGMENT_TRACK_RADIUS))
+        .bg(T::color(T::raised()))
+}
+
 impl Workbench {
     #[cfg(feature = "visual-test")]
     pub fn visual_board_changes(&mut self, since: Option<u64>, cx: &mut Context<Self>) {
@@ -113,7 +135,7 @@ impl Workbench {
         labels
     }
 
-    fn board_space_name(&self) -> Option<String> {
+    pub(super) fn board_space_name(&self) -> Option<String> {
         let filter = self.overview.filter_space.as_ref()?;
         if let Some(host) = &filter.host {
             let view = crate::sync::lock(&self.machine_of(host)?.view);
@@ -131,6 +153,20 @@ impl Workbench {
             .map(|s| s.name.clone())
     }
 
+    /// The space 鸟瞰 is narrowed to; a click clears it.
+    pub(super) fn space_segment(
+        &self,
+        name: String,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        segment("filter-space", format!("{name} ×"), true)
+            .aria_label(t!("取消只看 {name}", name))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.overview.filter_space = None;
+                cx.notify();
+            }))
+    }
+
     pub(super) fn matches_filter(&self, s: &AgentSession) -> bool {
         matches_session_scope(
             &self.workspace,
@@ -143,44 +179,20 @@ impl Workbench {
     /// sidebar picked; that space and 只看已关闭的 show as pressed segments with ×;
     /// 「只看有变化」 toggles on its own.
     pub(super) fn navigation_filters(&self, cx: &Context<Self>) -> gpui::Div {
-        let segment = |id: &'static str, text: String, pressed: bool| {
-            button(id, text)
-                .h(px(T::SEGMENT_HEIGHT))
-                .px(px(T::S10))
-                .rounded(px(T::SEGMENT_RADIUS))
-                .text_color(T::color(if pressed {
-                    T::primary()
-                } else {
-                    T::secondary()
-                }))
-                .when(pressed, |b| b.bg(T::color(T::popover())))
-        };
-        let mut row = div()
-            .flex()
-            .p(px(T::S2))
-            .rounded(px(T::SEGMENT_TRACK_RADIUS))
-            .bg(T::color(T::raised()))
-            .child(
-                segment(
-                    "all-spaces",
-                    t!("全部空间").into(),
-                    self.overview.filter_space.is_none(),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.overview.filter_space = None;
-                    cx.notify();
-                })),
-            );
+        let mut row = track().child(
+            segment(
+                "all-spaces",
+                t!("全部空间").into(),
+                self.overview.filter_space.is_none(),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.overview.filter_space = None;
+                cx.notify();
+            })),
+        );
         // The sidebar's spaces filter the overview; the switch only names and clears it.
         if let Some(name) = self.board_space_name() {
-            row = row.child(
-                segment("filter-space", format!("{name} ×"), true)
-                    .aria_label(t!("取消只看 {name}", name))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.overview.filter_space = None;
-                        cx.notify();
-                    })),
-            );
+            row = row.child(self.space_segment(name, cx));
         }
         if self.overview.closed_only {
             row = row.child(

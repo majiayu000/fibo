@@ -62,12 +62,12 @@ impl Workbench {
                     .px(px(T::S8))
                     .mb(px(T::S4))
                     .child(label(t!("空间")).flex_1())
-                    .child(label(self.workspace.spaces.len().to_string())),
+                    .child(label(self.workspace.shown_spaces().count().to_string())),
             );
         }
         let facts = self.facts();
         for space in
-            (self.workspace.spaces.iter()).filter(|s| !dense && !self.workspace.space_quiet(&s.id))
+            (self.workspace.shown_spaces()).filter(|s| !dense && !self.workspace.space_quiet(&s.id))
         {
             let id = space.id.clone();
             let active = self.space_active(&id);

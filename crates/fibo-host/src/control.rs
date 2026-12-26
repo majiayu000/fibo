@@ -14,8 +14,11 @@ mod inspect;
 mod keys;
 mod list_text;
 mod open;
+mod open_space;
 mod prompt;
 mod run_agent;
+mod spaces;
+mod step;
 mod todo;
 mod todo_due;
 pub(crate) use todo_due::session_reminder;
@@ -133,12 +136,13 @@ fibo split <终端> [--down] [--size 0.5] [--tab|--here] [--cwd 目录] [--json]
     },
     Command {
         name: "run",
-        valued: &["cwd", "from", "timeout"],
+        valued: &["cwd", "from", "space", "timeout"],
         switches: &["split", "no-report", "json", "worktree"],
         usage: tk!("\
-fibo run <agent> <任务|-> [--split] [--cwd 目录] [--worktree[=名字]] [--no-report] [--from <终端>] [--timeout 秒] [--json]
-                                             派一个 Agent 去做事：开在旁屏标签（--split 开在旁边），等它出现输入框
-                                             再交任务；自动汇报设置成功后，Fibo 会在父会话空闲时尝试送回结果；
+fibo run <agent> <任务|-> [--split | --space <空间>] [--cwd 目录] [--worktree[=名字]] [--no-report] [--from <终端>] [--timeout 秒] [--json]
+                                             派一个 Agent 去做事：开在旁屏标签（--split 开在旁边，--space 开成那个
+                                             空间的新标签，目录默认是那个空间的），等它出现输入框再交任务；
+                                             自动汇报设置成功后，Fibo 会在父会话空闲时尝试送回结果；
                                              --json 中 report_to 为 null 时不会自动汇报，用 fibo read <子终端编号> 查看；
                                              不在 Fibo 终端里时用 --from 说开在谁旁边、汇报给谁；
                                              --worktree 在新的 Git worktree 里启动，省略名字时取任务第一句"),
@@ -161,6 +165,18 @@ fibo todo add <标题|-> [--said <原话>] [--done-when <标准>] [--due <日期
                                            记一件事，默认只记下来自哪个会话；--done-when 写什么算做完；--due 哪天再看（2026-12-30 或 12-30）；--work 表示这个会话就在做它
 fibo todo note [<文字|->] [--task <待办>] [--due <日期>|none] [--done]
                                            写进展：做了什么、剩什么、要用户定什么；--due 改到期日，none 清掉，只改日期时不写文字，不留进展；--done 表示已完成，文字写证据，等用户确认"),
+    },
+    Command {
+        name: "spaces",
+        valued: &[],
+        switches: &["json"],
+        usage: spaces::USAGE,
+    },
+    Command {
+        name: "step",
+        valued: &["task", "session", "after", "wait", "ask", "done", "left"],
+        switches: &["open", "json"],
+        usage: step::USAGE,
     },
     Command {
         name: "remote",
@@ -295,6 +311,7 @@ fibo scan --runtime <目录>                 让后台重新扫一遍 Agent 会�
         usage: tk!("\
 fibo --skill                               给 Coding Agent 看的用法说明（Markdown）
 fibo --skill plugins                       给 Coding Agent 看的写插件、改外观说明（Markdown）
+fibo --skill manager                       给派活、盯进度的那个会话看：怎样把任务记进来（Markdown）
 fibo --skill session                       Fibo 在会话开始时告诉 Agent 的话"),
     },
     Command {
@@ -325,7 +342,9 @@ const SUMMARIES: &[(&str, &str)] = &[
     ("split", tk!("在一个终端旁边开新分屏")),
     ("run", tk!("派另一个 Agent 去做一件事，可自动汇报结果")),
     ("close", tk!("关掉一块分屏")),
+    ("spaces", tk!("有哪些空间，各自的目录")),
     ("todo", tk!("待办：看、记一件事、写进展")),
+    ("step", tk!("把一件待办分成几步，记下谁在做、谁等谁")),
     ("remote", tk!("手机和别的电脑：配对、状态、断开")),
     ("themes", tk!("主题：列出、检查")),
     ("plugins", tk!("插件：检查、安装、卸载、试跑")),
@@ -740,7 +759,7 @@ fn expect_ok(reply: Reply) -> io::Result<()> {
 /// The commands this module carries out; `main` sends each of them here.
 pub(crate) const DRIVES: &[&str] = &[
     "list", "read", "send", "prompt", "key", "wait", "explain", "events", "split", "run", "close",
-    "todo", "backup",
+    "spaces", "todo", "step", "backup",
 ];
 pub fn run(cmd: &Command, args: impl Iterator<Item = String>) -> io::Result<()> {
     let a = Args::parse(args, cmd)?;
@@ -756,7 +775,9 @@ pub fn run(cmd: &Command, args: impl Iterator<Item = String>) -> io::Result<()> 
         "split" => split(a),
         "run" => run_agent(a),
         "close" => close(a),
+        "spaces" => spaces::spaces(a),
         "todo" => todo(a),
+        "step" => step::step(a),
         "backup" => backup::backup(a),
         _ => Err(io::Error::other(usage())),
     }

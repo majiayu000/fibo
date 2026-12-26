@@ -238,6 +238,14 @@ pub enum Request {
         launch: Option<Box<Request>>,
         name: String,
     },
+    /// Starts 总管 (`Workspace::manager`) in its own space, in the terminal named: a new
+    /// conversation with `agent` in place of the one there is, or without it the last one
+    /// again. One already running is left as it is when nothing new is asked for.
+    StartManager {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<crate::model::Agent>,
+        terminal: String,
+    },
     /// Starts ordinary work for a to-do beside an observed pane, in one host transaction.
     LaunchTaskSplit {
         launch: Box<Request>,

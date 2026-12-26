@@ -520,6 +520,13 @@ impl Workspace {
                 done,
             } => self.add_task_note(task, session, text, done)?,
             Edit::SetTaskDue { task, due } => self.set_task_due(task, due)?,
+            Edit::SetTaskStep {
+                task,
+                step,
+                from,
+                changes,
+            } => self.set_task_step(task, &step, from, changes)?,
+            Edit::RemoveTaskStep { task, step } => self.remove_task_step(task, step)?,
             edit @ (Edit::CreateTab { .. }
             | Edit::RenameTab { .. }
             | Edit::MoveTab { .. }
@@ -533,7 +540,8 @@ impl Workspace {
                 if !self.spaces.iter().any(|s| s.id == id) {
                     return Err(t!("空间不存在").into());
                 }
-                if self.spaces.len() == 1 {
+                let own = id == MANAGER_SPACE;
+                if !own && self.shown_spaces().count() == 1 {
                     return Err(t!("至少要留一个空间").into());
                 }
                 let open = self
@@ -553,7 +561,7 @@ impl Workspace {
                         open,
                     ));
                 }
-                if !self.space_quiet(&id) && self.attended_spaces() == 1 {
+                if !own && !self.space_quiet(&id) && self.attended_spaces() == 1 {
                     return Err(t!("其他空间都先不管了，先接着管一个").into());
                 }
                 if self.space_removal(&id).tabs != tabs {

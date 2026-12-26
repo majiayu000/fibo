@@ -94,6 +94,7 @@ pub fn resendable(request: &Request) -> bool {
         Request::Launch { .. }
         | Request::LaunchTab { .. }
         | Request::OpenTerminal { .. }
+        | Request::StartManager { .. }
         | Request::Once { .. }
         | Request::Workspace
         | Request::RecognitionStatus

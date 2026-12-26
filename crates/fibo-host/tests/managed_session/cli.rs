@@ -483,6 +483,23 @@ fn running_an_agent_keeps_the_task_as_the_panes_start_once_it_hands_it_over() {
         None,
         "a run that never handed its task over keeps a start for its pane"
     );
+    // No such command: an empty shell is no use to anybody, and 总管 would leave one in the
+    // user's space for every CLI this computer has not got.
+    let absent = h.root.join("no-codex-shell");
+    fibo_platform::test_program::write(
+        &absent,
+        "#!/bin/sh\nprintf 'zsh:1: command not found: codex\\n'\nexec cat >/dev/null\n",
+    );
+    let out = run(&absent, "20", false);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("找不到这个 Agent 的命令"), "{err}");
+    let w = h.workspace();
+    let laid_out: usize = (w.tabs.iter()).map(|t| w.tab_terminals(&t.id).len()).sum();
+    assert_eq!(
+        laid_out, 2,
+        "the pane it opened is still there: {:?}",
+        w.tabs
+    );
     let out = run(&fake, "20", true);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");

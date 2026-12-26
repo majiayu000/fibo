@@ -39,6 +39,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // 总管 is on its own page, whatever led to it.
+        if self.workspace.is_manager(session) && !self.hosts.embedded {
+            return self.show_manager(cx);
+        }
         self.show_session(session, false, window, cx);
     }
 

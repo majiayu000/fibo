@@ -63,6 +63,12 @@ pub fn run_then_stay(shell: &str, command: &str, argument: Option<&str>) -> Vec<
     imp::run_then_stay(shell, command, argument)
 }
 
+/// How to have `shell` run `command` and end with it, with the command's own exit status: for a
+/// terminal that is that one program's.
+pub fn run(shell: &str, command: &str) -> Vec<String> {
+    imp::run(shell, command)
+}
+
 /// What a terminal's environment starts from: what logging in afresh gives, whatever started
 /// this process, not what `vars` (this process's) picked up on the way. Holds `PATH` under that
 /// spelling. What a login's own files set is left to the shell where the shell reads them.

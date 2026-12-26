@@ -59,12 +59,12 @@ impl Workbench {
         if !w.space_quiet(&space) {
             return space;
         }
-        (w.spaces.iter())
+        (w.shown_spaces())
             .find(|s| !w.space_quiet(&s.id))
             .map_or(space, |s| s.id.clone())
     }
     fn quiet_spaces(&self) -> Vec<&Space> {
-        (self.workspace.spaces.iter())
+        (self.workspace.shown_spaces())
             .filter(|s| self.workspace.space_quiet(&s.id))
             .collect()
     }
@@ -122,7 +122,7 @@ impl Workbench {
             if self.overview.local_space() == Some(id) {
                 self.overview.filter_space = None;
             }
-            let next = (w.spaces.iter())
+            let next = (w.shown_spaces())
                 .find(|s| s.id != id && !w.space_quiet(&s.id))
                 .map(|s| s.id.clone());
             if let Some(next) = next.filter(|_| self.nav.space == id) {
@@ -503,7 +503,7 @@ impl Workbench {
     /// ⌘P: 先不管 or 接着管, found by those words or the space's name.
     pub(in crate::workbench) fn space_hits(&self, query: &str) -> Vec<Hit> {
         let query = query.to_lowercase();
-        (self.workspace.spaces.iter())
+        (self.workspace.shown_spaces())
             .filter(|s| {
                 t!("先不管 接着管 恢复 空间 {name}", name = s.name)
                     .to_lowercase()

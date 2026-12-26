@@ -1,6 +1,6 @@
 //! How each CLI asks to be trusted with a folder, to update itself, or to have hooks
 //! reviewed, before any conversation. Every part must be there. Claude Code numbers nothing and starts on 「No, exit」, so Enter alone would quit.
-//! Real screens: Claude Code 2.1.318 (2.1.337 inside a repository not yet trusted), Codex 0.166 and 0.169 (macOS); Codex's first-run and
+//! Real screens: Claude Code 2.1.318 (2.1.337 inside a repository not yet trusted) and 2.1.358, Codex 0.166 and 0.169 (macOS); Codex's first-run and
 //! Windows footers are from its 0.167 source (`tui/src/onboarding/trust_directory.rs`).
 use crate::screen_ask::{HooksScreen, TrustScreen, UpdateScreen};
 use fibo_core::model::Agent;
@@ -38,6 +38,9 @@ pub(super) fn claude(lines: &[&str]) -> Option<TrustScreen> {
         return None;
     }
     option(lines, "No, exit")?;
+    if let Some(short) = claude_short(lines) {
+        return Some(short);
+    }
     // Inside a repository not yet trusted, yes trusts the whole repository and says so.
     let yes = option(lines, "Yes, I trust this folder")
         .or_else(|| option(lines, "Yes, I trust this folder and its repository"))?;
@@ -57,6 +60,34 @@ pub(super) fn claude(lines: &[&str]) -> Option<TrustScreen> {
         agent: Agent::Claude,
         question,
         folder: folder(lines, "Accessing workspace:", "Quick safety check:")?,
+        on_yes: cursor(yes),
+        toward_yes: "down",
+    })
+}
+
+/// Claude Code 2.1.358 asks in one line, of the folder or of the repository it is in.
+fn claude_short(lines: &[&str]) -> Option<TrustScreen> {
+    const RUNS: &str = "Files here can run code without asking.";
+    const FROM: &str = "Opened from ";
+    let (ask, yes) = [
+        ("Trust this folder?", "Yes, I trust this folder"),
+        ("Trust this repository?", "Yes, I trust this repository"),
+    ]
+    .into_iter()
+    .find_map(|(ask, yes)| {
+        lines
+            .contains(&ask)
+            .then(|| option(lines, yes).map(|y| (ask, y)))?
+    })?;
+    words(lines, RUNS, &[])?;
+    // A worktree names its repository, then where it was opened.
+    let from = words(lines, FROM, &[RUNS]);
+    let folder = folder(lines, ask, if from.is_some() { FROM } else { RUNS })?;
+    let question = [Some(ask), from.as_deref(), Some(RUNS)];
+    Some(TrustScreen {
+        agent: Agent::Claude,
+        question: question.into_iter().flatten().collect::<Vec<_>>().join(" "),
+        folder,
         on_yes: cursor(yes),
         toward_yes: "down",
     })
@@ -150,4 +181,52 @@ pub(super) fn codex_hooks_page(lines: &[&str]) -> bool {
     let footer = lines[lines.len().saturating_sub(2)..].join(" ");
     (footer.contains("t trust all · ") && footer.ends_with("esc close"))
         || (footer.contains("t trust · ") && footer.ends_with("esc back"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screen_ask::trust_screen;
+
+    /// Claude Code 2.1.358's shorter prompt: unread, an Agent handed work in a new folder
+    /// showed no state at all, and `fibo key` could have trusted it.
+    #[test]
+    fn claudes_short_trust_prompt_is_read_too() {
+        let fixture = |name: &str| {
+            let path = format!(
+                "{}/tests/fixtures/screens/claude/{name}.txt",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            std::fs::read_to_string(path).unwrap()
+        };
+        let plain = fixture("trust-short-real");
+        let t = trust_screen(&plain).unwrap();
+        assert_eq!(
+            (t.agent, t.folder.as_str(), t.on_yes, t.toward_yes),
+            (Agent::Claude, "/Users/x/t/new-folder", false, "down")
+        );
+        assert_eq!(
+            t.question,
+            "Trust this folder? Files here can run code without asking."
+        );
+        let moved = plain
+            .replace("❯ No, exit", "  No, exit")
+            .replace("  Yes, I trust", "❯ Yes, I trust");
+        assert!(trust_screen(&moved).unwrap().on_yes);
+        let tree = trust_screen(&fixture("trust-short-worktree-real")).unwrap();
+        assert_eq!(tree.folder, "/Users/x/t/repo");
+        assert_eq!(
+            tree.question,
+            "Trust this repository? Opened from /Users/x/t/repo-tree Files here can run code without asking."
+        );
+        for broken in [
+            plain.replace("Trust this folder?", "Trust it?"),
+            plain.replace("Yes, I trust this folder", "Yes"),
+            plain.replace("Files here can run", "Files may run"),
+            plain.replace("enter to confirm", "enter to go on"),
+            format!("{plain}\n$ ls\n"),
+        ] {
+            assert_eq!(trust_screen(&broken), None, "{broken}");
+        }
+    }
 }

@@ -11,6 +11,7 @@ mod scheduled;
 mod settled_pins;
 mod starts;
 mod startup;
+mod task_steps;
 mod trim;
 
 #[cfg(test)]
@@ -48,6 +49,13 @@ fn criterion_evidence(column: Option<String>) -> io::Result<Vec<CriterionEvidenc
 }
 
 impl Store {
+    /// The runtime directory it is in.
+    pub(crate) fn folder(&self) -> io::Result<std::path::PathBuf> {
+        (self.0.path().map(std::path::Path::new))
+            .and_then(std::path::Path::parent)
+            .map(std::path::Path::to_owned)
+            .ok_or_else(|| io::Error::other("the workspace has no folder"))
+    }
     pub fn claim_notification(&self, session: &str, key: &str) -> io::Result<bool> {
         self.0.execute("INSERT INTO notification_receipts VALUES(?1,?2) ON CONFLICT(session_id) DO UPDATE SET fact_key=excluded.fact_key WHERE fact_key<>excluded.fact_key",params![session,key]).map(|n|n>0).map_err(db_error)
     }
@@ -312,6 +320,7 @@ impl Store {
             starts::load(&self.0, &mut w)?;
         }
         scheduled::load(&self.0, &mut w, can_read("scheduled")?)?;
+        task_steps::load(&self.0, &mut w, can_read("task_steps")?)?;
         Ok(w)
     }
     #[cfg(test)]
@@ -466,6 +475,7 @@ impl Store {
         // After its terminal's row, which it refers to.
         starts::save(tx, before, w)?;
         scheduled::save(tx, before, w)?;
+        task_steps::save(tx, before, w)?;
         let order_changed = before.tabs.len() != w.tabs.len()
             || before.tabs.iter().zip(&w.tabs).any(|(a, b)| a.id != b.id);
         if order_changed {

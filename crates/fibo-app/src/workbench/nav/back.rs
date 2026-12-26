@@ -28,6 +28,7 @@ impl Workbench {
             page: self.nav.page(),
             focused: self.nav.focused.clone(),
             here: self.overview.here.clone(),
+            manager: self.manager_open(),
         }
     }
     /// What is in front, as the key of the sidebar row standing for it: a peek (this
@@ -187,7 +188,7 @@ impl Workbench {
             if let Some(tab) = tab.filter(|t| self.workspace.tabs.iter().any(|w| w.id == *t)) {
                 self.nav.tab = Some(tab);
             }
-            self.show_overview(cx);
+            self.show_board_or_manager(to.manager, cx);
             self.overview.here = to.here;
         } else if let Some(terminal) = to
             .focused

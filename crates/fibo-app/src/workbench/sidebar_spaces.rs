@@ -475,7 +475,7 @@ impl Workbench {
             .pb(px(T::S2))
             .font_family(T::UI_FONT);
         let attended =
-            (owner.workspace.spaces.iter()).filter(|s| !owner.workspace.space_quiet(&s.id));
+            (owner.workspace.shown_spaces()).filter(|s| !owner.workspace.space_quiet(&s.id));
         for space in attended {
             let id = space.id.clone();
             let target = SpaceFilter {

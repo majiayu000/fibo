@@ -38,6 +38,7 @@ mod launch_gate;
 mod launch_probe;
 mod live;
 mod lock;
+mod manager;
 mod overlay;
 pub(crate) mod remote;
 mod report_back;
@@ -629,8 +630,13 @@ impl Host {
                     delivery.text(),
                     &delivery.target,
                 );
+                // Nothing says when those words are sent or taken back: look again soon.
+                let held = result.as_ref().is_err_and(client::draft::held);
+                if held {
+                    thread::sleep(report_back::DRAFT_AGAIN);
+                }
                 if let Ok(mut host) = lock(&shared) {
-                    let changed = host.workspace.revision != revision;
+                    let changed = held || host.workspace.revision != revision;
                     let unsent = result.as_ref().is_err_and(client::not_typed_error);
                     host.report_back.finish(delivery, result);
                     if unsent && changed {

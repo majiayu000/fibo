@@ -26,7 +26,7 @@ pub(super) fn run(shared: &Shared, id: &str, place: bool) -> io::Result<Reply> {
         .spaces
         .iter()
         .find(|space| space.id == t.space)
-        .or_else(|| w.spaces.first())
+        .or_else(|| w.shown_spaces().next())
         .ok_or_else(|| io::Error::other(t!("空间不存在")))?;
     let mut next = w.clone();
     next.edit(Edit::CreateTab {

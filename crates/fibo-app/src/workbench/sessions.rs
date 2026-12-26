@@ -72,6 +72,10 @@ impl Workbench {
         let Some(tab) = self.workspace.terminal_tab(terminal_id) else {
             return false;
         };
+        if tab.space == MANAGER_SPACE && !self.hosts.embedded {
+            self.show_manager(cx);
+            return true;
+        }
         self.nav.focused = Some(terminal_id.to_owned());
         self.nav.pending_focus = true;
         self.nav.zoomed = super::pane_sync::zoom_kept(self.nav.zoomed.take(), terminal_id);
@@ -474,10 +478,12 @@ pub(super) fn running_line_in(w: &Workspace, s: &AgentSession) -> Option<String>
     let doing = w.content.get(&s.id)?.doing_recorded()?;
     Some(t!("正在{d}", d = doing))
 }
-/// Why the window's lists, counts and board leave a session out: it is automation, or its
-/// space is put aside (先不管).
+/// Why the window's lists, counts and board leave a session out: it is automation or 总管,
+/// which has its own way in, or its space is put aside (先不管).
 pub(super) fn session_hidden_in<'a>(w: &'a Workspace, s: &AgentSession) -> Option<&'a str> {
-    automation_hidden_in(w, s).or_else(|| w.session_quiet(s).then_some(t!("先不管")))
+    automation_hidden_in(w, s)
+        .or_else(|| w.is_manager(s).then_some(t!("总管")))
+        .or_else(|| w.session_quiet(s).then_some(t!("先不管")))
 }
 /// Hidden as automation, whichever space it is in: the only hiding search looks past.
 pub(super) fn automation_hidden_in<'a>(w: &'a Workspace, s: &AgentSession) -> Option<&'a str> {

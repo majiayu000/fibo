@@ -57,6 +57,8 @@ pub(super) struct Spot {
     pub(super) page: SavedPage,
     pub(super) focused: Option<String>,
     pub(super) here: Option<String>,
+    /// The page is 总管, not the board.
+    pub(super) manager: bool,
 }
 
 /// A peek belongs to its own route, independent of the workbench underneath.

@@ -51,7 +51,7 @@ impl Workbench {
         if self.layout.space_switch {
             let facts = self.facts();
             let attended =
-                (self.workspace.spaces.iter()).filter(|s| !self.workspace.space_quiet(&s.id));
+                (self.workspace.shown_spaces()).filter(|s| !self.workspace.space_quiet(&s.id));
             for space in attended {
                 let pick = space.id.clone();
                 let counts = facts.space_counts(&space.id);

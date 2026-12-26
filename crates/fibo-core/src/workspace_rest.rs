@@ -29,6 +29,7 @@ macro_rules! rest_fields {
             seen_turns,
             scheduled,
             due_start_times,
+            task_steps,
             review_branches,
             spaces,
             tasks,

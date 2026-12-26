@@ -127,7 +127,7 @@ pub(crate) fn entered(
         .filter(|s| watching.is_none() || s.terminal.as_deref() != watching)
         // Taking a space back is not news: what waited there comes back as counts, without
         // a burst of banners; its next new fact is a banner again.
-        .filter(|s| !before.session_quiet(s))
+        .filter(|s| !before.session_quiet(s) || before.is_manager(s))
         .filter_map(|s| {
             let (key, group, c) = fact(after, s)?;
             // The sound alone only speaks for what blocks the Agent.
@@ -145,14 +145,23 @@ pub(crate) fn entered(
                 d if d.is_empty() => short(&after.session_title(s), 72),
                 d => d,
             };
-            let body = match space_name(after, s) {
+            // 总管 is one thing with one place: its name says both.
+            let manager = after.is_manager(s);
+            let body = match space_name(after, s).filter(|_| !manager) {
                 Some(space) => format!("{space} · {detail}"),
                 None => detail,
             };
             Some(Banner {
                 session: s.id.clone(),
                 key,
-                title: banner_title(s.runtime.name(), group),
+                title: banner_title(
+                    if manager {
+                        t!("总管")
+                    } else {
+                        s.runtime.name()
+                    },
+                    group,
+                ),
                 body,
                 urgent: group.blocked(),
                 approval: group == State::Waiting

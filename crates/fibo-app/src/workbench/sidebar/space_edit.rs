@@ -313,8 +313,8 @@ impl Workbench {
     }
     pub(in crate::workbench) fn can_remove_space(&self, id: &str) -> bool {
         let w = &self.workspace;
-        w.spaces.len() > 1
-            && w.spaces.iter().any(|s| s.id == id)
+        w.shown_spaces().count() > 1
+            && w.shown_spaces().any(|s| s.id == id)
             && (w.space_quiet(id) || w.attended_spaces() > 1)
     }
 
@@ -375,11 +375,14 @@ impl Workbench {
         if self.overview.local_space().is_some_and(gone) {
             self.overview.filter_space = None;
         }
-        if gone(&self.nav.space)
-            && let Some(other) = w.spaces.iter().find(|s| !w.space_quiet(&s.id))
-        {
-            let id = other.id.clone();
-            self.select_space(&id);
+        if gone(&self.nav.space) {
+            let next = w
+                .shown_spaces()
+                .find(|s| !w.space_quiet(&s.id))
+                .map(|s| s.id.clone());
+            if let Some(id) = next {
+                self.select_space(&id);
+            }
         }
     }
 

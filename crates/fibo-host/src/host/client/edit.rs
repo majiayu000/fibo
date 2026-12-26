@@ -12,7 +12,11 @@ use fibo_core::{
 /// says so itself (`Edit::SetOutcome`'s `seen`); the workspace revision moves with every
 /// line an Agent writes and is never a precondition. A named edit takes effect once: a
 /// resend gets the first outcome back, the workspace now if it was applied.
-pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> io::Result<Reply> {
+pub(in crate::host) fn edit(
+    shared: &Shared,
+    edit: Edit,
+    request: Option<RequestId>,
+) -> io::Result<Reply> {
     let request = request
         .as_ref()
         .map(|id| NamedWrite::new(id, ("edit", &edit)))

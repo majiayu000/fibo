@@ -345,6 +345,9 @@ pub fn task_state(w: &Workspace, task: &Task, now: u64) -> TaskState {
     if !task.acceptance.is_empty() && task.proven() == task.acceptance.len() {
         return TaskState::Proven;
     }
+    if let Some(state) = crate::task_flow::state(w, task, now) {
+        return state;
+    }
     let sessions: Vec<&AgentSession> = (w.agent_sessions.iter())
         .map(|s| &**s)
         .filter(|s| s.task.as_ref() == Some(&task.id))
@@ -356,12 +359,15 @@ pub fn task_state(w: &Workspace, task: &Task, now: u64) -> TaskState {
     // session, has no time at all: unknown is not old.
     let moved = (log.and_then(|l| l.created).into_iter())
         .chain(notes.iter().map(|n| n.at))
+        .chain(w.steps(&task.id).iter().map(|s| s.at))
         .chain(sessions.iter().map(|s| w.session_updated(s)))
         .max();
     if moved.is_some_and(|at| now.saturating_sub(at) > TODO_IDLE_DAYS * 86400) {
         return TaskState::Idle;
     }
-    match (sessions.is_empty(), notes.is_empty()) {
+    let written = !notes.is_empty()
+        || (w.steps(&task.id).iter()).any(|s| s.mark != crate::model::StepMark::Open);
+    match (sessions.is_empty(), !written) {
         (false, _) => TaskState::Settled,
         (true, false) => TaskState::Noted,
         (true, true) => TaskState::NotStarted,

@@ -419,7 +419,7 @@ impl Workbench {
                 };
                 (body, Some(motion_view.into_any_element()))
             }
-            None => (self.board_body_content(window, cx).into_any_element(), None),
+            None => (self.overview_body(window, cx).into_any_element(), None),
         };
         div()
             .id("overview-scroll")
@@ -727,7 +727,7 @@ impl Workbench {
     }
 }
 
-fn card_frame(id: gpui::SharedString) -> gpui::Stateful<gpui::Div> {
+pub(super) fn card_frame(id: gpui::SharedString) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .role(gpui::accesskit::Role::Button)

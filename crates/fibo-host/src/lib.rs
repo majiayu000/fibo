@@ -18,6 +18,7 @@ pub mod folders;
 pub mod git_changes;
 mod host;
 pub mod log_index;
+pub mod manager;
 mod official;
 pub mod pictures;
 pub mod plugin_hooks;

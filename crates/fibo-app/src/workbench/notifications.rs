@@ -202,7 +202,13 @@ impl Workbench {
             let (after, withdrawn, banners) = cx
                 .background_spawn(async move {
                     let withdrawn = desktop::left(&before, &after);
-                    let banners = desktop::entered(&before, &after, watching.as_deref());
+                    let mut banners = desktop::entered(&before, &after, watching.as_deref());
+                    // Another computer's 总管 has no page in this window for a click to open.
+                    banners.retain(|b| {
+                        (after.agent_sessions.iter())
+                            .find(|s| s.id == b.session)
+                            .is_none_or(|s| !after.is_manager(s))
+                    });
                     (after, withdrawn, banners)
                 })
                 .await;

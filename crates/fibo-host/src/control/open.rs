@@ -169,6 +169,12 @@ pub(super) fn open(
         .iter()
         .find(|term| term.id == target)
         .ok_or_else(|| io::Error::other(t!("终端不存在")))?;
+    // A pane there would be in no list: 总管's space is out of sight but for its conversation.
+    if source.space == MANAGER_SPACE {
+        return Err(io::Error::other(t!(
+            "总管旁边不开分屏：用 fibo run <agent> <任务> --space <空间> 开到要做事的空间里"
+        )));
+    }
     let share = match a.value("size") {
         None => 5000,
         Some(v) => {

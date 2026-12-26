@@ -480,14 +480,9 @@ impl Workbench {
         self.settle_reply(window, cx);
         self.begin_turning_frame();
         // Drop board motion marks once the board is no longer the active view.
-        let showing_board = self.nav.overview()
-            && self.tasks.form.is_none()
-            && self.overview.cleanup.is_empty()
-            && self.nav.task_detail.is_none()
-            && !self.overview.closed_only
-            && !self.overview.show_closed
-            && !self.overview.show_hidden;
-        if !showing_board && let Some(r) = &self.redraw {
+        if !self.board_on_top()
+            && let Some(r) = &self.redraw
+        {
             r.board_marks.clear();
         }
         async_cache::refresh_plugin_quotas(self.host.attached(), cx);

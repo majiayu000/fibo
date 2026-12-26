@@ -72,6 +72,25 @@ pub fn run_then_stay(shell: &str, command: &str, argument: Option<&str>) -> Vec<
     argv
 }
 
+/// The shell stays the program's parent, as in `run_then_stay`: replaced by it, the terminal's
+/// own process would be the program, which reads as a shell at its prompt.
+pub fn run(shell: &str, command: &str) -> Vec<String> {
+    let script = match status(shell) {
+        Some(status) => format!("{command}; exit {status}"),
+        None => command.to_owned(),
+    };
+    vec![shell.into(), "-l".into(), "-i".into(), "-c".into(), script]
+}
+
+/// How this shell spells the last command's exit status; None for one not known here.
+fn status(shell: &str) -> Option<&'static str> {
+    match shell.rsplit('/').next().unwrap_or(shell) {
+        "zsh" | "bash" | "sh" | "dash" | "ksh" | "mksh" => Some("$?"),
+        "fish" => Some("$status"),
+        _ => None,
+    }
+}
+
 /// Run once the command has exited, before the shell takes over: its exit status as an
 /// OSC 133 end mark the host keeps (`fibo=launch`: no start mark pairs with it), then the
 /// modes a full-screen program turns on and leaves behind when it dies, so the shell after it
@@ -79,11 +98,7 @@ pub fn run_then_stay(shell: &str, command: &str, argument: Option<&str>) -> Vec<
 /// full of `35;54;20M`). Mouse reporting, focus reports, the kitty keyboard stack, the cursor.
 /// None for a shell whose language is not known here: the line then stays as it was.
 fn after_exit(shell: &str) -> Option<String> {
-    let status = match shell.rsplit('/').next().unwrap_or(shell) {
-        "zsh" | "bash" | "sh" | "dash" | "ksh" | "mksh" => "$?",
-        "fish" => "$status",
-        _ => return None,
-    };
+    let status = status(shell)?;
     Some(format!("printf '{LAUNCH_EXIT}{RESET_MODES}' {status}"))
 }
 
@@ -217,6 +232,24 @@ mod tests {
             );
             assert!(out.ends_with("\x1b[<99u\x1b[?25h"), "{shell}: {out:?}");
         }
+    }
+
+    /// The command's own status is the terminal's, and no shell is left at a prompt after it.
+    #[test]
+    fn a_command_run_alone_ends_with_its_own_status() {
+        for shell in ["/bin/sh", "/bin/bash", "/bin/zsh", "/opt/homebrew/bin/fish"] {
+            if !std::path::Path::new(shell).exists() {
+                continue;
+            }
+            let argv = run(shell, "sh -c 'exit 7'");
+            assert_eq!(&argv[..4], [shell, "-l", "-i", "-c"]);
+            let status = std::process::Command::new(shell)
+                .args(["-c", &argv[4]])
+                .status()
+                .unwrap();
+            assert_eq!(status.code(), Some(7), "{shell}");
+        }
+        assert_eq!(run("/usr/bin/nu", "codex")[4], "codex");
     }
 
     /// A terminal opened inside a desktop session can still reach it: open a browser, paste an

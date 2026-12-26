@@ -334,6 +334,8 @@ impl Workbench {
             self.overview.closed_only = false;
             self.overview.show_closed = false;
             self.overview.show_hidden = false;
+            // A todo is written in the board's first column.
+            self.show_overview(cx);
             self.nav.task_detail = None;
             self.open_board_quick(window, cx);
             return;

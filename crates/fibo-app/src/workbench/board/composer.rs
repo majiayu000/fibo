@@ -439,7 +439,7 @@ impl Workbench {
         if q.choosing_space {
             let mut chips = div().flex().flex_wrap().gap(px(T::S4));
             let attended =
-                (self.workspace.spaces.iter()).filter(|s| !self.workspace.space_quiet(&s.id));
+                (self.workspace.shown_spaces()).filter(|s| !self.workspace.space_quiet(&s.id));
             for space in attended {
                 let sid = space.id.clone();
                 chips = chips.child(

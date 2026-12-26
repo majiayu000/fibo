@@ -72,7 +72,7 @@ impl Render for Workbench {
             && self.diagnostics.is_none()
             && self.settings.is_none()
         {
-            if !self.focus_review_changes(window, cx) {
+            if !self.focus_review_changes(window, cx) && !self.focus_manager(window, cx) {
                 window.focus(&self.overview.focus, cx);
             }
             self.nav.pending_focus = false;
@@ -116,7 +116,9 @@ impl Render for Workbench {
         let collapsed = self.sidebar_folded();
         // Standard style puts the tabs in this row, so the current tab is not named a
         // second time; only the overview and a task's page, which no tab stands for.
-        let here = if self.overview_active() {
+        let here = if self.manager_open() {
+            Some(t!("总管").to_owned())
+        } else if self.overview_active() {
             Some(t!("鸟瞰全部").to_owned())
         } else if let Some(task) = self
             .nav
@@ -203,10 +205,11 @@ impl Render for Workbench {
         if self.anything_waits() {
             tail.push(self.next_waiting_chip(cx).into_any_element());
         }
+        tail.push(self.manager_button(terminal_style, cx));
         // A toggle: the same spot goes into the overview and back out of it. Standard
         // style names it, so the way to every space's work is not a bare glyph.
         tail.push({
-            let on = self.overview_active();
+            let on = self.overview_active() && !self.manager_open();
             let toggle = icon_button(
                 "overview",
                 "icons/grid.svg",
@@ -239,7 +242,8 @@ impl Render for Workbench {
                 .into()
             })
             .on_click(cx.listener(|this, _, _, cx| {
-                this.toggle_overview(this.overview_active(), cx);
+                let on = this.overview_active() && !this.manager_open();
+                this.toggle_overview(on, cx);
             }));
             self.record_toggle(toggle, cx).into_any_element()
         });
