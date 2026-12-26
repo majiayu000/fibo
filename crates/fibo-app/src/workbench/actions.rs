@@ -35,7 +35,7 @@ impl Workbench {
                 .map(|s| s.transcript.clone())
                 .filter(|t| !t.is_empty()),
             task,
-            agent: session.map(|s| s.runtime.name().to_owned()),
+            agent: session.map(|s| self.host.agent_name(s.runtime)),
         }
     }
     /// The loaded actions a pane offers, in plugin order, less those turned off in settings. Offering depends on its session

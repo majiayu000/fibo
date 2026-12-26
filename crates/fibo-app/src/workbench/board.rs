@@ -151,8 +151,11 @@ const HEAD_ICON: f32 = T::BOARD_HEAD_ICON;
 /// The CLI's mark: in its own color when it has one (`Agent::brand_color`), else in
 /// `color`; its initial when it has no mark.
 pub(super) fn agent_mark(agent: Agent, color: Hsla) -> gpui::AnyElement {
+    named_mark(agent, agent.name(), color)
+}
+pub(super) fn named_mark(agent: Agent, name: &str, color: Hsla) -> gpui::AnyElement {
     let color = agent.brand_color().map(T::color).unwrap_or(color);
-    agent_mark_in(agent, agent.name(), color, MARK)
+    agent_mark_in(agent, name, color, MARK)
 }
 
 /// The CLI's mark at `size`, all in `color`, its own color or not.
@@ -595,50 +598,49 @@ impl Workbench {
         open: heading::Unfinished,
         stale: usize,
         empty: bool,
-        mut agents: Vec<(Agent, usize)>,
+        agents: Vec<(Agent, usize)>,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        agents.sort_by_key(|(a, _)| a.name());
-        let chips = agents.into_iter().map(|(agent, n)| {
-            let on = self.overview.agent == Some(agent);
-            let dim = self.overview.agent.is_some() && !on;
-            div()
-                .id(gpui::SharedString::from(format!(
-                    "agent-filter-{}",
-                    agent.key()
-                )))
-                .role(gpui::accesskit::Role::Button)
-                .aria_label(gpui::SharedString::from(t!(
-                    "只看 {name}",
-                    name = agent.name()
-                )))
-                .h(px(T::SEGMENT_HEIGHT))
-                .pl(px(T::S6))
-                .pr(px(T::S8))
-                .flex()
-                .items_center()
-                .gap(px(T::S6))
-                .rounded(px(T::SEGMENT_RADIUS))
-                .border(px(T::BORDER_WIDTH))
-                .border_color(T::color(if on { T::control() } else { T::card_border() }))
-                .when(on, |d| d.bg(T::color(T::raised())))
-                .when(dim, |d| d.opacity(0.5))
-                .text_size(px(T::SMALL))
-                .text_color(T::color(if on { T::primary() } else { T::body() }))
-                .cursor_pointer()
-                .hover(|s| s.border_color(T::color(T::control())))
-                .child(agent_mark(agent, T::color(T::secondary())))
-                .child(agent.name())
-                .child(div().text_color(T::color(T::muted())).child(n.to_string()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.overview.agent = if this.overview.agent == Some(agent) {
-                        None
-                    } else {
-                        Some(agent)
-                    };
-                    cx.notify();
-                }))
-        });
+        let chips = self
+            .agent_filters(agents, cx)
+            .into_iter()
+            .map(|(agent, n, name)| {
+                let on = self.overview.agent == Some(agent);
+                let dim = self.overview.agent.is_some() && !on;
+                div()
+                    .id(gpui::SharedString::from(format!(
+                        "agent-filter-{}",
+                        agent.key()
+                    )))
+                    .role(gpui::accesskit::Role::Button)
+                    .aria_label(gpui::SharedString::from(t!("只看 {name}", name)))
+                    .h(px(T::SEGMENT_HEIGHT))
+                    .pl(px(T::S6))
+                    .pr(px(T::S8))
+                    .flex()
+                    .items_center()
+                    .gap(px(T::S6))
+                    .rounded(px(T::SEGMENT_RADIUS))
+                    .border(px(T::BORDER_WIDTH))
+                    .border_color(T::color(if on { T::control() } else { T::card_border() }))
+                    .when(on, |d| d.bg(T::color(T::raised())))
+                    .when(dim, |d| d.opacity(0.5))
+                    .text_size(px(T::SMALL))
+                    .text_color(T::color(if on { T::primary() } else { T::body() }))
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(T::color(T::control())))
+                    .child(named_mark(agent, &name, T::color(T::secondary())))
+                    .child(name)
+                    .child(div().text_color(T::color(T::muted())).child(n.to_string()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.overview.agent = if this.overview.agent == Some(agent) {
+                            None
+                        } else {
+                            Some(agent)
+                        };
+                        cx.notify();
+                    }))
+            });
         let link = |id: &'static str, text: String| {
             button(id, text)
                 .h(px(T::SEGMENT_HEIGHT))

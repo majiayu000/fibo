@@ -87,6 +87,58 @@ fn no_write(w: &mut Workbench) {
 }
 
 #[gpui::test]
+fn the_board_counts_a_remote_only_agent_and_names_it_on_its_host(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    let (here, far) = pair(cx, true, Outcome::Open);
+    let agent = Agent::from_key("FarOnly");
+    far.update(cx, |w, _| {
+        let path = std::env::temp_dir().join("board-agent/workbench.sock");
+        w.host = crate::attach::as_far(&path, || crate::attach::Host::of(&path));
+        let choice = |agent, name: &str| fibo_core::agent::AgentChoice {
+            agent,
+            name: name.into(),
+            executable: "there".into(),
+            input_hint: vec![],
+        };
+        w.host.set_agents(vec![
+            choice(agent, "Far Agent"),
+            choice(Agent::Claude, "Other name"),
+        ]);
+    });
+    here.update(cx, |w, cx| {
+        let mut view = crate::sync::lock(&w.machines[0].view);
+        let card = view
+            .terminals
+            .iter_mut()
+            .find(|c| c.session.as_deref() == Some("history"))
+            .unwrap();
+        card.agent = Some("faronly".into());
+        let space = card.space.clone();
+        drop(view);
+        w.overview.agent = Some(agent);
+        let mut counted = vec![];
+        let cards = w.remote_cards(cx, |agent| counted.push((agent, 1)));
+        assert_eq!(cards.len(), 1);
+        assert_eq!(
+            w.agent_filters(counted, cx),
+            [(agent, 1, "Far Agent".into())]
+        );
+        let named = |w: &Workbench| {
+            w.agent_filters(vec![(Agent::Claude, 1)], cx)
+                .pop()
+                .unwrap()
+                .2
+        };
+        assert_eq!(named(w), Agent::Claude.key());
+        w.overview.filter_space = Some(crate::workbench::filters::SpaceFilter::new(
+            Some("far"),
+            &space,
+        ));
+        assert_eq!(named(w), "Other name");
+    });
+}
+
+#[gpui::test]
 fn live_and_stopped_cards_save_and_defer_on_the_owner(cx: &mut TestAppContext) {
     let cx = cx.add_empty_window();
     for live in [true, false] {

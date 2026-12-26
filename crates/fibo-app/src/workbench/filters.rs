@@ -76,6 +76,43 @@ impl Workbench {
             .map(move |i| (i, filter.map(|f| f.id.as_str())))
     }
 
+    /// A filter spans one Agent key. When the machines call it different
+    /// things, the shared key is the only label that applies to all of them.
+    pub(super) fn agent_filters(
+        &self,
+        counts: Vec<(Agent, usize)>,
+        cx: &gpui::App,
+    ) -> Vec<(Agent, usize, String)> {
+        let local = self
+            .overview
+            .filter_space
+            .as_ref()
+            .is_none_or(|f| f.host.is_none());
+        let mut labels = Vec::with_capacity(counts.len());
+        for (agent, n) in counts {
+            let mut name =
+                (local && self.host.has_agent(agent)).then(|| self.host.agent_name(agent));
+            for (index, _) in self.board_machines() {
+                let Some(view) = self.machine_view(index) else {
+                    continue;
+                };
+                let host = &view.read(cx).host;
+                if !host.has_agent(agent) {
+                    continue;
+                }
+                let other = host.agent_name(agent);
+                if name.as_ref().is_some_and(|seen| *seen != other) {
+                    name = None;
+                    break;
+                }
+                name = Some(other);
+            }
+            labels.push((agent, n, name.unwrap_or_else(|| agent.key().to_owned())));
+        }
+        labels.sort_by(|a, b| a.2.cmp(&b.2));
+        labels
+    }
+
     fn board_space_name(&self) -> Option<String> {
         let filter = self.overview.filter_space.as_ref()?;
         if let Some(host) = &filter.host {

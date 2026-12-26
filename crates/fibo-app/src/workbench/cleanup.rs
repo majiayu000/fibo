@@ -328,7 +328,7 @@ impl Workbench {
                 .child(
                     label(format!(
                         "{} · {} · {}",
-                        s.runtime.executable(),
+                        self.host.agent_executable(s.runtime),
                         if s.terminal.is_none() {
                             t!("外部·只读")
                         } else {

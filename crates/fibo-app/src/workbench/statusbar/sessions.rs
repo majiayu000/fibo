@@ -65,7 +65,7 @@ impl Workbench {
                         )
                         .child(label(format!(
                             "{} · {}",
-                            s.runtime.name(),
+                            self.host.agent_name(s.runtime),
                             ago(self.workspace.session_updated(s), now)
                         )))
                         .on_click(cx.listener(move |this, _, window, cx| {

@@ -75,13 +75,17 @@ impl RemoteCard {
         }
     }
 
-    fn agent(&self) -> Option<Agent> {
+    fn agent(&self, choices: &[Agent]) -> Option<Agent> {
         match &self.target {
             Target::Terminal(card) => {
                 let key = card.agent.as_deref()?;
-                Agent::all()
-                    .into_iter()
-                    .find(|a| a.key().eq_ignore_ascii_case(key))
+                Some(
+                    choices
+                        .iter()
+                        .copied()
+                        .find(|a| a.key().eq_ignore_ascii_case(key))
+                        .unwrap_or_else(|| Agent::from_key(key)),
+                )
             }
             Target::Session(session) => Some(session.agent),
         }
@@ -240,6 +244,10 @@ impl Workbench {
         let mut out = Vec::new();
         for (index, space) in self.board_machines() {
             let owner = self.machine_view(index);
+            let choices = owner
+                .as_ref()
+                .map(|w| w.read(cx).host.agents())
+                .unwrap_or_default();
             let changed = o.changed_only.then(|| {
                 let mut ids = FxHashSet::default();
                 if let Some(owner) = &owner {
@@ -259,7 +267,7 @@ impl Workbench {
                 {
                     continue;
                 }
-                let agent = r.agent();
+                let agent = r.agent(&choices);
                 if r.online
                     && r.column != Column::Done
                     && let Some(a) = agent
@@ -426,7 +434,9 @@ impl Workbench {
             ),
         };
         let id = r.board_id();
-        let agent = r.agent();
+        let owner = self.machine_view(r.index);
+        let host = owner.as_ref().map(|w| &w.read(cx).host);
+        let agent = r.agent(&host.map(|h| h.agents()).unwrap_or_default());
         let index = r.index;
         let open = r.target.clone();
         let route = std::sync::Arc::downgrade(&self.machines[index].view);
@@ -510,7 +520,10 @@ impl Workbench {
                     .gap(px(T::S6))
                     .text_size(px(T::META))
                     .text_color(T::color(T::muted()))
-                    .when_some(agent, |d, a| d.child(agent_mark(a, T::color(T::muted()))))
+                    .when_some(agent, |d, a| {
+                        let name = host.map_or_else(|| a.key().to_owned(), |h| h.agent_name(a));
+                        d.child(named_mark(a, &name, T::color(T::muted())))
+                    })
                     .child(name_pill(r.machine.clone(), link.opacity(0.4), None, link))
                     .when_some(when, |d, when| {
                         d.child(

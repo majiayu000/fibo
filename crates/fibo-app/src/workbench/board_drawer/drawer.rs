@@ -234,7 +234,7 @@ impl Workbench {
             prop(
                 "Agent",
                 agent_mark(s.runtime, T::color(T::secondary())),
-                s.runtime.name().to_owned(),
+                self.host.agent_name(s.runtime),
             ),
             prop(
                 t!("空间"),
