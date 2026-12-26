@@ -240,12 +240,17 @@ mod tests {
                         request => panic!("unexpected request: {request:?}"),
                     },
                     |dir| {
+                        const ERROR_PRIVILEGE_NOT_HELD: i32 = 1314;
                         let alias = dir.join("alias");
                         let alias = match fibo_platform::fs::link_dir(project, &alias) {
                             Ok(()) => alias,
                             // Windows accounts can lack the right to create directory links.
                             // Still exercise canonicalization and every launch receipt.
-                            Err(e) if cfg!(windows) => {
+                            Err(e)
+                                if cfg!(windows)
+                                    && (e.kind() == io::ErrorKind::PermissionDenied
+                                        || e.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD)) =>
+                            {
                                 eprintln!("directory link refused: {e}");
                                 Path::new(project).join("src").join("..")
                             }

@@ -334,14 +334,19 @@ mod tests {
             |dir| {
                 let path = socket.get_or_init(|| dir.join("workbench.sock"));
                 let opened = child();
-                let result = hand_over(
-                    path,
-                    Agent::Codex,
-                    &opened.id,
-                    "work",
-                    Duration::from_secs(5),
-                );
-                std::fs::rename(path.with_extension("unavailable"), path).unwrap();
+                // The fixture wakes its listener at the original name, even on panic.
+                let result = std::panic::catch_unwind(|| {
+                    hand_over(
+                        path,
+                        Agent::Codex,
+                        &opened.id,
+                        "work",
+                        Duration::from_secs(5),
+                    )
+                });
+                let restored = std::fs::rename(path.with_extension("unavailable"), path);
+                let result = result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+                restored.unwrap();
                 assert_absent(&result);
                 let error = finish_handoff(path, &opened, result).unwrap_err();
                 assert!(error.to_string().contains(&opened.id));
