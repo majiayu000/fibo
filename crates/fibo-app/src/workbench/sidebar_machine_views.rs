@@ -386,11 +386,24 @@ impl Workbench {
             if list.recent_closed > 0 {
                 out.push(self.remote_overview_link(&host, list.recent_closed, true, cx));
             }
+            out.extend(self.unlinked_rows(unlinked, cx));
         } else {
-            self.recent_rows(Some(&host), Vec::new(), &[list], None, None, &mut out, cx);
+            self.recent_rows(
+                Some(&host),
+                Vec::new(),
+                &[list],
+                &unlinked,
+                None,
+                None,
+                &mut out,
+                cx,
+            );
         }
-        out.extend(self.unlinked_rows(unlinked, !directory, cx));
-        if self.machine_layout() == Machines::Below && only.is_none() && online {
+        if self.sidebar.preset().group != Grouping::Recent
+            && self.machine_layout() == Machines::Below
+            && only.is_none()
+            && online
+        {
             let shells = super::machines::plain_shells(
                 &crate::sync::lock(&self.machines[index].view).terminals,
             );
