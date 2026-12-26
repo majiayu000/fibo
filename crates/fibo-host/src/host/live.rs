@@ -703,7 +703,7 @@ pub(super) fn attach(
                         if bytes.len() > 64 * 1024 {
                             return Err(io::Error::other("单次输入超过 64 KiB"));
                         }
-                        if !lossy {
+                        if typed {
                             live.input_at = Some(Instant::now());
                         }
                         // The program may wait for us to read its output before reading this.

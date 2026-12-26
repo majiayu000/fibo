@@ -127,11 +127,7 @@ impl Input {
                     let result = bytes.and_then(|bytes| {
                         // Count even a partial write. A rejected guard, terminal
                         // reply, pointer report or change of focus is not typing.
-                        if done.is_some()
-                            && !pointer
-                            && !bytes.is_empty()
-                            && !matches!(bytes.as_slice(), b"\x1b[I" | b"\x1b[O")
-                        {
+                        if done.is_some() && !pointer && is_typing(&bytes) {
                             queue.typed.fetch_add(1, Ordering::Relaxed);
                         }
                         if pointer {
@@ -385,6 +381,14 @@ mod tests {
     }
 }
 
+/// The outbox can join several focus reports. Only a whole batch of reports
+/// can go to the program without changing the user's pending answer.
+fn is_typing(bytes: &[u8]) -> bool {
+    bytes
+        .chunks(3)
+        .any(|part| !matches!(part, b"\x1b[I" | b"\x1b[O"))
+}
+
 /// Pointer / mouse tracking frames (`lossy: true`) are never keyboard answers and must
 /// not clear a pending screen wait or record a submission.
 pub(super) fn input_marks(request: &Request) -> (bool, bool) {
@@ -393,7 +397,7 @@ pub(super) fn input_marks(request: &Request) -> (bool, bool) {
             bytes,
             lossy: false,
         } => (
-            !bytes.is_empty(),
+            is_typing(bytes),
             bytes.contains(&b'\r') || bytes.contains(&b'\n'),
         ),
         _ => (false, false),
@@ -403,6 +407,22 @@ pub(super) fn input_marks(request: &Request) -> (bool, bool) {
 #[cfg(test)]
 mod input_mark_tests {
     use super::*;
+
+    #[test]
+    fn a_focus_report_does_not_answer_a_waiting_prompt() {
+        let marks = |bytes: &[u8]| {
+            input_marks(&Request::Input {
+                bytes: bytes.to_vec(),
+                lossy: false,
+            })
+        };
+        assert_eq!(marks(b"\x1b[O"), (false, false));
+        assert_eq!(marks(b"\x1b[I"), (false, false));
+        assert_eq!(marks(b"\x1b[O\x1b[I"), (false, false));
+        assert_eq!(marks(b"\x1b[O\x1b"), (true, false));
+        assert_eq!(marks(b"\x1b[B"), (true, false));
+        assert_eq!(marks(b"\x1b[I2\r"), (true, true));
+    }
 
     #[test]
     fn lossy_pointer_input_never_marks_typed_or_submitted() {

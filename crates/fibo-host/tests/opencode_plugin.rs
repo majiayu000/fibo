@@ -142,3 +142,50 @@ fn v2_only_single_select_forms_are_numbered_questions() {
     }
     assert!(!explain(rules(), &format!("{form}\nAnswer received")).waiting());
 }
+
+// OpenCode 1.19.5 at 128 columns. Its project path and version sit beside the
+// last few rows of the live dialog, even when the left column is empty.
+#[test]
+fn a_wide_question_keeps_only_the_live_menu_in_the_left_column() {
+    let rules = rules();
+    let ask = "  ┃  选一个？\n  ┃  1. Alpha\n  ┃     test option 1\n";
+    let footer = "  ┃  ↑↓ select  enter submit  esc dismiss";
+    let form = format!(
+        "{ask}{:<86}/tmp/work\n{:<88}project:main\n  ┃\n{footer}\n{:<88}• OpenCode 1.19.5\n",
+        "  ┃  2. 蓝色", "  ┃  3. Type your own answer", "  ┃"
+    );
+    let seen = explain(rules.clone(), &form);
+    let single = format!("{ask}  ┃  2. 蓝色\n  ┃  3. Type your own answer\n{footer}\n  ┃\n");
+    assert_eq!(seen.question(), Some("选一个？"));
+    assert_eq!(seen, explain(rules.clone(), &single));
+    for stale in [
+        format!("{form}Answer received"),
+        form.replace("• OpenCode 1.19.5", "Answer received"),
+        form.replace("• OpenCode 1.19.5", "• OpenCode 1.19.5 finished"),
+        form.replace(footer, &format!("{footer}\n  ┃  Answer received")),
+    ] {
+        assert!(!explain(rules.clone(), &stale).waiting());
+    }
+    let paged = form.replace("↑↓ select", "⇆ tab  ↑↓ select");
+    assert_eq!(explain(rules, &paged).rule().unwrap().id, "form");
+}
+
+#[test]
+fn resizing_an_opencode_read_keeps_the_same_prompt_but_not_a_different_file() {
+    let rules = rules();
+    let read = "  ┃  △ Permission required\n  ┃    → Read notes.txt\n  ┃\n  ┃  Path: notes.txt";
+    let buttons = "  ┃   Allow once   Allow always   Reject";
+    let hints = "ctrl+f fullscreen  ⇆ select  enter confirm";
+    let narrow = format!("{read}\n  ┃\n  ┃\n{buttons}        {hints}\n  ┃");
+    let wide = format!(
+        "{read}\n{:<88}/tmp/work\n{:<88}project:main\n{buttons}  {hints}\n{:<88}• OpenCode 1.19.5",
+        "  ┃", "  ┃", "  ┃"
+    );
+    let seen = explain(rules.clone(), &narrow);
+    assert!(seen.blocks_chat_input());
+    assert_eq!(seen, explain(rules.clone(), &wide));
+    assert_ne!(
+        seen,
+        explain(rules, &wide.replace("Path: notes.txt", "Path: other.txt"))
+    );
+}

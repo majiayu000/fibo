@@ -106,7 +106,13 @@ fn answering_an_approval_rereads_the_screen_and_never_types_into_what_replaced_i
     fs::write(&seed, format!("{row}\n")).unwrap();
     // A second approval whose cursor sits on 「No」: Enter there would deny, so allow is refused.
     let script = format!(
-        "cat {} > {}; printf '%s\\n' 'Bash command' '  git push origin main' 'Do you want to proceed?' '> 1. Yes' '  2. No'; read -r answer; printf '\\033[2J\\033[Hanswer=[%s]\\n' \"$answer\"; printf '%s\\n' 'Bash command' '  rm -rf build' 'Do you want to remove?' '  1. Yes' '> 2. No'; read -r end",
+        r#"cat {} > {}; stty -echo
+        printf '%s\n' 'Bash command' '  git push origin main' 'Do you want to proceed?' '> 1. Yes' '  2. No'
+        read -r answer
+        test "$answer" = "$(printf '\033[O\033[I')" || exit 1
+        printf '\033[2J\033[Hanswer=[Enter]\n'
+        printf '%s\n' 'Bash command' '  rm -rf build' 'Do you want to remove?' '  1. Yes' '> 2. No'
+        read -r end"#,
         shell_quote(&seed.to_string_lossy()),
         shell_quote(&logs.join(format!("{id}.jsonl")).to_string_lossy())
     );
@@ -190,13 +196,33 @@ fn answering_an_approval_rereads_the_screen_and_never_types_into_what_replaced_i
     assert!(h.call(answer_prompt("previous".into())).is_err());
     assert!(!screen(&h).contains("answer="));
     let instance = ask.instance.clone().expect("verified approval instance");
+    // The user switched windows while reviewing the notification. Both
+    // reports reach the PTY, but neither invalidates the phone's instance.
+    let (mut pane, _, writable) = h.attach("approve", false);
+    assert!(writable);
+    for report in [b"\x1b[O", b"\x1b[I"] {
+        send(
+            &mut pane,
+            CONTROL,
+            &Request::Input {
+                bytes: report.to_vec(),
+                lossy: false,
+            },
+        )
+        .unwrap();
+        assert!(matches!(ack(&mut pane), Reply::Ok));
+        assert_eq!(
+            h.workspace().content[&session.id].wait_instance.as_ref(),
+            Some(&instance)
+        );
+    }
     let named = Request::Once {
         request: RequestId::fresh(),
         inner: Box::new(answer_prompt(instance.clone())),
     };
     assert!(matches!(h.call(named.clone()), Ok(Reply::Ok)));
     let until = Instant::now() + Duration::from_secs(10);
-    while !screen(&h).contains("answer=[]") {
+    while !screen(&h).contains("answer=[Enter]") {
         assert!(
             Instant::now() < until,
             "Enter never arrived: {}",
