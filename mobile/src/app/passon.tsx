@@ -3,7 +3,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
-import { NOT_YET, refresh, supports, useHub } from '@/remote/hub';
+import { NOT_YET, getMachine, refresh, supports, useHub } from '@/remote/hub';
 import { UnknownWrite } from '@/remote/named';
 import { readHandover, startHandover } from '@/remote/passOn';
 import type { Handover } from '@/remote/types';
@@ -62,8 +62,8 @@ function PassOnDetail({ machine, session, turn, to }: Params) {
     setError('');
     try {
       const terminal = await startHandover(machine, m?.link.device, { session, turn, to: agent.id, text: read.text });
-      // The new conversation has a card before its page opens.
-      await refresh(machine);
+      if (!m || getMachine(machine)?.link.device !== m.link.device) return;
+      void refresh(machine, terminal);
       if (!here.current) return;
       if (terminal) router.replace({ pathname: '/chat', params: { machine, terminal, newConversation: '1' } });
       else router.back();

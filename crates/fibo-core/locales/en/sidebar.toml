@@ -187,3 +187,5 @@
 "新建文件夹 {path}" = "New folder {path}"
 "{note} · {rtt}" = "{note} · {rtt}"
 "后台#sidebar" = "Background"
+"待发送 {count} 个字符，不含回车" = "Queued {count} characters without Enter."
+"连接后请重新输入" = "Please retype once connected."

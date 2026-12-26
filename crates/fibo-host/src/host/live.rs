@@ -5,7 +5,9 @@ use fibo_platform::local;
 
 mod cleanup;
 mod clipboard;
+mod view;
 pub(super) use clipboard::asked as clipboard_asked;
+pub(super) use view::ViewMode;
 mod stop;
 pub(super) use stop::{
     dispatch_close, mark_ended_close, prepare_close, resume_closed_terminal, stop_terminal, Closing,
@@ -50,7 +52,7 @@ pub(super) struct Live {
     pub(super) pid: u32,
     pub(super) owner: Option<u64>,
     pub(super) subscribers: HashMap<u64, Subscriber>,
-    /// Subscribers that only look (`Attach { watch }`): never the writer.
+    /// Viewers that must never inherit input when the writer goes away.
     pub(super) watchers: std::collections::HashSet<u64>,
     pub(super) exited: bool,
     pub(super) drained: bool,
@@ -569,7 +571,7 @@ pub(super) fn attach(
     terminal: LiveTerminal,
     connection: u64,
     takeover: bool,
-    watch: bool,
+    mode: ViewMode,
     host: Shared,
     terminal_id: String,
 ) -> io::Result<()> {
@@ -584,7 +586,7 @@ pub(super) fn attach(
         let mut live = lock(&terminal)?;
         let snapshot = live.vt.snapshot()?;
         live.reconcile_owner();
-        if watch {
+        if !matches!(mode, ViewMode::Writer { .. }) {
             live.watchers.insert(connection);
         } else if takeover || live.owner.is_none() {
             live.owner = Some(connection);
@@ -690,6 +692,9 @@ pub(super) fn attach(
             let started = Instant::now();
             let result = (|| -> io::Result<()> {
                 let mut live = lock(&terminal)?;
+                if matches!(request, Request::ClaimInput) {
+                    return mode.claim(&mut live, connection);
+                }
                 if live.owner != Some(connection) || live.exited {
                     return Err(io::Error::other("只读或进程已退出；需明确接管"));
                 }

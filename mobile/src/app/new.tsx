@@ -189,7 +189,7 @@ export default function NewTask() {
         : { cwd, agent: agent.id, ...(model ? { model } : {}), ...(effort ? { effort } : {}), prompt, ...where, ...(worktree ? { worktree: true } : {}) };
       const ok = await openOnce<{ terminal?: string; space?: string }>(m.id, requestKey, fields, images, { device, ...(worktree ? { capability: 'openworktree' } : model || effort ? { capability: 'openmodel' } : {}) });
       if (ok?.terminal && images.length) rememberSent(m.id, ok.terminal, draft.resume?.id ?? null, images, pictures);
-      await refresh(m.id);
+      if (getMachine(m.id)?.link.device === device) void refresh(m.id, ok?.terminal);
       if (!currentForm(started) || getDraft().prompt !== promptAtStart) return true;
       const ignored = ignoredPick(spaces, space, cwd, ok ?? {});
       resetDraft();

@@ -128,48 +128,37 @@ pub(super) fn serve_client_with_role(
         if matches!(request, Request::Handoff) {
             return hand_over(stream, &host);
         }
-        if let Request::Attach {
-            id,
-            takeover,
-            watch,
-            clipboard,
-        } = request
-        {
-            let host_state = launch_gate::ready(&host, Some(&id))?;
-            if let Some(terminal) = host_state.terminals.get(&id).cloned() {
-                drop(host_state);
-                if clipboard && !watch {
-                    clipboard_asked(connection);
-                }
-                return attach(
-                    stream,
-                    terminal,
-                    connection,
-                    takeover && !watch,
-                    watch,
-                    host,
-                    id,
-                );
+        let (id, takeover, mode) = match ViewMode::opening(&request) {
+            Some((id, takeover, mode)) => (id.clone(), takeover, mode),
+            None => {
+                let Some(id) = super::brief::respond(&host, &mut stream, request, split_workspace)?
+                else {
+                    continue;
+                };
+                // A replay must not take control from another writer.
+                (id, false, ViewMode::Writer { clipboard: true })
             }
-            let reason = if host_state
-                .workspace
-                .terminals
-                .iter()
-                .any(|t| t.id == id && t.state == ProcessState::Exited)
-            {
-                tk!("进程已退出")
-            } else {
-                tk!("终端不存在")
-            };
+        };
+        let host_state = launch_gate::ready(&host, Some(&id))?;
+        if let Some(terminal) = host_state.terminals.get(&id).cloned() {
             drop(host_state);
-            send(&mut stream, CONTROL, &Reply::Error(reason.into()))?;
-            continue;
+            if matches!(mode, ViewMode::Writer { clipboard: true }) {
+                clipboard_asked(connection);
+            }
+            return attach(stream, terminal, connection, takeover, mode, host, id);
         }
-        let (name, started) = (super::slow::name(&request), Instant::now());
-        let result = super::brief::dispatch(&host, request);
-        super::slow::request(&name, started);
-        let reply = result.unwrap_or_else(|e| Reply::Error(e.to_string()));
-        send_reply(&mut stream, &reply, split_workspace)?;
+        let reason = if host_state
+            .workspace
+            .terminals
+            .iter()
+            .any(|t| t.id == id && t.state == ProcessState::Exited)
+        {
+            tk!("进程已退出")
+        } else {
+            tk!("终端不存在")
+        };
+        drop(host_state);
+        send(&mut stream, CONTROL, &Reply::Error(reason.into()))?;
     }
 }
 
@@ -493,6 +482,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         | Request::RemoteOpen { .. }
         | Request::RemoteOpenWorktree { .. }
         | Request::PassOn(_)
+        | Request::OpenTerminal { .. }
         | Request::LaunchTaskSplit { .. }) => launch::dispatch(shared, request),
         request @ (Request::Chat { .. }
         | Request::ToolCalls { .. }
@@ -729,29 +719,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         )?)),
         Request::TerminalCwd { id } => {
             let host = lock(shared)?;
-            let terminal = host
-                .terminals
-                .get(&id)
-                .ok_or_else(|| io::Error::other("terminal not found"))?;
-            let live = lock(terminal)?;
-            if live.exited {
-                return Err(io::Error::other("terminal has exited"));
-            }
-            // What the shell reports (OSC 7) is the truth for it; the process directory
-            // is the fallback for a shell without the integration.
-            if let Some(path) = live.vt.pwd(&hostname()).filter(|p| Path::new(p).is_dir()) {
-                return Ok(Reply::Cwd(path));
-            }
-            let pid = host
-                .workspace
-                .terminals
-                .iter()
-                .find(|t| t.id == id)
-                .and_then(|t| t.pid)
-                .ok_or_else(|| io::Error::other("terminal PID missing"))?;
-            // Explicit split action only, querying this managed shell, never polling.
-            let path = fibo_platform::inspect::cwd(pid).ok_or_else(io::Error::last_os_error)?;
-            Ok(Reply::Cwd(path))
+            last_dir::current(&host, &id).map(Reply::Cwd)
         }
         Request::StopAgent { .. } => Err(io::Error::other(t!(
             "请更新 Fibo 后再停止 Agent，未发送停止信号"

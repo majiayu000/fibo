@@ -22,6 +22,8 @@ mod mouse;
 mod notes;
 #[path = "pane_offline.rs"]
 mod offline;
+#[path = "pane_opening.rs"]
+mod opening;
 #[path = "pane_overlays.rs"]
 mod overlays;
 #[path = "pane_paste.rs"]
@@ -102,6 +104,7 @@ pub struct Pane {
     /// Typed into a look at another machine's terminal while its input was being taken
     /// over: sent once the new link has the screen.
     held: Vec<u8>,
+    opening: Option<opening::OpeningInput>,
     /// Typed while the link to the host was down, offered once it is back (#517).
     offline: offline::OfflineInput,
     handoff: Option<Handoff>,
@@ -341,6 +344,7 @@ impl Pane {
             cell_px: (0, 0),
             local_error: None,
             held: Vec::new(),
+            opening: None,
             offline: Default::default(),
             handoff: None,
             select: Selection::new(),
@@ -383,16 +387,21 @@ impl Pane {
     /// Attaches again after the host dropped this pane's stream; the snapshot restores
     /// the screen, and input works again once the pane owns the terminal.
     fn recover(&mut self, cx: &mut Context<Self>) {
-        let (dropped, settled, ready) = {
+        let (dropped, settled, ready, claiming) = {
             let s = crate::sync::lock(&self.connection.state);
             (
                 s.dropped,
                 !s.dropped && (s.vt.is_some() || s.error.is_some() || s.ended),
                 offline::link_back(&s),
+                s.claim.is_some(),
             )
         };
+        if dropped && self.opening.is_some() {
+            self.cancel_opening_input();
+            self.opening = None;
+        }
         // A window in the background may not paint again after READY.
-        if ready && !self.peek && !self.held.is_empty() {
+        if ready && !self.peek && (claiming || !self.held.is_empty()) {
             self.size_and_send_held();
         }
         if settled {
@@ -411,6 +420,11 @@ impl Pane {
             let _ = this.update(cx, |pane, cx| {
                 pane.connection =
                     Connection::new(&pane.socket, &pane.terminal, false, pane.wake.clone());
+                if pane.connection.watch {
+                    // An earlier writer failed before READY. Do not carry its
+                    // queued keys into a later claim on this replacement view.
+                    pane.held.clear();
+                }
                 pane.reconnecting = false;
                 pane.bells_seen = 0;
                 pane.requested_cell = (0, 0);
@@ -467,6 +481,9 @@ impl Pane {
             return;
         }
         self.last_focus = focused;
+        if !focused && self.opening.is_some() {
+            self.cancel_opening_input();
+        }
         self.restart_blink(cx);
         // Notifications skip the terminal the user is already looking at.
         if focused {

@@ -10,9 +10,9 @@ import type { Space } from './spaces';
 export type Held = { session: string; terminal: string; card?: Card; home?: string; ended: boolean };
 
 export type Target = {
-  /** live: as its card says. ended: no terminal runs it (`other` says more). aside: its space is
+  /** opening: waiting for the first list after an open. live: as its card says. ended: no terminal runs it (`other` says more). aside: its space is
    *  put aside. closed: the terminal is gone and no conversation of it is known. */
-  state: 'live' | 'ended' | 'aside' | 'closed';
+  state: 'opening' | 'live' | 'ended' | 'aside' | 'closed';
   /** The terminal this conversation is or was in; '' when none is known. */
   terminal: string;
   /** Its card, in `live` only. */
@@ -39,6 +39,10 @@ const comingBack = (c: Card | undefined, session: string) =>
  * since closed. `writing`: words for the held conversation are still unsent in its box.
  */
 export function chatTarget(m: Machine | undefined, route: Route, before: Held | null, saved: string | null, writing: boolean): Target {
+  // The pre-open list may contain a stale conversation in this terminal, or none at all.
+  if (!before && route.terminal && m?.opening?.includes(route.terminal)) {
+    return { state: 'opening', terminal: route.terminal, session: null, held: null };
+  }
   const cards = m?.cards ?? [];
   const online = m?.status === 'online';
   const at = route.terminal ? cards.find((c) => c.id === route.terminal) : undefined;

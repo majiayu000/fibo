@@ -106,7 +106,7 @@ function TodoDetail({ m, machine, id, named }: { m?: Machine; machine: string; i
     try {
       const ok = await openOnce<{ terminal?: string }>(machine, openKey(machine, device, 'task', live.id, agent),
         { task: live.id, ...(agent ? { agent } : {}) }, [], { device });
-      if (currentPairing()) await refresh(machine);
+      if (currentPairing()) void refresh(machine, ok?.terminal);
       if (currentPairing() && visit.current === started && ok?.terminal) {
         router.push({ pathname: '/chat', params: { machine, terminal: ok.terminal, newConversation: '1' } });
       }

@@ -11,7 +11,10 @@ use std::sync::{
 /// Input waiting for the host beyond this is refused: no hand types it, a runaway does.
 const OUTBOX_LIMIT: usize = 1 << 20;
 
+mod claim;
 pub struct State {
+    /// Only this stream's explicit claim may release these keys.
+    pub(crate) claim: Option<Vec<u8>>,
     pub vt: Option<Vt>,
     /// The host that attached this terminal, for uploads over a separate stream.
     pub instance: Option<String>,
@@ -29,7 +32,7 @@ pub struct State {
     /// The cursor shape `vt` was last given; a fresh screen from the host has none.
     pub cursor_shape: Option<crate::ui::terminal_text::CursorDefault>,
 }
-/// A remote launch has already exchanged Hello on this stream.
+/// OpenTerminal already exchanged Hello and the launch receipt. Attached is next.
 pub(crate) type Launched = (local::Stream, String);
 
 pub struct Connection {
@@ -75,6 +78,7 @@ impl Connection {
         Self {
             watch,
             state: Arc::new(Mutex::new(State {
+                claim: None,
                 vt: None,
                 instance: None,
                 writable: false,
@@ -136,20 +140,21 @@ impl Connection {
                 }
                 if greeted.is_none() {
                     send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
-                }
-                // The host checks the major before dispatching Attach. Send both
-                // frames together, but do not start the writer until both replies.
-                send(
-                    &mut stream,
-                    CONTROL,
-                    &Request::Attach {
-                        id,
-                        takeover,
-                        watch,
-                        // What programs there copy lands on that machine's clipboard.
-                        clipboard: elsewhere,
-                    },
-                )?;
+                    let open = if watch {
+                        Request::WatchPane {
+                            id,
+                            clipboard: elsewhere,
+                        }
+                    } else {
+                        Request::Attach {
+                            id,
+                            takeover,
+                            watch,
+                            clipboard: elsewhere,
+                        }
+                    };
+                    send(&mut stream, CONTROL, &open)?;
+                } // OpenTerminal already subscribed to its own screen.
                 let instance = if let Some(instance) = greeted {
                     instance
                 } else {
@@ -170,7 +175,7 @@ impl Connection {
                     } => {
                         let mut state = crate::sync::lock(&state);
                         state.instance = Some(instance);
-                        state.writable = writable;
+                        state.writable = writable && !watch;
                         state.cols = cols;
                         state.rows = rows;
                     }
@@ -178,6 +183,7 @@ impl Connection {
                         // The host answered the attach. Repeating it cannot restore this terminal.
                         unsent.abandon();
                         let mut state = crate::sync::lock(&state);
+                        state.claim = None;
                         state.error = Some(fibo_core::i18n::say(&reason).into());
                         state.socket = None;
                         let _ = wake.unbounded_send(());
@@ -203,6 +209,7 @@ impl Connection {
                                 let mut state = crate::sync::lock(&write_state);
                                 state.error =
                                     Some(t!("{error}；输入结果未知，请勿自动重发", error));
+                                state.claim = None;
                                 state.writable = false;
                                 let _ = write_wake.unbounded_send(());
                                 let _ = writer.shutdown(std::net::Shutdown::Both);
@@ -224,6 +231,11 @@ impl Connection {
                             continue;
                         }
                         READY => {
+                            // A resync replaced a backlog which may have included
+                            // both grant and revocation. Never retry its keys.
+                            if state.vt.is_some() {
+                                state.cancel_claim();
+                            }
                             let mut vt = Vt::restore(&snapshot)?;
                             let rung = Arc::clone(&bells);
                             vt.on_bell(move || {
@@ -263,14 +275,16 @@ impl Connection {
                             let session: fibo_core::model::Terminal =
                                 serde_json::from_slice(&bytes).map_err(io::Error::other)?;
                             if session.state != fibo_core::model::ProcessState::Running {
+                                state.claim = None;
                                 state.writable = false;
                                 state.ended = true;
                             }
                         }
                         WRITABLE => {
-                            state.writable = serde_json::from_slice::<bool>(&bytes)
-                                .map_err(io::Error::other)?
-                                && !state.ended;
+                            let granted =
+                                serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+                            let expected = !watch || state.writable || state.claim.is_some();
+                            state.set_writable(granted && expected);
                         }
                         ACK => {
                             match serde_json::from_slice::<Reply>(&bytes)
@@ -279,7 +293,10 @@ impl Connection {
                                 Reply::Ok => continue,
                                 // A single request can fail while the host still grants input.
                                 // Only attach, WRITABLE, process exit and link failure can set it.
-                                Reply::Error(error) => state.request_error = Some(error),
+                                Reply::Error(error) => {
+                                    state.claim = None;
+                                    state.request_error = Some(error);
+                                }
                                 _ => (),
                             }
                         }
@@ -291,8 +308,11 @@ impl Connection {
                         }
                         _ => return Err(io::Error::other("unknown terminal frame")),
                     }
+                    // A pane that has not painted since READY is already dirty.
+                    // A grant must still wake it to release the pending keys.
+                    let granted = kind == WRITABLE && state.writable && state.claim.is_some();
                     drop(state);
-                    if !dirty.swap(true, Ordering::AcqRel) {
+                    if !dirty.swap(true, Ordering::AcqRel) || granted {
                         let _ = wake.unbounded_send(());
                     }
                 }
@@ -302,6 +322,7 @@ impl Connection {
                 let mut state = crate::sync::lock(&state);
                 state.error = Some(t!("连接已断开：{error}", error));
                 state.dropped = !state.ended;
+                state.claim = None;
                 state.writable = false;
                 if let Some(socket) = &state.socket {
                     let _ = socket.shutdown(std::net::Shutdown::Both);
@@ -469,28 +490,7 @@ mod tests {
 
     #[test]
     fn input_refusals_describe_the_state_and_never_replay_after_promotion() {
-        let connection = Connection {
-            watch: false,
-            state: Arc::new(Mutex::new(State {
-                vt: None,
-                instance: None,
-                writable: false,
-                error: None,
-                request_error: None,
-                cols: 80,
-                rows: 24,
-                socket: None,
-                ended: false,
-                dropped: false,
-                scheme: None,
-                cursor_shape: None,
-            })),
-            dirty: Arc::new(AtomicBool::new(false)),
-            bells: Arc::new(AtomicU64::new(0)),
-            clipboard: Arc::new(Mutex::new(None)),
-            outbox: Arc::new(Outbox::new(OUTBOX_LIMIT)),
-            closed: Arc::new(AtomicBool::new(false)),
-        };
+        let connection = Connection::unstarted(false);
         let input = || Request::Input {
             bytes: b"blocked".to_vec(),
             lossy: false,

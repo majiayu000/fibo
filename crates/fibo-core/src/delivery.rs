@@ -93,6 +93,7 @@ pub fn resendable(request: &Request) -> bool {
         Request::Brief(_, request) | Request::BriefAll(_, request) => resendable(request),
         Request::Launch { .. }
         | Request::LaunchTab { .. }
+        | Request::OpenTerminal { .. }
         | Request::Once { .. }
         | Request::Workspace
         | Request::RecognitionStatus
@@ -236,6 +237,8 @@ fn deliver_keeping<'a>(
     keep: Option<&Links>,
 ) -> Settled {
     let opening = match request {
+        // These reads need no information from Hello to form the request.
+        _ if keep.is_some() && links::read_timeout(request).is_some() => Some(request),
         Request::Workspace | Request::TerminalCwd { .. } => Some(request),
         Request::Brief(_, inner) | Request::BriefAll(_, inner)
             if matches!(**inner, Request::Workspace) =>

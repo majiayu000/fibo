@@ -203,6 +203,7 @@ impl Store {
     }
     pub(super) fn lost_at(&mut self, error: String, at: Instant) {
         if self.cut_off_at.is_none() {
+            crate::attach::prepare_launch(&self.socket, None);
             self.cut_off_at = Some((at, error));
         }
     }
@@ -385,7 +386,7 @@ impl Store {
     }
     pub fn send(&self, request: Request) -> impl Future<Output = io::Result<Reply>> + use<> {
         let socket = self.socket.clone();
-        async move { read_compatible(&request, |ask| rpc(&socket, ask)) }
+        async move { read_compatible(&request, |ask| crate::attach::ask(&socket, ask)) }
     }
 
     /// Keep the delivery evidence for a restore. The window must distinguish
@@ -429,9 +430,9 @@ impl Store {
             false => Duration::ZERO,
         }
     }
-    /// Launches a terminal, then places it (`place`: a new tab, a split, a relaunch in
-    /// an old pane's place), each resent with the same id while the host is away. A split from a running
-    /// shell first asks the host for that shell's current directory. Given `spaces`, a
+    /// Launches a terminal and places it in a tab, split, or old pane. Remote tabs
+    /// can do both in one request. A split from a running shell first asks the host
+    /// for that shell's current directory. Given `spaces`, a
     /// new tab whose directory lies in a space inside its own goes to that space. Given
     /// `task`, the terminal is started for that to-do before it is placed, so a split into
     /// the to-do's tab takes it (a split there otherwise does not). Given `worktree`, a
@@ -459,23 +460,49 @@ impl Store {
         let socket = self.socket.clone();
         let (feed, brief) = (self.feed.clone(), Understood::of(&self.recognition));
         async move {
-            let link = direct.then(|| fibo_core::delivery::LaunchLink::new(&socket));
+            if direct {
+                let Some(tab) = start_in else {
+                    return (
+                        None,
+                        Err(io::Error::other("missing destination tab")),
+                        None,
+                        None,
+                    );
+                };
+                let link = crate::attach::launch_link(&socket);
+                let open = Request::OpenTerminal {
+                    launch: Box::new(request),
+                    cwd_source,
+                    place: Box::new(place),
+                    tab,
+                };
+                // The host switches the same stream to the new terminal immediately
+                // after a successful receipt. No other request may use it after that.
+                let (instance, result, error) = feed.launch(open, brief, &link);
+                return (instance, result.into_result(), error, link.into_stream());
+            }
+            // Keep one private link through preparation, launch and placement.
+            // Only direct launches hand it to a writer. A restored pane stays
+            // read-only until the user types.
+            let remote = crate::attach::Host::of(&socket).attached();
+            let link = remote.then(|| fibo_core::delivery::LaunchLink::new(&socket));
             let deliver = |request| match &link {
                 Some(link) => feed.launch(request, brief, link),
                 None => feed.deliver(request, brief),
             };
-            let read_dir = |id| {
-                let cwd = Request::TerminalCwd { id };
-                match &link {
-                    Some(link) => link.deliver(&cwd, Duration::ZERO, |_| &cwd).into_result(),
-                    None => rpc(&socket, &cwd),
-                }
+            // Keep a successful preparation's connection. NewWorktree has no
+            // replay key, so give it the same single attempt as rpc.
+            let prepare = |request: &Request| match &link {
+                Some(link) => link
+                    .deliver(request, Duration::ZERO, |_| request)
+                    .into_result(),
+                None => rpc(&socket, request),
             };
             // A shell that ended or moved somewhere unreadable keeps the recorded directory.
             if let Some(id) = cwd_source
-                && let Ok(Reply::Cwd(current)) = read_dir(id)
+                && let Ok(Reply::Cwd(current)) = prepare(&Request::TerminalCwd { id })
                 // An attached host's folders are on its machine, and it just read this one.
-                && (crate::attach::Host::of(&socket).attached() || Path::new(&current).is_dir())
+                && (remote || Path::new(&current).is_dir())
                 && let Request::Launch { cwd, .. } = &mut request
             {
                 *cwd = current;
@@ -483,14 +510,11 @@ impl Store {
             if let Some(WorktreeStart { name, base }) = worktree
                 && let Request::Launch { cwd, .. } = &mut request
             {
-                match rpc(
-                    &socket,
-                    &Request::NewWorktree {
-                        from: cwd.clone(),
-                        name,
-                        base,
-                    },
-                ) {
+                match prepare(&Request::NewWorktree {
+                    from: cwd.clone(),
+                    name,
+                    base,
+                }) {
                     // A tab title becomes the first conversation's manual name.
                     // The worktree only chooses its directory.
                     Ok(Reply::Text(path)) => *cwd = path,
@@ -509,18 +533,18 @@ impl Store {
                 space.clone_from(&narrower.id);
                 tab.space.clone_from(&narrower.id);
             }
-            if direct && let Edit::CreateTab { tab } = place {
+            // Commands, resumes and branches can place a remote tab at launch.
+            // Running a task again still needs SetPendingTask before placement.
+            if remote
+                && task.is_none()
+                && let Edit::CreateTab { tab } = place
+            {
                 let (instance, result, sync_error) = deliver(Request::LaunchTab {
                     launch: Box::new(request),
                     tab,
                     task_to_start: None,
                 });
-                return (
-                    instance,
-                    result.into_result(),
-                    sync_error,
-                    link.and_then(|l| l.into_stream()),
-                );
+                return (instance, result.into_result(), sync_error, None);
             }
             if let (Some(tab_id), Some(task)) = (start_in, &task) {
                 let atomic = match place {
@@ -587,12 +611,7 @@ impl Store {
             {
                 stop_unplaced(&socket, terminal);
             }
-            (
-                instance,
-                placed,
-                sync_error,
-                link.and_then(|l| l.into_stream()),
-            )
+            (instance, placed, sync_error, None)
         }
     }
 }

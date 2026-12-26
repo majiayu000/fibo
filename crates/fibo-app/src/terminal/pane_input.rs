@@ -147,6 +147,13 @@ impl Pane {
     }
     /// Attach as the writer on explicit use. Held bytes wait for the writable screen.
     pub(crate) fn take_input(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        if self.connection.watch {
+            self.local_error = self.connection.claim_input(bytes).err();
+            self.requested_size = (0, 0);
+            self.recover(cx);
+            cx.notify();
+            return;
+        }
         let wake = self.wake.clone();
         self.connection = Connection::new(&self.socket, &self.terminal, true, wake);
         self.bells_seen = 0;
@@ -158,7 +165,7 @@ impl Pane {
     /// Another window or machine holds this pane's input, over a link that is up.
     pub(super) fn held_elsewhere(&self) -> bool {
         self.connection.state.lock().is_ok_and(|s| {
-            !s.writable
+            (!s.writable || s.claim.is_some())
                 && !s.ended
                 && !s.dropped
                 && s.error.is_none()
@@ -200,10 +207,21 @@ impl Pane {
         true
     }
     pub(super) fn size_and_send_held(&mut self) {
-        if !self.sync_writer_size() || self.held.is_empty() {
+        if !self.sync_writer_size() {
             return;
         }
-        let bytes = std::mem::take(&mut self.held);
+        let bytes = if self.connection.watch {
+            let mut state = crate::sync::lock(&self.connection.state);
+            if !state.writable {
+                return;
+            }
+            state.claim.take().unwrap_or_default()
+        } else {
+            std::mem::take(&mut self.held)
+        };
+        if bytes.is_empty() {
+            return;
+        }
         if let Err(error) = self.connection.send(Request::Input {
             bytes,
             lossy: false,
@@ -228,9 +246,12 @@ impl Pane {
         }
         // Mouse reports and focus reports are not wanting the terminal: moving the pointer
         // over a pane must not take it from whoever is typing there.
-        if origin == Origin::Typed && self.held_elsewhere() {
-            self.take_input(bytes, cx);
-            return true;
+        if self.held_elsewhere() {
+            if origin == Origin::Typed {
+                self.take_input(bytes, cx);
+                return self.local_error.is_none();
+            }
+            return false;
         }
         // Typed while the link is down: kept for the user to send once it is back.
         if self.keep_offline(&bytes, origin == Origin::Typed, cx) {
@@ -240,7 +261,7 @@ impl Pane {
             let s = crate::sync::lock(&self.connection.state);
             (s.vt.is_some(), super::offline::link_back(&s))
         };
-        if !ready && self.host().attached() {
+        if !ready && !self.connection.watch && self.host().attached() {
             self.held = bytes;
             return true;
         }
@@ -250,6 +271,11 @@ impl Pane {
             && self.requested_size == (0, 0)
             && !self.sync_writer_size()
         {
+            if self.connection.watch {
+                self.local_error =
+                    Some(t!("当前为只读，请先点击「接管输入」；这次的输入没发").into());
+                return false;
+            }
             self.held = bytes;
             return true;
         }
@@ -519,6 +545,60 @@ fn typing_before_first_layout_keeps_the_host_grid_until_measured(cx: &mut gpui::
             Request::Resize { cols, rows, .. },
         ] if bytes == b"first line\r" && *cols > 2 && *rows > 1),
             "{sent:?}"
+        );
+    });
+}
+
+#[cfg(all(test, feature = "visual-test"))]
+#[gpui::test]
+fn remote_claim_retains_the_screen_and_releases_only_this_grants_keys(
+    cx: &mut gpui::TestAppContext,
+) {
+    use fibo_core::terminal::Vt;
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let (tx, rx) = futures::channel::mpsc::unbounded();
+        Pane::with(
+            Connection::unstarted(true),
+            "test.sock".into(),
+            "far",
+            tx,
+            rx,
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    pane.update(cx, |p, cx| {
+        let original = p.connection.state.clone();
+        crate::sync::lock(&original).vt = Some(Vt::new(80, 24).unwrap());
+        p.send_input(b"focus".to_vec(), Origin::Made, cx);
+        p.send_input(b"mouse".to_vec(), Origin::Pointer, cx);
+        assert!(crate::sync::lock(&original).claim.is_none());
+        p.input(b"discard".to_vec(), cx);
+        assert!(std::sync::Arc::ptr_eq(&original, &p.connection.state));
+        {
+            let mut s = crate::sync::lock(&original);
+            assert!(s.vt.is_some());
+            s.set_writable(false);
+            assert_eq!(s.claim.as_deref(), Some(&b"discard"[..]));
+            s.set_writable(true);
+            s.set_writable(false);
+            assert!(s.claim.is_none(), "keys survived a revoked grant");
+        }
+        p.recover(cx);
+        p.input(b"hello".to_vec(), cx);
+        p.send_input(b"mouse".to_vec(), Origin::Pointer, cx);
+        p.input(b"-far".to_vec(), cx);
+        p.recover(cx);
+        crate::sync::lock(&original).set_writable(true);
+        p.input(b"\r".to_vec(), cx);
+        p.recover(cx);
+        let sent = p.connection.finish_unstarted();
+        assert!(
+            matches!(sent.as_slice(), [
+            Request::ClaimInput, Request::ClaimInput, Request::Resize { .. },
+            Request::Input { bytes, lossy:false }
+        ] if bytes == b"hello-far\r"),
+            "one claim per attempt, first size then keys: {sent:?}"
         );
     });
 }

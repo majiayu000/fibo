@@ -126,6 +126,35 @@ afterEach(() => {
   for (const d of dials) d.socket?.close();
 });
 
+test('an older snapshot cannot end the wait for a just-opened terminal', async () => {
+  const socket = dials.at(-1)!.socket!;
+  const request = socket.request.bind(socket);
+  const first = Promise.withResolvers<void>();
+  const next = Promise.withResolvers<void>();
+  let reads = 0;
+  socket.request = async (op, fields) => {
+    if (op === 'list') await (++reads === 1 ? first : next).promise;
+    return request(op, fields);
+  };
+  const older = hub.refresh('m1');
+  const a = hub.refresh('m1', 'a');
+  const b = hub.refresh('m1', 'b');
+  expect(hub.getMachine('m1')?.opening).toEqual(['a', 'b']);
+  first.resolve();
+  await older;
+  expect(hub.getMachine('m1')?.opening).toEqual(['a', 'b']);
+  next.resolve();
+  await Promise.all([a, b]);
+  expect(reads).toBe(2);
+  expect(hub.getMachine('m1')?.opening).toEqual([]);
+  socket.request = async () => { throw new Error('lost'); };
+  await hub.refresh('m1', 'c');
+  expect(hub.getMachine('m1')).toMatchObject({ status: 'syncing', opening: ['c'] });
+  socket.request = request;
+  await hub.refresh('m1');
+  expect(hub.getMachine('m1')).toMatchObject({ status: 'online', opening: [] });
+});
+
 test('coming back, retrying and a timer while a dial is on its way dial once', async () => {
   const before = dials.length;
   dials[dials.length - 1].socket!.end({ code: 1012, reason: 'machine left' });

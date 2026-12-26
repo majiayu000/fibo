@@ -379,10 +379,8 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.default_global::<worktree_form::AutoName>();
-        // Other machines' own hosts, reached once it is drawn and kept (`hosts`).
         cx.defer_in(window, |this, window, cx| this.reach_hosts(window, cx));
-        // Opening where you left off is the host's to say; a space put aside is not where
-        // to start.
+        // Skip spaces put aside when choosing where to start.
         let space = (workspace.spaces.iter())
             .find(|s| !workspace.space_quiet(&s.id))
             .or_else(|| workspace.spaces.first())
@@ -404,8 +402,7 @@ impl Workbench {
                         let crate::connection::StatusLink::Status { instance, status } = link
                         else {
                             this.store.take_link(link, this.workspace.revision);
-                            // Once the outage is long enough for its strip, show it and
-                            // start a host if none answers.
+                            // Show the outage and start a host if none answers.
                             cx.spawn(async move |this, cx| {
                                 cx.background_executor().timer(CUT_OFF_NOTICE).await;
                                 let _ = this.update(cx, |this, cx| this.start_lost_host(cx));
@@ -415,6 +412,9 @@ impl Workbench {
                             return;
                         };
                         if this.store.observe_instance(&instance) {
+                            if this.host.attached() && !this.undrawn() {
+                                crate::attach::prepare_launch(this.store.socket(), Some(&instance));
+                            }
                             this.receive_recognition(*status, cx);
                         }
                     })

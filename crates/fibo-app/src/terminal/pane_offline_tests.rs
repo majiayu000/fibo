@@ -40,6 +40,7 @@ fn the_offer_shows_keys_as_keys_and_hides_sequences() {
 
 fn state(dropped: bool, vt: bool, writable: bool, ended: bool) -> State {
     State {
+        claim: None,
         vt: vt.then(|| Vt::new(80, 24).unwrap()),
         writable,
         error: None,

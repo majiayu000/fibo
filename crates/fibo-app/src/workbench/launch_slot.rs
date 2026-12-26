@@ -60,23 +60,12 @@ pub(super) struct Opening {
     origin: Origin,
     pub(super) terminal: String,
     pub(super) beside: Option<(String, Axis)>,
-    pub(super) focus: gpui::FocusHandle,
+    pub(super) pane: Entity<Pane>,
 }
 
 impl Opening {
-    pub(super) fn placeholder(&self) -> gpui::Stateful<gpui::Div> {
-        div()
-            .id("opening-terminal")
-            .role(gpui::accesskit::Role::Status)
-            .aria_label(t!("连接中…"))
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .track_focus(&self.focus)
-            .bg(T::surface(T::pane()))
-            .text_color(T::color(T::link()))
-            .child(label(t!("连接中…")))
+    pub(super) fn placeholder(&self) -> gpui::Div {
+        div().size_full().child(self.pane.clone())
     }
 }
 
@@ -436,12 +425,20 @@ impl Workbench {
                 origin: Origin::here(self),
                 terminal: terminal.clone(),
                 beside: source,
-                focus: cx.focus_handle(),
+                pane: cx.new(|cx| {
+                    Pane::opening(
+                        self.store.socket(),
+                        &terminal,
+                        self.store.workspace_instance(),
+                        cx,
+                    )
+                }),
             });
             self.nav.pending_focus = true;
         }
         self.begin_busy(None, cx);
-        let spaces = (new_tab && branch.is_none()).then(|| self.workspace.spaces.clone());
+        let spaces =
+            (!direct && new_tab && branch.is_none()).then(|| self.workspace.spaces.clone());
         let sent = self.store.instance().map(str::to_owned);
         let job = cx.background_spawn(self.store.launch(
             cwd_source,
@@ -450,7 +447,7 @@ impl Workbench {
             request,
             place,
             task_id.clone(),
-            guarded_agent.map(|_| tab_id.clone()),
+            (direct || guarded_agent.is_some()).then(|| tab_id.clone()),
             direct,
         ));
         cx.spawn(async move |this, cx| {
@@ -470,23 +467,27 @@ impl Workbench {
                         let run = origin.as_ref().and_then(|_| w.agent_run(&terminal));
                         this.apply_host_workspace(instance.as_deref(), w, cx);
                         if direct {
-                            this.layout.opening = None;
-                            if !follow
-                                || !this
-                                    .workspace
-                                    .terminal_tab(&terminal)
-                                    .is_some_and(|t| t.id == tab_id)
-                            {
+                            let opening = this.layout.opening.take().filter(|o| {
+                                o.terminal == terminal && o.pane.read(cx).terminal_id() == terminal
+                            });
+                            let Some(opening) = opening.filter(|_| {
+                                follow
+                                    && this
+                                        .workspace
+                                        .terminal_tab(&terminal)
+                                        .is_some_and(|t| t.id == tab_id)
+                            }) else {
                                 this.sync_panes(cx);
                                 if this.store.behind(this.workspace.revision) {
                                     this.sync(cx);
                                 }
                                 this.run_waiting(cx);
                                 return;
-                            }
-                            // Start as the writer once. No throwaway watch connection.
-                            let pane = cx.new(|cx| {
-                                Pane::on_stream(this.store.socket(), &terminal, true, stream, cx)
+                            };
+                            // Keep the placeholder's input method and focus through READY.
+                            let pane = opening.pane;
+                            pane.update(cx, |p, cx| {
+                                p.connect_opening(instance.as_deref(), stream, cx)
                             });
                             Self::adopt_pane(&pane, cx);
                             this.layout.panes.insert(terminal.clone(), pane);

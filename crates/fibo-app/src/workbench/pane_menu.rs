@@ -149,6 +149,34 @@ fn interrupt_requests(run: &AgentRun, turn: &str) -> [Request; 2] {
     ]
 }
 
+/// One dedicated link for both receipts. A dropped reply is not permission
+/// to press Escape a second time, even if the same turn is still visible.
+fn interrupt_and_wait(
+    mut stream: fibo_platform::local::Stream,
+    [interrupt, confirm]: [Request; 2],
+) -> std::io::Result<()> {
+    crate::attach::greet(&mut stream, fibo_core::delivery::ATTEMPT_TIMEOUT)?;
+    for (request, confirming) in [(interrupt, false), (confirm, true)] {
+        send(&mut stream, CONTROL, &request)?;
+        match (confirming, receive_reply(&mut stream)?) {
+            (false, Reply::Ok) | (true, Reply::Interrupted { .. }) => {}
+            (_, Reply::Error(why)) => return Err(std::io::Error::other(why)),
+            _ => {
+                let step = if confirming {
+                    "AwaitInterrupt"
+                } else {
+                    "Interrupt"
+                };
+                return Err(std::io::Error::other(t!(
+                    "后台的回复不对：{other}",
+                    other = step
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Workbench {
     pub(super) fn pane_menu(
         &self,
@@ -230,7 +258,7 @@ impl Workbench {
             }
             return;
         }
-        let [first, then] = match menu.interrupt(
+        let requests = match menu.interrupt(
             &self.workspace,
             self.store.recognition(),
             self.layout.interrupting.is_some(),
@@ -249,11 +277,9 @@ impl Workbench {
             }
         };
         self.layout.interrupting = Some(menu.terminal.clone());
-        let first = self.store.send(first);
-        let then = self.store.send(then);
+        let socket = self.store.socket().to_owned();
         let task = cx.background_spawn(async move {
-            first.await?;
-            then.await
+            interrupt_and_wait(fibo_platform::local::Stream::connect(socket)?, requests)
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -410,6 +436,69 @@ mod tests {
         );
         std::sync::Arc::make_mut(w.content.get_mut("running").unwrap()).turn_key = "second".into();
         assert!(menu.interrupt(&w, &seen, false).is_err());
+    }
+
+    #[test]
+    fn interrupt_and_confirmation_share_one_greeting_and_never_replay_the_key() {
+        use fibo_platform::local::Stream;
+        let w = running();
+        let run = w.agent_run("pty-running").unwrap();
+        let stopped = Reply::Interrupted {
+            closed_background: false,
+        };
+        for (first, second) in [
+            (Some(Reply::Ok), Some(stopped)),
+            (Some(Reply::Error("turn changed".into())), None),
+            (None, None), // The key may have reached the host.
+            (Some(Reply::Ok), None),
+            (Some(Reply::Ok), Some(Reply::Ok)), // No confirmation of the turn ending.
+        ] {
+            let (client, mut host) = Stream::pair().unwrap();
+            host.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let requests = interrupt_requests(&run, "first");
+            let call = std::thread::spawn(move || interrupt_and_wait(client, requests));
+            assert!(matches!(
+                receive::<Request>(&mut host),
+                Ok(Request::Hello { major: MAJOR })
+            ));
+            send(
+                &mut host,
+                CONTROL,
+                &Reply::Hello {
+                    major: MAJOR,
+                    instance: "original host".into(),
+                    build: Default::default(),
+                },
+            )
+            .unwrap();
+            assert!(matches!(
+                receive::<Request>(&mut host),
+                Ok(Request::ControlAgent {
+                    action: AgentControl::Interrupt { .. },
+                    ..
+                })
+            ));
+            if let Some(reply) = first {
+                send(&mut host, CONTROL, &reply).unwrap();
+                if matches!(reply, Reply::Ok) {
+                    assert!(matches!(
+                        receive::<Request>(&mut host),
+                        Ok(Request::ControlAgent {
+                            action: AgentControl::AwaitInterrupt { .. },
+                            ..
+                        })
+                    ));
+                    if let Some(reply) = &second {
+                        send(&mut host, CONTROL, reply).unwrap();
+                    }
+                } else {
+                    assert!(receive::<Request>(&mut host).is_err());
+                }
+            }
+            let confirmed = matches!(second, Some(Reply::Interrupted { .. }));
+            drop(host);
+            assert_eq!(call.join().unwrap().is_ok(), confirmed);
+        }
     }
 
     #[test]

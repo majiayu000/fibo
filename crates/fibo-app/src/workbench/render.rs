@@ -58,7 +58,7 @@ impl Render for Workbench {
         if self.nav.pending_focus
             && let Some(opening) = self.opening_here()
         {
-            window.focus(&opening.focus, cx);
+            window.focus(&opening.pane.focus_handle(cx), cx);
             self.nav.pending_focus = false;
         }
         if self.nav.pending_focus

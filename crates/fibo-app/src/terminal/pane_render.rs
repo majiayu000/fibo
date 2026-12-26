@@ -70,6 +70,11 @@ impl Render for Pane {
         }
         let was_focus = self.last_focus;
         self.sync_focus(window, cx);
+        if self.opening.is_some()
+            && let Some(view) = self.opening_view(cx)
+        {
+            return view;
+        }
         let blink_only = std::mem::take(&mut self.blink_only)
             && self.last_focus == was_focus
             && self.capture.is_some()
@@ -390,6 +395,9 @@ impl Render for Pane {
                     }
                     pane.cell_px = metrics.device_pixels(scale);
                     if writable && !pane.peek {
+                        if pane.opening.is_some() {
+                            pane.finish_opening(window);
+                        }
                         pane.size_and_send_held();
                     }
                 });

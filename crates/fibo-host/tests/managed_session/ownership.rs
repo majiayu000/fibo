@@ -526,3 +526,89 @@ fn a_delayed_stop_never_follows_a_rebind_or_a_resume_in_the_same_terminal() {
     });
     assert_eq!(h.workspace().terminals[0].state, ProcessState::Running);
 }
+
+/// Unlike a phone watch, an interactive desktop view can ask to write after
+/// seeing the screen. The grant must neither replay the VT nor outlive ownership.
+#[test]
+fn a_desktop_pane_claims_its_stream_but_an_ordinary_watch_never_writes() {
+    let h = Host::start();
+    h.setup();
+    h.call(h.launch("take", "exec cat")).unwrap();
+    let (mut first, _, writable) = h.attach("take", false);
+    assert!(writable);
+    let open = |request| {
+        let mut stream = UnixStream::connect(h.socket()).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        send(&mut stream, CONTROL, &Request::Hello { major: MAJOR }).unwrap();
+        send(&mut stream, CONTROL, &request).unwrap();
+        assert!(matches!(
+            receive::<Reply>(&mut stream).unwrap(),
+            Reply::Hello { .. }
+        ));
+        assert!(matches!(
+            receive::<Reply>(&mut stream).unwrap(),
+            Reply::Attached {
+                writable: false,
+                ..
+            }
+        ));
+        loop {
+            let (kind, _) = read_frame(&mut stream).unwrap();
+            if kind == READY {
+                break;
+            }
+            assert_eq!(kind, SNAPSHOT);
+        }
+        stream
+    };
+    let mut watch = open(Request::Attach {
+        id: "take".into(),
+        watch: true,
+        takeover: false,
+        clipboard: true,
+    });
+    let mut pane = open(Request::WatchPane {
+        id: "take".into(),
+        clipboard: false,
+    });
+    let input = |stream: &mut UnixStream| {
+        send_input(stream, b"key\n", false).unwrap();
+        ack(stream)
+    };
+    assert!(matches!(input(&mut pane), Reply::Error(_)));
+    send(&mut watch, CONTROL, &Request::ClaimInput).unwrap();
+    assert!(matches!(ack(&mut watch), Reply::Error(_)));
+    assert!(matches!(input(&mut first), Reply::Ok));
+    send(&mut pane, CONTROL, &Request::ClaimInput).unwrap();
+    let mut granted = false;
+    loop {
+        let (kind, data) = read_frame(&mut pane).unwrap();
+        match kind {
+            WRITABLE => granted = serde_json::from_slice(&data).unwrap(),
+            ACK => {
+                assert!(matches!(
+                    serde_json::from_slice::<Reply>(&data).unwrap(),
+                    Reply::Ok
+                ));
+                break;
+            }
+            SNAPSHOT | READY => panic!("a second snapshot was sent"),
+            _ => (),
+        }
+    }
+    assert!(granted);
+    assert!(matches!(input(&mut pane), Reply::Ok));
+    assert!(matches!(input(&mut first), Reply::Error(_)));
+    let (other, _, writable) = h.attach("take", true);
+    assert!(writable);
+    assert!(matches!(input(&mut pane), Reply::Error(_)));
+    drop(first);
+    drop(other);
+    let (next, _, writable) = h.attach("take", false);
+    assert!(writable, "a background view inherited input");
+    assert!(matches!(input(&mut pane), Reply::Error(_)));
+    assert!(matches!(input(&mut watch), Reply::Error(_)));
+    drop(next);
+}

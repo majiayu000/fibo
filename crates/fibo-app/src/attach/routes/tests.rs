@@ -301,3 +301,55 @@ fn occupied_forward_names_are_reported_without_removing_files() {
     assert!(local::Stream::connect(&path).is_ok());
     assert_eq!(std::fs::read(&relay).unwrap(), b"keep this file");
 }
+
+#[test]
+fn a_stalled_ssh_probe_cannot_hold_up_relay_recovery() {
+    use fibo_core::protocol::{CONTROL, MAJOR, Reply, Request, receive, send};
+    let dir = scratch(&format!("{}", line!()));
+    let local = dir.join("workbench.sock");
+    let ssh = local::Listener::bind(beside(&local, Via::Ssh)).unwrap();
+    let relay = local::Listener::bind(beside(&local, Via::Relay)).unwrap();
+    let ways = Arc::new(Ways::default());
+    // SSH was selected and has just stopped answering. Neither way was usable.
+    ways.probed(Via::Ssh, Some(Duration::from_millis(10)));
+    ways.probed(Via::Ssh, None);
+    let probes = ways.clone();
+    let timer = std::thread::spawn(move || time_ways(&probes, &local, true, "test", &|| false));
+    let mut stuck = ssh.accept().unwrap();
+    assert!(matches!(
+        receive::<Request>(&mut stuck),
+        Ok(Request::Hello { .. })
+    ));
+    let answered = std::thread::spawn(move || {
+        let mut peer = relay.accept().unwrap();
+        assert!(matches!(
+            receive::<Request>(&mut peer),
+            Ok(Request::Hello { .. })
+        ));
+        send(
+            &mut peer,
+            CONTROL,
+            &Reply::Hello {
+                major: MAJOR,
+                instance: "same".into(),
+                build: Default::default(),
+            },
+        )
+        .unwrap();
+        assert!(
+            matches!(receive::<Request>(&mut peer), Ok(Request::TerminalCwd { id }) if id.is_empty())
+        );
+        send(&mut peer, CONTROL, &Reply::Error("missing".into())).unwrap();
+        peer
+    });
+    // A reply to the SSH greeting is deliberately withheld until after this check.
+    let ready = ways.wait_ready(Instant::now() + PROBE_WAIT / 2);
+    ways.stop();
+    drop(stuck);
+    timer.join().unwrap();
+    assert!(ready);
+    assert_eq!(ways.route(true).unwrap().via, Via::Relay);
+    let peer = answered.join().unwrap();
+    assert!(peer.wait_readable(PROBE_WAIT).unwrap());
+    assert!(!peer.is_open());
+}

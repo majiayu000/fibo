@@ -50,12 +50,16 @@ impl EntityInputHandler for Pane {
         &mut self,
         _: Option<Range<usize>>,
         text: &str,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.marked.clear();
         self.selection = 0..0;
-        self.input(text.as_bytes().to_vec(), cx);
+        if self.opening.is_some() {
+            self.type_opening(text, window);
+        } else {
+            self.input(text.as_bytes().to_vec(), cx);
+        }
         cx.notify();
     }
     fn replace_and_mark_text_in_range(
@@ -80,10 +84,16 @@ impl EntityInputHandler for Pane {
     fn bounds_for_range(
         &mut self,
         range: Range<usize>,
-        _: Bounds<Pixels>,
+        view: Bounds<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
+        if self.opening.is_some() {
+            return Some(Bounds::new(
+                view.center(),
+                gpui::size(gpui::px(T::CARET_WIDTH), gpui::px(T::S16)),
+            ));
+        }
         let bounds = self.grid_bounds()?;
         let anchor = self
             .metrics?

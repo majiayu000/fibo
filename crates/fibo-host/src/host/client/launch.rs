@@ -3,6 +3,7 @@ use super::*;
 use crate::store::NamedWrite;
 
 mod agent_tab;
+mod desktop;
 mod pass_on;
 pub(in crate::host) use agent_tab::AgentTab;
 
@@ -107,7 +108,33 @@ fn dispatch_with(
         }
         request => (request, None, None),
     };
-    let (launch, placement, task_to_start) = match request {
+    let desktop_id;
+    let mut desktop = None;
+    let (launch, mut placement, task_to_start) = match request {
+        Request::OpenTerminal {
+            launch,
+            cwd_source,
+            place,
+            tab,
+        } => {
+            let Request::Launch {
+                id, start: None, ..
+            } = launch.as_ref()
+            else {
+                return Err(io::Error::other("open terminal requires a plain launch"));
+            };
+            desktop_id = RequestId {
+                client: "desktop-open".into(),
+                id: id.clone(),
+            };
+            let write = NamedWrite::new(
+                &desktop_id,
+                ("desktop-open", &launch, &cwd_source, &place, &tab),
+            )?;
+            let placement = desktop::placement(*place, tab, id, cwd_source.as_deref())?;
+            desktop = Some((write, cwd_source));
+            (*launch, Some(placement), None)
+        }
         Request::LaunchTab {
             launch,
             tab,
@@ -129,9 +156,9 @@ fn dispatch_with(
     match launch {
         Request::Launch {
             id,
-            space,
+            mut space,
             argv,
-            cwd,
+            mut cwd,
             cols,
             rows,
             scheme,
@@ -160,6 +187,18 @@ fn dispatch_with(
                     return Ok(reply);
                 }
             }
+            if let (Some((write, source)), Some(place)) = (&desktop, &mut placement) {
+                if let Some(reply) = desktop::resolve(
+                    &host,
+                    *write,
+                    source.as_deref(),
+                    place,
+                    &mut space,
+                    &mut cwd,
+                )? {
+                    return Ok(reply);
+                }
+            }
             let worktree = if let (Some(name), Some((request, _))) = (&worktree_name, &open) {
                 if start.as_ref().is_none_or(|start| start.resume.is_some()) {
                     return Err(io::Error::other(t!(
@@ -177,18 +216,27 @@ fn dispatch_with(
             } else {
                 None
             };
-            let applied = open
-                .as_ref()
-                .map(|(request, fingerprint)| -> io::Result<_> {
-                    Ok(crate::store::AppliedRequest {
-                        write: NamedWrite::new(request, ("open", worktree_open, fingerprint))?,
-                        space: None,
-                        outcome_version: None,
-                        opening: Some((fingerprint.as_str(), id.as_str(), worktree_open)),
-                        closing: None,
-                    })
+            let applied = if let Some((write, _)) = desktop {
+                Some(crate::store::AppliedRequest {
+                    write,
+                    space: None,
+                    outcome_version: None,
+                    opening: None,
+                    closing: None,
                 })
-                .transpose()?;
+            } else {
+                open.as_ref()
+                    .map(|(request, fingerprint)| -> io::Result<_> {
+                        Ok(crate::store::AppliedRequest {
+                            write: NamedWrite::new(request, ("open", worktree_open, fingerprint))?,
+                            space: None,
+                            outcome_version: None,
+                            opening: Some((fingerprint.as_str(), id.as_str(), worktree_open)),
+                            closing: None,
+                        })
+                    })
+                    .transpose()?
+            };
             // A folder that is gone here (another machine's window asked for it, and only
             // this host can look) starts in its space's folder, else home, as the window
             // does for its own host.
@@ -543,11 +591,13 @@ fn prepare(
             {
                 return Err(io::Error::other(t!("画面不存在")));
             }
-            next.edit(Edit::SetPendingTask {
-                terminal: terminal.id.clone(),
-                task: task.map(str::to_owned),
-            })
-            .map_err(io::Error::other)?;
+            if let Some(task) = task {
+                next.edit(Edit::SetPendingTask {
+                    terminal: terminal.id.clone(),
+                    task: Some(task.to_owned()),
+                })
+                .map_err(io::Error::other)?;
+            }
             next.edit(Edit::SplitPane {
                 target: target.clone(),
                 terminal: terminal.id.clone(),

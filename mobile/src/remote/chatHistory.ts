@@ -41,3 +41,30 @@ export function mergeChat<T extends HistoryMessage>(have: T[], got: T[], reset =
   });
   return fresh.length ? [...have, ...fresh].sort((a, b) => a.seq - b.seq) : have;
 }
+
+/** One timer and one read per mounted chat. A return to the same chat should not wait
+ *  for the next tick. A mount or reconnect already has its own first-page read. */
+export class ChatPoll {
+  private paused: string | null = null;
+  private flight?: Promise<void>;
+
+  watch(focused: boolean, session: string | null, read: (session: string, current: () => boolean) => Promise<void>) {
+    const back = this.paused === session;
+    this.paused = focused ? null : session;
+    if (!focused || !session) return;
+    let live = true;
+    const tick = () => {
+      if (!live || this.flight) return;
+      this.flight = read(session, () => live)
+        .catch(() => {}) // The next tick or the reconnect tries again.
+        .finally(() => { this.flight = undefined; });
+    };
+    if (back) {
+      // An answer to the previous visit will be discarded. Ask again as soon as it finishes.
+      if (this.flight) void this.flight.then(tick);
+      else tick();
+    }
+    const timer = setInterval(tick, 2000);
+    return () => { live = false; clearInterval(timer); };
+  }
+}

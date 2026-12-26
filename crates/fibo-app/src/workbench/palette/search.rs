@@ -13,18 +13,32 @@ fn worktree_hit(available: bool, query: Option<&SearchQuery>) -> Option<Hit> {
     .then_some(Hit::NewWorktree)
 }
 
+/// Only the folded session rows are stable across ↑, ↓ and Tab. Actions, tasks and
+/// incoming message pages are read afresh. A weak reference tracks the same invalidation
+/// as the status bar (including same-revision title updates) without retaining a snapshot.
+pub(super) struct SessionSections {
+    facts: std::rc::Weak<super::super::frame_facts::FrameFacts>,
+    lang: fibo_core::i18n::Lang,
+    query: String,
+    parent: Option<String>,
+    group: Option<Column>,
+    shown: HashMap<&'static str, usize>,
+    rows: Vec<Section>,
+}
+
 impl Workbench {
-    /// Every session search can show, newest first.
-    pub(super) fn searchable(&self) -> Vec<&AgentSession> {
-        let mut visible: Vec<&AgentSession> = self
-            .workspace
+    pub(super) fn visible_sessions(&self) -> impl Iterator<Item = &AgentSession> {
+        self.workspace
             .agent_sessions
             .iter()
             .map(|s| &**s)
             // A space put aside is still found: search is one way back to it.
             .filter(|s| sessions::automation_hidden_in(&self.workspace, s).is_none())
-            .collect();
-        visible.sort_by_key(|s| std::cmp::Reverse(self.workspace.session_updated(s)));
+    }
+    /// Every session search can show, newest first.
+    pub(super) fn searchable(&self) -> Vec<&AgentSession> {
+        let mut visible: Vec<_> = self.visible_sessions().collect();
+        visible.sort_by_cached_key(|s| std::cmp::Reverse(self.workspace.session_updated(s)));
         visible
     }
     /// The board column a session not yet wrapped up is in (core's 没收尾, #520): the
@@ -53,9 +67,32 @@ impl Workbench {
             hits,
         }
     }
-    /// What the palette lists for `query` (already trimmed): actions, recent sessions by
-    /// time and the todos when empty, otherwise matching sessions, quotes and todos.
-    pub(super) fn search_sections(&self, query: &str) -> Vec<Section> {
+    fn session_sections(&self, query: &str) -> Vec<Section> {
+        let facts = std::rc::Rc::downgrade(&self.facts());
+        if let Some(cached) = self.search.sessions.borrow().as_ref()
+            && cached.facts.ptr_eq(&facts)
+            && cached.lang == fibo_core::i18n::lang()
+            && cached.query == query
+            && cached.parent == self.search.branch_parent
+            && cached.group == self.search.group
+            && cached.shown == self.search.shown
+        {
+            return cached.rows.clone();
+        }
+        let rows = self.match_sessions(query);
+        self.search.sessions.replace(Some(SessionSections {
+            facts,
+            lang: fibo_core::i18n::lang(),
+            query: query.to_owned(),
+            parent: self.search.branch_parent.clone(),
+            group: self.search.group,
+            shown: self.search.shown.clone(),
+            rows: rows.clone(),
+        }));
+        rows
+    }
+
+    fn match_sessions(&self, query: &str) -> Vec<Section> {
         let visible = self.searchable();
         let session = |s: &AgentSession, quote: Option<String>| Hit::Session {
             id: s.id.clone(),
@@ -80,22 +117,8 @@ impl Workbench {
             return vec![self.section(t!("选择支线会话"), hits.len().to_string(), hits)];
         }
         let mut sections = Vec::new();
-        let worktree = self.search.worktree_space.as_ref() == Some(&self.nav.space);
         if query.is_empty() {
             let group = self.search.group;
-            if group.is_none() {
-                let mut actions = vec![Hit::NewSession];
-                actions.extend(worktree_hit(worktree, None));
-                if !self.needs_you().is_empty() {
-                    actions.push(Hit::NextWaiting);
-                }
-                sections.push(Section {
-                    title: None,
-                    note: String::new(),
-                    total: actions.len(),
-                    hits: actions,
-                });
-            }
             let at = now();
             let mut runs: Vec<(&'static str, Vec<Hit>)> = Vec::new();
             for s in visible
@@ -111,15 +134,6 @@ impl Workbench {
             }
             for (title, hits) in runs {
                 sections.push(self.section(title, hits.len().to_string(), hits));
-            }
-            if group.is_none() && !self.workspace.tasks.is_empty() {
-                let tasks: Vec<Hit> = self
-                    .workspace
-                    .tasks
-                    .iter()
-                    .map(|t| Hit::Task(t.id.clone()))
-                    .collect();
-                sections.push(self.section(t!("待办"), tasks.len().to_string(), tasks));
             }
             return sections;
         }
@@ -152,6 +166,49 @@ impl Workbench {
             })
             .map(|s| session(s, latest_ask(s)))
             .collect();
+        if !sessions.is_empty() {
+            sections.push(self.section(t!("会话"), sessions.len().to_string(), sessions));
+        }
+        sections
+    }
+
+    /// What the palette lists for `query` (already trimmed): actions, recent sessions by
+    /// time and the todos when empty, otherwise matching sessions, quotes and todos.
+    pub(super) fn search_sections(&self, query: &str) -> Vec<Section> {
+        let sessions = self.session_sections(query);
+        if self.search.branch_parent.is_some() {
+            return sessions;
+        }
+        let mut sections = Vec::new();
+        let worktree = self.search.worktree_space.as_ref() == Some(&self.nav.space);
+        if query.is_empty() {
+            let group = self.search.group;
+            if group.is_none() {
+                let mut actions = vec![Hit::NewSession];
+                actions.extend(worktree_hit(worktree, None));
+                if !self.needs_you().is_empty() {
+                    actions.push(Hit::NextWaiting);
+                }
+                sections.push(Section {
+                    title: None,
+                    note: String::new(),
+                    total: actions.len(),
+                    hits: actions,
+                });
+            }
+            sections.extend(sessions);
+            if group.is_none() && !self.workspace.tasks.is_empty() {
+                let tasks: Vec<Hit> = self
+                    .workspace
+                    .tasks
+                    .iter()
+                    .map(|t| Hit::Task(t.id.clone()))
+                    .collect();
+                sections.push(self.section(t!("待办"), tasks.len().to_string(), tasks));
+            }
+            return sections;
+        }
+        let needle = SearchQuery::new(query);
         let tasks: Vec<Hit> = self
             .workspace
             .tasks
@@ -209,9 +266,11 @@ impl Workbench {
         let mut commands = self.command_hits(&needle);
         commands.extend(worktree_hit(worktree, Some(&needle)));
         // Typed queries select the first row without searching just to find its index.
+        if !commands.is_empty() {
+            sections.push(self.section(t!("命令"), commands.len().to_string(), commands));
+        }
+        sections.extend(sessions);
         for (title, hits) in [
-            (t!("命令"), commands),
-            (t!("会话"), sessions),
             (t!("待办"), tasks),
             (t!("动作"), actions),
             (t!("左栏视图"), views),
@@ -225,9 +284,9 @@ impl Workbench {
             .search
             .message_result
             .as_ref()
-            .filter(|page| page.query == query)
+            .filter(|page| page.query == query && !page.hits.is_empty())
         {
-            let ids: HashSet<&str> = visible.iter().map(|s| s.id.as_str()).collect();
+            let ids: HashSet<&str> = self.visible_sessions().map(|s| s.id.as_str()).collect();
             let hits: Vec<_> = page
                 .hits
                 .iter()
@@ -563,5 +622,77 @@ mod tests {
             (1, Some(&Hit::Task("newer".into())))
         );
         assert_eq!(displayed_hit(&[], selected, 0), (0, None));
+    }
+    #[cfg(feature = "visual-test")]
+    #[gpui::test]
+    fn palette_navigation_keeps_expansion_pages_and_snapshot_titles_current(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workbench::tests::{bench, fixture};
+        let mut w = fixture();
+        let template = w.agent_sessions.pop().unwrap();
+        for n in 0..COLLAPSED + 2 {
+            let mut session = template.clone();
+            session.id = format!("session{n}");
+            session.name = format!("marker-{n}");
+            w.content.insert(
+                session.id.clone(),
+                fibo_core::content::Content {
+                    interactive: true,
+                    ..Default::default()
+                }
+                .into(),
+            );
+            w.agent_sessions.push(session);
+        }
+        let cx = cx.add_empty_window();
+        let local = bench(cx, "palette-navigation", w);
+        local.update(cx, |this, cx| {
+            this.set_query("marker", cx);
+            let initial = this.search_sections("marker");
+            assert_eq!(initial[0].hits.len(), COLLAPSED + 1);
+            let title = initial[0].title.unwrap();
+            let key = |key| gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse(key).unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            this.search_key(&key("down"), cx);
+            assert_eq!(this.search.index, 1);
+            this.search.shown.insert(title, MORE_STEP);
+            assert_eq!(this.search_sections("marker")[0].hits.len(), COLLAPSED + 2);
+            // A message page can arrive while navigating the same session matches.
+            this.search.message_result = Some(MessagePage {
+                query: "marker".into(),
+                hits: vec![MessageMatch {
+                    position: MessagePosition {
+                        session: "session0".into(),
+                        at: 1,
+                        inode: 1,
+                        offset: 1,
+                        ordinal: 1,
+                    },
+                    generation: "1".into(),
+                    user: true,
+                    text: "marker message".into(),
+                }],
+                trail: vec![],
+                next: None,
+            });
+            this.search_key(&key("tab"), cx);
+            assert_eq!(this.search.index, COLLAPSED + 2);
+            let sections = this.search_sections("marker");
+            assert!(matches!(&sections[1].hits[0], Hit::Message(_)));
+            this.search.branch_parent = Some("session0".into());
+            assert_eq!(this.search_sections("marker")[0].total, COLLAPSED + 1);
+            this.search.branch_parent = None;
+            assert_eq!(this.search_sections("marker")[0].total, COLLAPSED + 2);
+            this.workspace.agent_sessions[0].name = "changed".into();
+            this.facts.forget();
+            assert_eq!(this.search_sections("marker")[0].total, COLLAPSED + 1);
+            assert_eq!(this.session_sections("changed")[0].total, 1);
+            this.search.hide();
+            assert!(this.search.sessions.borrow().is_none());
+        });
     }
 }

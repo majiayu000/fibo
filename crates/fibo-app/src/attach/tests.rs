@@ -645,9 +645,13 @@ fn an_admitted_forward_opens_each_stream_in_one_round_trip() {
         let (tx, _wake) = futures::channel::mpsc::unbounded();
         let c = Connection::new(&path, "far", take, tx);
         let (mut s, req) = opening();
-        assert!(
-            matches!(req,Request::Attach { id, takeover,watch,.. } if id=="far" && takeover==take && watch!=take)
-        );
+        if take {
+            assert!(
+                matches!(req,Request::Attach { id, takeover:true,watch:false,clipboard:true } if id=="far")
+            );
+        } else {
+            assert!(matches!(req,Request::WatchPane { id, clipboard:true } if id=="far"));
+        }
         assert!(
             c.send(Request::Input {
                 bytes: b"held".to_vec(),
@@ -662,6 +666,44 @@ fn an_admitted_forward_opens_each_stream_in_one_round_trip() {
             "input left before confirmation"
         );
         drop(c);
+    }
+    // An older host can reject the new view at open. A current one may
+    // refuse a claim later. Neither ever sees the keys, even a key typed
+    // before the initial Attach response arrived.
+    use futures::StreamExt;
+    for old_host in [true, false] {
+        let (tx, mut wake) = futures::channel::mpsc::unbounded();
+        let c = Connection::new(&path, "far", false, tx);
+        let (mut s, req) = opening();
+        assert!(matches!(req, Request::WatchPane { .. }));
+        c.claim_input(b"secret".to_vec()).unwrap();
+        if old_host {
+            send(&mut s, CONTROL, &Reply::Error("unsupported request".into())).unwrap();
+        } else {
+            send(
+                &mut s,
+                CONTROL,
+                &Reply::Attached {
+                    writable: false,
+                    cols: 80,
+                    rows: 24,
+                },
+            )
+            .unwrap();
+            assert!(matches!(receive(&mut s).unwrap(), Request::ClaimInput));
+            send(&mut s, ACK, &Reply::Error("denied".into())).unwrap();
+        }
+        futures::executor::block_on(wake.next()).unwrap();
+        let state = crate::sync::lock(&c.state);
+        assert!(!state.writable && state.claim.is_none());
+        assert_eq!(state.error.is_some(), old_host);
+        assert_eq!(state.request_error.is_some(), !old_host);
+        drop(state);
+        drop(c);
+        assert!(
+            read_frame(&mut s).is_err(),
+            "a refused claim forwarded input"
+        );
     }
     FORWARDS
         .lock()

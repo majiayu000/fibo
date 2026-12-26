@@ -14,6 +14,7 @@ mock.module('react', () => ({
 mock.module('react-native', () => rn({ Text: 'Text', View: 'View', ScrollView: 'ScrollView', ActivityIndicator: 'ActivityIndicator' }));
 let pushed: unknown;
 let went: unknown;
+let refreshing = '';
 const params = { machine: 'mac', session: 's', turn: 'k1', to: 'codex' };
 mock.module('expo-router', () => ({
   router: { push: (to: unknown) => { pushed = to; }, replace: (to: unknown) => { went = to; }, back: () => undefined },
@@ -31,7 +32,8 @@ const calls: { op: string; fields: Record<string, unknown>; options: unknown }[]
 let fail: Error | null = null;
 mock.module('../../src/remote/hub', () => ({
   NOT_YET: 'x',
-  refresh: async () => undefined,
+  getMachine: () => machines[0],
+  refresh: (_machine: string, terminal: string) => { refreshing = terminal; return new Promise<void>(() => {}); },
   remote: () => null,
   supports: (m: M | undefined, op: string) => !!m && m.status === 'online' && m.ops.includes(op),
   useHub: () => ({ machines }),
@@ -116,6 +118,6 @@ console.log(JSON.stringify({
     read: { start: !!loaded.wide, text: loaded.text, label: loaded.wide!.props!.label },
     away: { start: !!away.wide, disabled: away.wide!.props!.disabled, text: away.text },
     viewOnly: { start: !!viewOnly.wide, why: viewOnly.why },
-    went,
+    went, refreshing,
   },
 }));

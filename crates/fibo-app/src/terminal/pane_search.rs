@@ -1,6 +1,6 @@
 //! Searching the scrollback.
 use super::Pane;
-use fibo_core::terminal::{SearchMatch, libghostty_vt::terminal::ScrollViewport};
+use fibo_core::terminal::{SearchMatch, Vt, libghostty_vt::terminal::ScrollViewport};
 use gpui::{App, Context, Focusable, Window, prelude::*};
 use std::sync::Arc;
 
@@ -124,25 +124,37 @@ impl Pane {
         };
         self.search.searched = Some(query.clone());
         self.search.request_sequence = self.search.request_sequence.wrapping_add(1);
+        self.search.matches.clear();
+        self.search.current_match = None;
+        if query.is_empty() {
+            cx.notify();
+            return;
+        }
         let request_sequence = self.search.request_sequence;
         let expected = query.clone();
         let state = self.connection.state.clone();
         let search_state = state.clone();
         let job = cx.background_spawn(async move {
-            search_state
+            // Rendering and output use this same lock. Capture one coherent screen,
+            // then decode and walk its cells without holding up the live terminal.
+            let bytes = search_state
                 .lock()
                 .map_err(|_| "terminal lock poisoned".to_owned())?
                 .vt
-                .as_ref()
+                .as_mut()
                 .ok_or_else(|| t!("终端尚未恢复").to_owned())?
-                .search(&query)
-                .map_err(|e| e.to_string())
+                .snapshot()
+                .map_err(|e| e.to_string())?;
+            let vt = Vt::restore(&bytes).map_err(|e| e.to_string())?;
+            drop(bytes);
+            vt.search(&query).map_err(|e| e.to_string())
         });
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
                 if this.search.request_sequence != request_sequence
                     || this.search.searched.as_deref() != Some(expected.as_str())
+                    || this.search_query(cx).as_deref() != Some(expected.as_str())
                     || !Arc::ptr_eq(&this.connection.state, &state)
                 {
                     return;
