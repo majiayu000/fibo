@@ -74,7 +74,7 @@ pub(super) fn open(
             id: id.clone(),
             space: space.to_owned(),
             argv: split_argv(&fibo_platform::shell::interactive(), &command),
-            cwd,
+            cwd: cwd.clone(),
             cols: 100,
             rows: 30,
             scheme: colors.base(),
@@ -90,24 +90,38 @@ pub(super) fn open(
             layout: Some(Layout::Leaf(id.clone())),
         },
     };
-    match attempt(&a.socket, &request) {
-        Settled::Unknown { sent: true, error } => Err(io::Error::new(
-            error.kind(),
-            t!(
-                "无法确认终端 {id} 是否已启动，请先用 fibo list 核对\n{error}",
-                id,
-                error
-            ),
-        )),
-        settled => settled.into_result().map(|_| Opened {
-            tab: Some(tab),
-            tab_title: super::todo::space_name(w, space).to_owned(),
+    let reply = match attempt(&a.socket, &request) {
+        Settled::Unknown { sent: true, error } => {
+            return Err(io::Error::new(
+                error.kind(),
+                t!(
+                    "无法确认终端 {id} 是否已启动，请先用 fibo list 核对\n{error}",
+                    id,
+                    error
+                ),
+            ))
+        }
+        settled => settled.into_result()?,
+    };
+    // A directory can disappear while the launch waits. The host may then start the
+    // terminal in the space root or home. Its launch receipt says which folder it used.
+    if !matches!(reply, Reply::Workspace(after)
+        if after.terminals.iter().any(|t| t.id == id && t.cwd == cwd))
+    {
+        return Err(io::Error::other(t!(
+            "无法确认终端 {id} 在「{cwd}」启动，未交任务，请用 fibo read {id} 核对",
             id,
-            beside: None,
-            overflow: None,
-            worktree,
-        }),
+            cwd
+        )));
     }
+    Ok(Opened {
+        tab: Some(tab),
+        tab_title: super::todo::space_name(w, space).to_owned(),
+        id,
+        beside: None,
+        overflow: None,
+        worktree,
+    })
 }
 
 #[cfg(test)]
@@ -188,6 +202,76 @@ mod tests {
             start_dir(&w, "target", Some(project)).unwrap(),
             explicit.to_str().unwrap()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_launch_receipt_must_put_the_new_terminal_in_the_requested_directory() {
+        use super::super::prompt::tests::with_host;
+        let project = fibo_platform::fs::canonical(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let project = project.to_str().unwrap();
+        let tree = format!("{project}/src");
+        for worktree in [None, Some("topic")] {
+            let expected = if worktree.is_some() { &tree } else { project };
+            for actual in [Some(expected), Some("/"), None] {
+                let mut id = String::new();
+                let result = with_host(
+                    |request| match request {
+                        Request::NewWorktree { from, name, .. } => {
+                            assert_eq!(from, project);
+                            assert_eq!(Some(name.as_str()), worktree);
+                            Reply::Text(tree.clone())
+                        }
+                        Request::LaunchTab { launch, .. } => {
+                            let Request::Launch { id: new, cwd, .. } = *launch else {
+                                panic!("a launch")
+                            };
+                            id = new;
+                            assert_eq!(cwd, expected);
+                            let mut w = fibo_core::sample::every_state();
+                            // Another terminal in the right folder is not the launch receipt.
+                            w.terminals[0].cwd = cwd;
+                            if let Some(actual) = actual {
+                                w.terminals[1].id = id.clone();
+                                w.terminals[1].cwd = actual.into();
+                            }
+                            Reply::Workspace(w)
+                        }
+                        request => panic!("unexpected request: {request:?}"),
+                    },
+                    |dir| {
+                        let alias = dir.join("alias");
+                        fibo_platform::fs::link_dir(Path::new(project), &alias).unwrap();
+                        let mut a = args(&[
+                            "codex",
+                            "work",
+                            "--space",
+                            "space",
+                            "--cwd",
+                            alias.to_str().unwrap(),
+                        ]);
+                        a.socket = dir.join("workbench.sock");
+                        open(
+                            &a,
+                            &fibo_core::sample::every_state(),
+                            "space",
+                            Agent::Codex,
+                            worktree,
+                        )
+                    },
+                );
+                assert!(!id.is_empty());
+                if actual == Some(expected) {
+                    assert_eq!(result.unwrap().id, id);
+                } else {
+                    let error = result
+                        .err()
+                        .expect("the task must not be handed over")
+                        .to_string();
+                    assert!(error.contains(&id) && error.contains(expected), "{error}");
+                }
+            }
+        }
     }
 
     #[test]
