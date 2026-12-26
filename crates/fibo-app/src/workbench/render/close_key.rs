@@ -103,6 +103,8 @@ impl Workbench {
                 self.nav.task_detail = None;
                 self.nav.pending_focus = true;
             }
+            // The pending pane has no closeable terminal yet. Never close its source.
+            CloseTarget::Pane if self.opening_here().is_some() => {}
             CloseTarget::Pane => self.close_focused(cx),
         }
         cx.notify();

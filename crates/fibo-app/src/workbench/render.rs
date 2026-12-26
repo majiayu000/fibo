@@ -56,6 +56,12 @@ impl Render for Workbench {
             self.nav.pending_focus = false;
         }
         if self.nav.pending_focus
+            && let Some(opening) = self.opening_here()
+        {
+            window.focus(&opening.focus, cx);
+            self.nav.pending_focus = false;
+        }
+        if self.nav.pending_focus
             && page.is_some()
             // Nothing arriving through here takes the keyboard from the card being written.
             && self.tasks.board_quick.is_none()

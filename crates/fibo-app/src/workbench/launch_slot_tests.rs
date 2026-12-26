@@ -359,3 +359,30 @@ fn showing_a_tasks_open_terminal_drops_the_cli_picked_for_it(cx: &mut gpui::Test
         assert!(this.tasks.chosen_agent.is_none());
     });
 }
+
+#[gpui::test]
+fn a_remote_open_waits_for_its_receipt_and_follows_only_the_original_page(
+    cx: &mut gpui::TestAppContext,
+) {
+    with_launch(cx, |this, _, _, cx| {
+        this.nav.tab = Some("tab-a".into());
+        this.nav.focused = Some("pty-a".into());
+        this.layout.opening = Some(Opening {
+            origin: Origin::here(this),
+            terminal: "pty-a".into(),
+            beside: None,
+            focus: cx.focus_handle(),
+        });
+        // A pushed workspace can beat the receipt on another socket.
+        this.apply_host_workspace(None, workspace_with_a(this), cx);
+        assert!(this.opening_here().is_some());
+        assert!(!this.layout.panes.contains_key("pty-a"));
+        this.close_key(cx);
+        assert!(this.layout.confirm_close.is_none());
+        assert!(this.store.next_queued().is_none());
+        this.nav.tab = Some("other".into());
+        this.go(Navigate::ChooseTab, cx);
+        assert!(this.opening_here().is_none());
+        assert!(!this.layout.panes.contains_key("pty-a"));
+    });
+}

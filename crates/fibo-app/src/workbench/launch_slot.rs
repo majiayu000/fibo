@@ -13,6 +13,10 @@ pub(super) struct TaskLaunch {
     task: String,
     title: String,
     agent: Agent,
+    location: Origin,
+}
+
+struct Origin {
     page: nav::SavedPage,
     focused: Option<String>,
 }
@@ -23,6 +27,14 @@ impl TaskLaunch {
             task: task.id.clone(),
             title: task.title.clone(),
             agent,
+            location: Origin::here(w),
+        }
+    }
+}
+
+impl Origin {
+    fn here(w: &Workbench) -> Self {
+        Self {
             page: w.nav.page(),
             focused: w.nav.focused.clone(),
         }
@@ -43,7 +55,39 @@ impl TaskLaunch {
     }
 }
 
+/// Kept outside Workspace: a refresh may announce the pane before the write returns.
+pub(super) struct Opening {
+    origin: Origin,
+    pub(super) terminal: String,
+    pub(super) beside: Option<(String, Axis)>,
+    pub(super) focus: gpui::FocusHandle,
+}
+
+impl Opening {
+    pub(super) fn placeholder(&self) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id("opening-terminal")
+            .role(gpui::accesskit::Role::Status)
+            .aria_label(t!("连接中…"))
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .track_focus(&self.focus)
+            .bg(T::surface(T::pane()))
+            .text_color(T::color(T::link()))
+            .child(label(t!("连接中…")))
+    }
+}
+
 impl Workbench {
+    pub(super) fn opening_here(&self) -> Option<&Opening> {
+        self.layout
+            .opening
+            .as_ref()
+            .filter(|o| o.origin.still_here(self))
+    }
+
     pub(super) fn launch(&mut self, split: bool, task: Option<String>, cx: &mut Context<Self>) {
         self.launch_in_slot(
             Launch {
@@ -381,6 +425,21 @@ impl Workbench {
         if new_work && guarded_agent.is_none() {
             self.work_began_in_space(&tab.space, cx);
         }
+        let direct = self.host.attached()
+            && new_work
+            && task_id.is_none()
+            && worktree.is_none()
+            && branch.is_none()
+            && start.is_none();
+        if direct {
+            self.layout.opening = Some(Opening {
+                origin: Origin::here(self),
+                terminal: terminal.clone(),
+                beside: source,
+                focus: cx.focus_handle(),
+            });
+            self.nav.pending_focus = true;
+        }
         self.begin_busy(None, cx);
         let spaces = (new_tab && branch.is_none()).then(|| self.workspace.spaces.clone());
         let sent = self.store.instance().map(str::to_owned);
@@ -392,11 +451,16 @@ impl Workbench {
             place,
             task_id.clone(),
             guarded_agent.map(|_| tab_id.clone()),
+            direct,
         ));
         cx.spawn(async move |this, cx| {
-            let (instance, reply, sync_error) = job.await;
+            let (instance, reply, sync_error, stream) = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.end_busy();
+                let follow = !direct || this.opening_here().is_some();
+                if direct && follow {
+                    this.nav.pending_focus = true;
+                }
                 match reply {
                     Ok(Reply::Workspace(w))
                         if this
@@ -405,6 +469,28 @@ impl Workbench {
                     {
                         let run = origin.as_ref().and_then(|_| w.agent_run(&terminal));
                         this.apply_host_workspace(instance.as_deref(), w, cx);
+                        if direct {
+                            this.layout.opening = None;
+                            if !follow
+                                || !this
+                                    .workspace
+                                    .terminal_tab(&terminal)
+                                    .is_some_and(|t| t.id == tab_id)
+                            {
+                                this.sync_panes(cx);
+                                if this.store.behind(this.workspace.revision) {
+                                    this.sync(cx);
+                                }
+                                this.run_waiting(cx);
+                                return;
+                            }
+                            // Start as the writer once. No throwaway watch connection.
+                            let pane = cx.new(|cx| {
+                                Pane::on_stream(this.store.socket(), &terminal, true, stream, cx)
+                            });
+                            Self::adopt_pane(&pane, cx);
+                            this.layout.panes.insert(terminal.clone(), pane);
+                        }
                         if branch.is_some() {
                             this.search.hide();
                             this.overview.here = None;
@@ -422,6 +508,7 @@ impl Workbench {
                         );
                         // Starting new work here is an explicit use of its new terminal.
                         if new_work
+                            && !direct
                             && this.host.attached()
                             && let Some(pane) = &destination
                         {
@@ -467,6 +554,9 @@ impl Workbench {
                     }
                     Err(e) => this.error = Some(t!("没能启动：{e}", e)),
                 }
+                if this.layout.opening.take().is_some() {
+                    this.sync_panes(cx);
+                }
                 this.run_waiting(cx);
             });
         })
@@ -504,7 +594,7 @@ impl Workbench {
                 && w.terminal_tab(terminal).is_some_and(|t| t.id == tab_id)
                 && w.terminal_task(terminal)
                     .is_some_and(|t| t.id == origin.task);
-            if !same_target || !origin.still_here(self) {
+            if !same_target || !origin.location.still_here(self) {
                 // Never create a hidden writer. An existing pane can finish the
                 // original handoff without claiming the keyboard or changing tabs.
                 if same_target

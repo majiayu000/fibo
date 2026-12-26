@@ -32,6 +32,7 @@ pub(super) struct LayoutState {
     pub(super) landing: Option<super::landing::Landing>,
     pub(super) menu: Option<PaneMenu>,
     pub(super) split_target: Option<(String, Axis)>,
+    pub(super) opening: Option<super::launch_slot::Opening>,
     /// A plugin action waiting for its new pane: the command and the directory to run it in.
     pub(super) pending_command: Option<(String, String)>,
     pub(super) drag: Option<SplitDrag>,
@@ -109,7 +110,33 @@ impl Workbench {
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         match tree {
-            Layout::Leaf(id) => self.pane_view(id, borders, window, cx),
+            Layout::Leaf(id) => {
+                if let Some(opening) = self.opening_here()
+                    && let Some((target, axis)) = &opening.beside
+                {
+                    // A refresh can show the real split before its receipt.
+                    if id == &opening.terminal {
+                        return opening.placeholder().into_any_element();
+                    }
+                    if id == target && self.workspace.terminal_tab(&opening.terminal).is_none() {
+                        return div()
+                            .size_full()
+                            .flex()
+                            .when(*axis == Axis::Down, |d| d.flex_col())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .min_h_0()
+                                    .size_full()
+                                    .child(self.pane_view(id, true, window, cx)),
+                            )
+                            .child(opening.placeholder().flex_1().min_w_0().min_h_0())
+                            .into_any_element();
+                    }
+                }
+                self.pane_view(id, borders, window, cx)
+            }
             Layout::Split {
                 axis,
                 ratio,

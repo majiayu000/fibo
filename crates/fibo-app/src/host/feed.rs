@@ -73,6 +73,17 @@ impl Feed {
             .held
             .deliver(&self.0.socket, request, host, self.instance())
     }
+    pub(super) fn launch(
+        &self,
+        request: Request,
+        host: Understood,
+        link: &fibo_core::delivery::LaunchLink,
+    ) -> (Option<String>, Settled, Option<String>) {
+        self.0
+            .held
+            .deliver_on(&self.0.socket, request, host, self.instance(), Some(link))
+    }
+
     /// The host's workspace at revision `at_least` or newer: one this process already got,
     /// the one a fetch in flight brings, or a fetch of its own. `None` always asks the host:
     /// after a dropped link the host may be a new one, and what is held says nothing.

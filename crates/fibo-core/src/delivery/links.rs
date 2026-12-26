@@ -58,7 +58,7 @@ impl Links {
         }
         if let Some(mut link) = self.take() {
             // The host restarted, or the way there changed: whatever failed, a new link tells.
-            match link.ask(envelope(link.instance.clone())) {
+            match link.ask(envelope(link.instance.clone()), SILENT) {
                 Ok(Reply::Error(message)) => return Settled::Refused(message),
                 Ok(reply) => {
                     self.keep(link);
@@ -83,10 +83,56 @@ impl Links {
     }
 }
 
+/// A private connection for one new pane, never returned to the shared read pool.
+/// After placement the same stream switches to the terminal protocol.
+pub struct LaunchLink(Links);
+
+impl LaunchLink {
+    pub fn new(socket: &Path) -> Self {
+        Self(Links::new(socket))
+    }
+
+    pub fn deliver<'a>(
+        &self,
+        request: &Request,
+        patience: Duration,
+        mut envelope: impl FnMut(String) -> &'a Request,
+    ) -> Settled {
+        // The directory read goes alongside Hello. Only named, replayable writes
+        // may follow it. A broken stream must never be reused for a later frame.
+        let mut attempted = false;
+        if super::resendable(request)
+            && let Some(mut link) = self.0.take()
+        {
+            match link.ask(envelope(link.instance.clone()), super::ATTEMPT_TIMEOUT) {
+                Ok(Reply::Error(message)) => return Settled::Refused(message),
+                Ok(reply) => {
+                    self.0.keep(link);
+                    return Settled::Confirmed(reply);
+                }
+                Err(_) => attempted = true,
+            }
+        }
+        let mut result =
+            deliver_keeping(&self.0.socket, request, patience, envelope, Some(&self.0));
+        if attempted && let Settled::Unknown { sent, .. } = &mut result {
+            *sent = true;
+        }
+        result
+    }
+
+    pub fn into_stream(self) -> Option<(Stream, String)> {
+        let link = self.0.take()?;
+        // An attached, idle shell can stay silent indefinitely.
+        link.stream.set_read_timeout(None).ok()?;
+        Some((link.stream, link.instance))
+    }
+}
+
 impl Link {
-    fn ask(&mut self, request: &Request) -> std::io::Result<Reply> {
-        self.stream.set_read_timeout(Some(SILENT))?;
-        self.stream.set_write_timeout(Some(SILENT))?;
+    fn ask(&mut self, request: &Request, timeout: Duration) -> std::io::Result<Reply> {
+        self.stream.set_read_timeout(Some(timeout))?;
+        self.stream.set_write_timeout(Some(timeout))?;
         send(&mut self.stream, CONTROL, request)?;
         receive_reply(&mut self.stream)
     }

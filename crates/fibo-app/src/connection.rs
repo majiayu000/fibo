@@ -29,6 +29,9 @@ pub struct State {
     /// The cursor shape `vt` was last given; a fresh screen from the host has none.
     pub cursor_shape: Option<crate::ui::terminal_text::CursorDefault>,
 }
+/// A remote launch has already exchanged Hello on this stream.
+pub(crate) type Launched = (local::Stream, String);
+
 pub struct Connection {
     /// A passive connection through an SSH forward never inherits input.
     pub watch: bool,
@@ -93,6 +96,16 @@ impl Connection {
         }
     }
     pub fn new(socket: &Path, id: &str, takeover: bool, wake: UnboundedSender<()>) -> Self {
+        Self::on_stream(socket, id, takeover, wake, None)
+    }
+
+    pub(crate) fn on_stream(
+        socket: &Path,
+        id: &str,
+        takeover: bool,
+        wake: UnboundedSender<()>,
+        launched: Option<Launched>,
+    ) -> Self {
         let elsewhere = crate::attach::Host::of(socket).attached();
         let watch = !takeover && elsewhere;
         let result = Self::unstarted(watch);
@@ -107,7 +120,10 @@ impl Connection {
         let id = id.to_owned();
         std::thread::spawn(move || {
             let work = (|| -> io::Result<()> {
-                let mut stream = local::Stream::connect(socket)?;
+                let (mut stream, greeted) = match launched {
+                    Some((stream, instance)) => (stream, Some(instance)),
+                    None => (local::Stream::connect(socket)?, None),
+                };
                 stream.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
                 {
                     let mut slot = crate::sync::lock(&state);
@@ -118,7 +134,9 @@ impl Connection {
                     }
                     slot.socket = Some(stream.try_clone()?);
                 }
-                send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
+                if greeted.is_none() {
+                    send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
+                }
                 // The host checks the major before dispatching Attach. Send both
                 // frames together, but do not start the writer until both replies.
                 send(
@@ -132,13 +150,17 @@ impl Connection {
                         clipboard: elsewhere,
                     },
                 )?;
-                let instance = match receive::<Reply>(&mut stream)? {
-                    Reply::Hello {
-                        major: MAJOR,
-                        instance,
-                        ..
-                    } => instance,
-                    r => return Err(io::Error::other(format!("handshake: {r:?}"))),
+                let instance = if let Some(instance) = greeted {
+                    instance
+                } else {
+                    match receive::<Reply>(&mut stream)? {
+                        Reply::Hello {
+                            major: MAJOR,
+                            instance,
+                            ..
+                        } => instance,
+                        r => return Err(io::Error::other(format!("handshake: {r:?}"))),
+                    }
                 };
                 match receive::<Reply>(&mut stream)? {
                     Reply::Attached {
