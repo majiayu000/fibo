@@ -1,0 +1,102 @@
+name: Retry unassigned macOS job
+on:
+  workflow_run:
+    workflows: [CI, iOS native build]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  pull-requests: read
+
+concurrency:
+  group: retry-capacity-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    if: >-
+      github.run_attempt == 1 &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      # Privileged workflow_run: no checkout, cache, artifacts or PR code.
+      - name: Retry a single unassigned leaf job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I - <<'PY'
+          import json, os, subprocess
+          from urllib.parse import urlencode
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          with open(os.environ["GITHUB_EVENT_PATH"]) as event:
+              run = json.load(event)["workflow_run"]
+
+          def get(path, **query):
+              url = f"repos/{repo}/{path}?" + urlencode(query)
+              return json.loads(subprocess.check_output(["gh", "api", url]))
+
+          def skip(reason):
+              print(f"Skipped: {reason}")
+              raise SystemExit
+
+          # GitHub also reruns dependent jobs. Keep these three jobs leaves.
+          workflow = run["path"]
+          if workflow == ".github/workflows/ci.yml":
+              names, label = ("Workbench Rust checks", "Window performance gate"), "macos-latest"
+          elif workflow == ".github/workflows/ios.yml":
+              names, label = ("simulator",), "macos-26"
+          else:
+              skip("unexpected workflow")
+
+          # A branch can target main and a release branch at the same SHA.
+          linked = run["pull_requests"]
+          if len(linked) != 1 or linked[0]["base"]["ref"] != "main":
+              skip("missing or ambiguous main PR")
+          rid, sha = run["id"], run["head_sha"]
+          page = get(f"actions/runs/{rid}/jobs", filter="latest", per_page=100)
+          jobs = page["jobs"]
+          if len(jobs) != page["total_count"] or any(
+              j["status"] != "completed" or j["run_attempt"] != 1 for j in jobs
+          ):
+              skip("incomplete or already retried")
+          failed = [j for j in jobs if j["conclusion"] not in ("success", "skipped")]
+          if len(failed) != 1:
+              skip("no single failure")
+          job = failed[0]
+          if (job["name"] not in names or job["labels"] != [label]
+                  or job["conclusion"] != "cancelled" or job["runner_id"] != 0
+                  or job["steps"] != [] or job["head_sha"] != sha):
+              skip("not an unassigned macOS job")
+
+          jid = job["id"]
+          notes = get(f"check-runs/{jid}/annotations", per_page=100)
+          errors = [a for a in notes if a["annotation_level"] != "notice"]
+          if (len(notes) == 100 or len(errors) != 1 or errors[0]["path"] != ".github"
+                  or errors[0]["annotation_level"] != "failure"
+                  or errors[0]["message"] != "The job was not acquired by Runner of type hosted even after multiple attempts"):
+              skip("no unambiguous hosted runner acquisition failure")
+
+          # Recheck the current head and latest attempt inside the concurrency group.
+          branch = run["head_branch"]
+          prs = get("pulls", state="open", base="main", head=repo.split("/")[0] + ":" + branch)
+          if (len(prs) != 1 or prs[0]["head"]["sha"] != sha
+                  or prs[0]["head"]["repo"]["full_name"] != repo
+                  or prs[0]["number"] != linked[0]["number"]):
+              skip("stale or ambiguous PR")
+          current = get(f"actions/workflows/{run['workflow_id']}/runs",
+                        event="pull_request", head_sha=sha, per_page=1)
+          if current["total_count"] != 1:
+              skip("missing or competing workflow run")
+          latest = current["workflow_runs"][0]
+          if (latest["id"] != rid or latest["run_attempt"] != 1
+                  or latest["status"] != "completed" or latest["conclusion"] != "failure"):
+              skip("run changed")
+          print(f"Retrying unassigned job {jid} in run {rid}")
+          subprocess.run(["gh", "api", "--method", "POST", f"repos/{repo}/actions/jobs/{jid}/rerun"], check=True)
+          PY
