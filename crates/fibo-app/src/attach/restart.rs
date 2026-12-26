@@ -20,19 +20,38 @@ pub(super) fn prepare(
     Ok((forward, relay))
 }
 
-/// The way to `host` changed under a window attached to it (「在新窗口打开」, then `fibo remote
-/// join` or 路线): its forward at `root` starts again the new way. The new one is ready to
-/// listen before the old one goes, and takes its place in one step, so the window never
-/// finds `root` unattached and starts a host of its own there; its connections reconnect.
-pub fn restart(host: &str, root: &Path) -> io::Result<()> {
-    let attempt = Attempt::default();
-    let (forward, relay) = prepare(host, root.join("workbench.sock"), &attempt)?;
-    same_machine(Host::of(root).machine(), &forward)?;
-    if let Some(old) = take_place(&forward) {
-        stop_forward(&old);
+impl Host {
+    pub fn same_forward(&self, other: &Self) -> bool {
+        matches!((&self.0, &other.0), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
     }
-    launch(&forward, root, relay)?;
-    ensure_forward(&forward, &attempt)
+
+    /// A standalone window follows a change of route or pairing for its machine.
+    pub fn restart(&mut self) -> io::Result<()> {
+        let current = self
+            .0
+            .as_ref()
+            .ok_or_else(|| io::Error::other("not attached"))?;
+        let attempt = Attempt::default();
+        let (forward, relay) = prepare(&current.spec.host, current.local.clone(), &attempt)?;
+        let root = forward
+            .local
+            .parent()
+            .ok_or_else(|| io::Error::other("no forward directory"))?;
+        self.replace_forward(&forward)?;
+        launch(&forward, root, relay)?;
+        ensure_forward(&forward, &attempt)
+    }
+
+    /// Keep the window on the same source as the registered socket, even if the new
+    /// supervisor takes longer than the initial wait to connect.
+    pub(super) fn replace_forward(&mut self, forward: &Arc<Forward>) -> io::Result<()> {
+        same_machine(self.machine(), forward)?;
+        if let Some(old) = take_place(forward) {
+            stop_forward(&old);
+        }
+        self.0 = Some(forward.clone());
+        Ok(())
+    }
 }
 
 /// The window shows one machine's work, and what it asked for may still be sent again on the

@@ -68,7 +68,12 @@ fn every_sample_reads_one_name_one_state() {
     for case in CASES {
         let s = by(case);
         let st = status::of(&w, s, at);
-        assert_eq!(st.phase(), st.phase(), "phase is a function of the status");
+        let expected = match *case {
+            "waiting" | "deferred" | "hidden" => "waiting",
+            "running" | "split" | "split-two" => "working",
+            _ => "idle",
+        };
+        assert_eq!(st.phase().key(), expected, "{case}");
         if w.needs_you(s, at) {
             assert!(
                 st.needs_you(),

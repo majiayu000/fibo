@@ -128,6 +128,12 @@ impl Pane {
                     cwd: self.cwd.clone(),
                 };
                 self.open_target(&target, event.modifiers.alt, cx);
+            } else if screen::remote_service(&link.uri, self.host().attached()) {
+                self.copy_note(
+                    link.uri.clone(),
+                    t!("已复制链接，服务在 {host} 上", host = self.host().name()),
+                    cx,
+                );
             } else {
                 cx.open_url(&link.uri);
             }

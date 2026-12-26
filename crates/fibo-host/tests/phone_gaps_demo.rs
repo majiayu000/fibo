@@ -54,7 +54,7 @@ fn phone_gaps_demo() {
         }
         fs::write(dir.join(format!("{long_id}.jsonl")), log).unwrap();
     };
-    let h = Host::start_over(long_log);
+    let h = Host::start_empty(long_log);
     let home = scratch(&h, "home");
     let repo = home.join("code/mooring");
     fs::create_dir_all(repo.join("src/app")).unwrap();
@@ -105,17 +105,8 @@ fn phone_gaps_demo() {
         })
         .unwrap();
     };
-    // What `Host::start` made holds every fake Agent below (`Host::launch`).
-    let edit = Edit::UpdateSpace(Space {
-        id: "s".into(),
-        name: "mooring".into(),
-        cwd: main.clone(),
-    });
-    h.call(Request::Edit {
-        request: None,
-        edit,
-    })
-    .unwrap();
+    // `Host::launch` places every fake Agent below in "s".
+    space("s", "mooring", &main);
     space("s-blog", "blog", &blog);
 
     // A conversation that ended, for 「接着上次的对话」.

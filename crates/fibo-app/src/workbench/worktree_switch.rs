@@ -53,8 +53,16 @@ impl Workbench {
         button
     }
 
+    // While discovery is pending or unavailable, keep a checked switch visible
+    // and let NewWorktree on the owning host create or refuse the worktree.
+    fn show_worktree_switch(&self, space: &str, cx: &Context<Self>) -> bool {
+        let dir = self.workspace.space_start_dir(space);
+        self.branch_reply(dir, false, cx)
+            .map_or(self.tasks.in_worktree, |branch| branch.name.is_some())
+    }
+
     fn worktree_wanted(&self, space: &str, cx: &Context<Self>) -> bool {
-        self.tasks.in_worktree && self.worktree_possible(space, cx)
+        self.tasks.in_worktree && self.show_worktree_switch(space, cx)
     }
 
     pub(super) fn worktree_wanted_for_task(&self, task: &str, cx: &Context<Self>) -> bool {
@@ -64,7 +72,7 @@ impl Workbench {
 
     /// The empty tab's Agent buttons and 「空终端」.
     pub(super) fn start_from_empty_tab(&mut self, agent: Option<Agent>, cx: &mut Context<Self>) {
-        let worktree = self.worktree_wanted(&self.nav.space.clone(), cx);
+        let worktree = self.worktree_wanted(&self.nav.space, cx);
         if let Some(agent) = agent {
             self.tasks.last_agent = Some(agent);
             self.tasks.chosen_agent = Some(agent);
@@ -86,7 +94,7 @@ impl Workbench {
         space: &str,
         cx: &Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        self.worktree_possible(space, cx)
+        self.show_worktree_switch(space, cx)
             .then(|| self.worktree_switch_row(format!("worktree-{space}"), cx))
     }
 
@@ -96,7 +104,7 @@ impl Workbench {
         cx: &Context<Self>,
     ) -> Option<gpui::AnyElement> {
         let space = &self.workspace.tasks.iter().find(|t| t.id == task)?.space;
-        self.worktree_possible(space, cx)
+        self.show_worktree_switch(space, cx)
             .then(|| self.worktree_switch_row(format!("worktree-task-{task}"), cx))
     }
 

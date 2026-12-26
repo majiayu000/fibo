@@ -63,7 +63,7 @@ pub(super) struct FrameFacts {
     current: FxHashMap<String, Vec<usize>>,
     /// The session each terminal ran latest, for a pane whose conversation has ended.
     latest: FxHashMap<String, usize>,
-    needs_you: Vec<usize>,
+    needs_you: Vec<(usize, Status)>,
     /// Whether one that needs you asks, or failed: the color of 下一个要你的, which the title
     /// row draws every frame.
     pub(super) needs_asking: bool,
@@ -75,9 +75,9 @@ pub(super) struct FrameFacts {
     spaces: FxHashMap<String, SpaceCounts>,
     // Indexes into agent_sessions, in the order shown under 先不管.
     quiet_sessions: FxHashMap<String, Vec<usize>>,
-    /// Sessions in Fibo's terminals that work and that wait for your check.
-    pub(super) working: usize,
-    pub(super) review: usize,
+    /// Same rows for the terminal-style count and the status popover, including
+    /// jobs that are still working without a pane.
+    working: Vec<usize>,
     /// The CLIs with a conversation going on in one of our terminals, each once.
     pub(super) running: Vec<Agent>,
 }
@@ -98,7 +98,7 @@ impl FrameFacts {
     fn work_out(w: &Workspace, inputs: Inputs) -> Self {
         let now = inputs.second;
         let mut unfinished = 0;
-        let (mut working, mut review) = (0, 0);
+        let mut working = Vec::new();
         let mut current: FxHashMap<String, Vec<usize>> = FxHashMap::default();
         let mut latest: FxHashMap<String, usize> = FxHashMap::default();
         let mut newest: FxHashMap<&str, u64> = FxHashMap::default();
@@ -128,7 +128,7 @@ impl FrameFacts {
                 }
             }
             if w.needs_you(s, now) {
-                needs_you.push(index);
+                needs_you.push((index, status::of(w, s, now)));
             }
             if fibo_core::status_group::unfinished(w, s, now) {
                 unfinished += 1;
@@ -158,12 +158,8 @@ impl FrameFacts {
                     .or_default()
                     .add(managed, status);
             }
-            if managed && let Some(status) = status {
-                match status {
-                    status if status.moving() => working += 1,
-                    Status::Review => review += 1,
-                    _ => {}
-                }
+            if managed && status.is_some_and(Status::moving) {
+                working.push(index);
             }
         }
         for rows in quiet_sessions.values_mut() {
@@ -175,17 +171,8 @@ impl FrameFacts {
                 )
             });
         }
-        let (mut needs_asking, mut needs_failed) = (false, false);
-        for s in needs_you
-            .iter()
-            .filter_map(|index| w.agent_sessions.get(*index).map(|s| &**s))
-        {
-            match fibo_core::status::of(w, s, now) {
-                Status::Waiting => needs_asking = true,
-                Status::Error => needs_failed = true,
-                _ => (),
-            }
-        }
+        let needs_asking = needs_you.iter().any(|(_, g)| *g == Status::Waiting);
+        let needs_failed = needs_you.iter().any(|(_, g)| *g == Status::Error);
         Self {
             inputs,
             current,
@@ -197,7 +184,6 @@ impl FrameFacts {
             spaces,
             quiet_sessions,
             working,
-            review,
             running,
         }
     }
@@ -260,8 +246,58 @@ impl FrameFacts {
     fn needs_you<'a>(&self, w: &'a Workspace) -> Vec<&'a AgentSession> {
         self.needs_you
             .iter()
-            .filter_map(|index| w.agent_sessions.get(*index).map(|s| &**s))
+            .map(|&(i, _)| &*w.agent_sessions[i])
             .collect()
+    }
+
+    pub(super) fn working<'a>(&self, w: &'a Workspace) -> Vec<&'a AgentSession> {
+        self.working
+            .iter()
+            .map(|&i| &*w.agent_sessions[i])
+            .collect()
+    }
+
+    /// First questions can appear on a resumed session without a workspace revision.
+    /// Replace its old glyph rather than counting the same session twice.
+    pub(super) fn glyph_counts(
+        &self,
+        w: &Workspace,
+        seen: &fibo_core::protocol::RecognitionStatus,
+    ) -> [(Status, usize); 5] {
+        let mut prompts = seen.first_asks();
+        prompts.retain(|t| status::first_ask_visible(w, t));
+        let prompted = |i: usize| {
+            let s = &w.agent_sessions[i];
+            !prompts.is_empty()
+                && s.current
+                && s.terminal.as_deref().is_some_and(|t| prompts.contains(t))
+        };
+        let mut waiting = prompts.len();
+        let (mut failed, mut review, mut paused) = (0, 0, 0);
+        for &(i, group) in &self.needs_you {
+            if prompted(i) {
+                continue;
+            }
+            match group {
+                Status::Waiting => waiting += 1,
+                Status::Error => failed += 1,
+                Status::Review => review += 1,
+                Status::Paused => paused += 1,
+                _ => (),
+            }
+        }
+        let working = if prompts.is_empty() {
+            self.working.len()
+        } else {
+            self.working.iter().filter(|&&i| !prompted(i)).count()
+        };
+        [
+            (Status::Waiting, waiting),
+            (Status::Error, failed),
+            (Status::Running, working),
+            (Status::Review, review),
+            (Status::Paused, paused),
+        ]
     }
 }
 

@@ -65,7 +65,12 @@ impl Workbench {
             .find(|s| s.id == position.session)
             .and_then(|session| {
                 let space = self.workspace.session_space(session)?;
-                let draft = reply_draft(&open.hit, open.text.as_ref()?.as_ref().ok()?, session)?;
+                let draft = reply_draft(
+                    &open.hit,
+                    open.text.as_ref()?.as_ref().ok()?,
+                    session,
+                    &self.host,
+                )?;
                 Some((session, space, draft))
             })
         else {
@@ -78,7 +83,7 @@ impl Workbench {
             cx.notify();
             return;
         }
-        if session.runtime.spec().is_none() {
+        if !self.host.has_agent(session.runtime) {
             self.error = Some(t!("未找到原会话使用的 Agent，无法开支线").into());
             cx.notify();
             return;
@@ -248,13 +253,18 @@ impl Workbench {
 }
 
 /// The quote and the cursor that names this exact record, copied to the new conversation.
-fn reply_draft(hit: &MessageMatch, text: &str, session: &AgentSession) -> Option<String> {
+fn reply_draft(
+    hit: &MessageMatch,
+    text: &str,
+    session: &AgentSession,
+    host: &crate::attach::Host,
+) -> Option<String> {
     if hit.user || hit.position.session != session.id || session.transcript.is_empty() {
         return None;
     }
     let source = format!(
         "{} · {} · {} @ {}#{}",
-        session.runtime.name(),
+        host.agent_name(session.runtime),
         session.cli_session_id,
         session.transcript,
         hit.position.offset,
@@ -317,18 +327,18 @@ mod tests {
             binding: None,
         };
         let full_reply = "First paragraph\n\nOriginal reply tail.";
-        let draft = reply_draft(&hit, full_reply, &session).unwrap();
+        let draft = reply_draft(&hit, full_reply, &session, &Default::default()).unwrap();
         assert!(draft.contains("cli-session · /projects/a/source.jsonl @ 42#2"));
         assert!(draft.ends_with(full_reply));
         assert!(!draft.contains(&hit.text));
 
         hit.user = true;
-        assert!(reply_draft(&hit, full_reply, &session).is_none());
+        assert!(reply_draft(&hit, full_reply, &session, &Default::default()).is_none());
         hit.user = false;
         session.transcript = String::new();
-        assert!(reply_draft(&hit, full_reply, &session).is_none());
+        assert!(reply_draft(&hit, full_reply, &session, &Default::default()).is_none());
         session.transcript = "/projects/a/source.jsonl".into();
         session.id = "other-session".into();
-        assert!(reply_draft(&hit, full_reply, &session).is_none());
+        assert!(reply_draft(&hit, full_reply, &session, &Default::default()).is_none());
     }
 }

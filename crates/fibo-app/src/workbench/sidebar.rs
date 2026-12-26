@@ -1,5 +1,9 @@
 //! The left column: spaces, the current space's sessions and its (folded) todos.
 use super::*;
+mod listed;
+pub(super) use listed::SidebarRows;
+#[cfg(all(test, feature = "visual-test"))]
+mod scope_tests;
 mod space_edit;
 mod space_menu;
 mod todos;
@@ -13,17 +17,104 @@ pub(super) fn closed_recently(w: &Workspace, s: &AgentSession) -> bool {
 }
 
 impl Workbench {
-    /// 鸟瞰 narrowed to the closed sessions the column counted, ready to resume.
-    pub(super) fn show_closed(&mut self, cx: &mut Context<Self>) {
-        self.show_overview(cx);
-        self.overview.closed_only = true;
-        self.overview.changed_only = false;
-        self.overview.filter_space = if self.sidebar.preset().all_spaces() {
-            self.space_filter()
-                .map(|s| SpaceFilter::local(s.to_owned()))
+    /// A remote overflow belongs to that host's overview, including its space filter.
+    pub(super) fn remote_overview_link(
+        &self,
+        host: &str,
+        count: usize,
+        closed: bool,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let owner = self.sidebar_source(Some(host), cx);
+        let instance = owner
+            .and_then(|w| w.store.workspace_instance())
+            .map(str::to_owned);
+        let space = self
+            .machine_index(host)
+            .and_then(|index| self.machine_space_of(index))
+            .map(|space| space.id);
+        let label = if closed {
+            t!("还有 {count} 个已关闭 · 在鸟瞰里找", count)
         } else {
-            Some(SpaceFilter::local(self.nav.space.clone()))
+            t!("另有 {more} 个 · 鸟瞰全部", more = count)
         };
+        let name = super::sidebar_machines::machine_label(host);
+        let host = host.to_owned();
+        button(
+            gpui::SharedString::from(format!("more-{host}-{closed}")),
+            format!("{name} · {label}"),
+        )
+        .border_0()
+        .justify_start()
+        .text_size(px(T::META))
+        .text_color(T::color(T::muted()))
+        .when_some(instance, |d, instance| {
+            d.on_click(cx.listener(move |this, _, window, cx| {
+                if this.remote_overflow(&host, &instance, space.clone(), closed, cx) {
+                    this.show_sidebar_owner(Some(&host), window, cx);
+                }
+            }))
+        })
+        .into_any_element()
+    }
+    fn remote_overflow(
+        &mut self,
+        host: &str,
+        instance: &str,
+        space: Option<String>,
+        closed: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.on_sidebar_owner(Some(host), cx, |w, cx| {
+            if w.store.workspace_instance() != Some(instance) {
+                return false;
+            }
+            w.sidebar_overview(space, closed, cx);
+            true
+        }) == Some(true)
+    }
+    /// A sidebar overflow opens its own list, not the board's last search.
+    fn sidebar_overview(&mut self, space: Option<String>, closed: bool, cx: &mut Context<Self>) {
+        self.show_overview(cx);
+        self.overview.closed_only = closed;
+        self.overview.changed_only = false;
+        self.overview.show_closed = false;
+        self.overview.show_hidden = false;
+        self.overview.agent = None;
+        self.overview.filter_space = space.map(SpaceFilter::local);
+    }
+    fn local_list_space(&self) -> Option<&str> {
+        if self.sidebar.preset().all_spaces() {
+            self.space_filter()
+        } else {
+            Some(&self.nav.space)
+        }
+    }
+    fn local_overflow(&mut self, closed: bool, cx: &mut Context<Self>) {
+        self.sidebar_overview(self.local_list_space().map(str::to_owned), closed, cx);
+    }
+    pub(super) fn show_closed(
+        &mut self,
+        host: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(host) = host else {
+            self.local_overflow(true, cx);
+            return;
+        };
+        let space = self
+            .machine_index(host)
+            .and_then(|i| self.machine_space_of(i))
+            .map(|s| s.id);
+        if self
+            .on_sidebar_owner(Some(host), cx, |owner, cx| {
+                owner.sidebar_overview(space, true, cx)
+            })
+            .is_some()
+        {
+            self.show_sidebar_owner(Some(host), window, cx);
+        }
     }
     /// The space 会话优先 is narrowed to, while that space still exists.
     pub(super) fn space_filter(&self) -> Option<&str> {
@@ -70,7 +161,10 @@ impl Workbench {
     }
     /// A space's two colors on a round dot, as the 鸟瞰 board shows spaces.
     pub(super) fn space_dot(&self, id: &str, size: f32) -> gpui::Div {
-        let [from, to] = T::space_tile(self.space_mesh(id));
+        Self::space_dot_at(self.space_mesh(id), size)
+    }
+    fn space_dot_at(mesh: usize, size: f32) -> gpui::Div {
+        let [from, to] = T::space_tile(mesh);
         div()
             .size(px(size))
             .flex_shrink_0()
@@ -81,8 +175,22 @@ impl Workbench {
                 gpui::linear_color_stop(T::color(to), 1.),
             ))
     }
-    /// A session row's space: its dot and name, quiet, at the row's end.
-    pub(super) fn space_tag(&self, id: &str, name: &str) -> gpui::Div {
+    /// The row's name and color come from the same space as its chip. A
+    /// filtered list already names that space above the rows.
+    pub(super) fn row_space_tag<'a>(
+        &'a self,
+        there: Option<&'a super::sidebar_machines::MachineRow>,
+        id: &str,
+    ) -> Option<(&'a str, usize)> {
+        let owner = match there {
+            Some(r) if self.sidebar.filtered_space(Some(&r.host)) != Some(id) => r.from,
+            None if self.space_filter().is_none() => self,
+            _ => return None,
+        };
+        let space = owner.workspace.spaces.iter().find(|s| s.id == id)?;
+        Some((&space.name, owner.space_mesh(id)))
+    }
+    pub(super) fn space_tag(mesh: usize, name: &str) -> gpui::Div {
         use crate::ui::theme::Flat as F;
         div()
             .flex_shrink_0()
@@ -90,7 +198,7 @@ impl Workbench {
             .flex()
             .items_center()
             .gap(px(F::CHIP_GAP))
-            .child(self.space_dot(id, F::TAG_DOT))
+            .child(Self::space_dot_at(mesh, F::TAG_DOT))
             .child(
                 div()
                     .min_w_0()

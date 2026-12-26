@@ -34,6 +34,9 @@ pub struct Other {
     /// Counted in 要你处理, as the desktop counts it.
     #[serde(default)]
     pub needs_you: bool,
+    /// The current turn came back from snooze, as on a terminal card.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reminder_due: bool,
     /// What it asks, what it does, or how it ended and what it stopped on, in the host's words.
     #[serde(default)]
     pub detail: String,

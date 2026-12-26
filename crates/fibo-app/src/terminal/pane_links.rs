@@ -163,6 +163,9 @@ impl Pane {
                     })
                 }
                 Some(_) => super::super::open_path::hint(&super::super::open_path::Plan::OpenFile),
+                None if screen::remote_service(&link.uri, self.elsewhere()) => {
+                    t!("服务在 {host} 上，点击复制链接", host = self.host().name())
+                }
                 None => t!("⌘ 点击在浏览器打开").into(),
             };
             return Some(format!("{} · {}", crate::ui::words::local(&hint), link.uri));
@@ -263,7 +266,12 @@ impl Pane {
         }
     }
     /// Copies `text` and says so in the corner.
-    pub fn copy_note(&mut self, text: String, note: &'static str, cx: &mut Context<Self>) {
+    pub fn copy_note(
+        &mut self,
+        text: String,
+        note: impl Into<gpui::SharedString>,
+        cx: &mut Context<Self>,
+    ) {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         self.show_toast(note, cx);
     }

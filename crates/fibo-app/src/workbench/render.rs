@@ -49,9 +49,12 @@ impl Render for Workbench {
             && self.tasks.form.is_none()
             && self.nav.task_detail.is_none()
             && self.layout.panes.is_empty();
-        // A navigation or pane sync can still request focus after the user started typing.
+        // A navigation or pane sync can still request focus under a window
+        // layer, including when a different workbench draws the panes.
         if self.nav.pending_focus
-            && (self.layout.worktree_form.is_some() || self.space_input_focused(window, cx))
+            && (self.layout.worktree_form.is_some()
+                || self.window_owner(window, cx).peek.is_some()
+                || self.space_input_focused(window, cx))
         {
             self.nav.pending_focus = false;
         }
@@ -90,7 +93,7 @@ impl Render for Workbench {
                 .and_then(|id| self.layout.panes.get(id))
             {
                 window.focus(&pane.focus_handle(cx), cx);
-            } else if empty_workspace && self.peek.is_none() && !self.search.is_open() {
+            } else if empty_workspace && !self.search.is_open() {
                 // The board's handle now puts the keyboard on the empty workbench.
                 window.focus(&self.overview.focus, cx);
             }

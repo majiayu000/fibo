@@ -21,7 +21,7 @@ impl Workbench {
         let h = card.here();
         let save = session.clone();
         let (group, _) = session_status(&self.workspace, &self.attention.unseen, session);
-        let mut meta = vec![session.runtime.executable().to_owned()];
+        let mut meta = vec![self.host.agent_executable(session.runtime)];
         if card.turn_started > 0 && card.updated > card.clock_from() {
             meta.push(t!(
                 "本轮 {v1}",
@@ -286,7 +286,6 @@ impl Workbench {
             ));
         }
         let resume = session.clone();
-        let command = self.workspace.resume_command(session);
         // Two decisions stay in sight: go back to it, and settle it. The rest waits in 更多.
         // On its own live pane there is nothing to go back to: you type in the terminal,
         // and settling it is the card's one solid button.
@@ -354,6 +353,12 @@ impl Workbench {
                     .child(name)
             };
             let fold = |this: &mut Self| this.overview.here_more = None;
+            let copy = session.clone();
+            let command = if self.host.attached() {
+                self.host.agent_executable(session.runtime)
+            } else {
+                self.workspace.resume_command(session)
+            };
             let hint: String = command.chars().take(T::HERE_COMMAND_CHARS).collect();
             let mut menu = div()
                 .id("here-menu")
@@ -388,13 +393,16 @@ impl Workbench {
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             fold(this);
-                            this.copy_text("here-copy", command.clone(), cx);
+                            this.copy_resume("here-copy", &copy, cx);
                         })),
                 )
                 .child(item("save-here-task", t!("存为待办")).on_click(cx.listener(
                     move |this, _, _, cx| {
                         fold(this);
-                        this.save_session_task(&save, cx)
+                        if let Err(reason) = this.save_session_task(&save, cx) {
+                            this.error = Some(reason.into());
+                            cx.notify();
+                        }
                     },
                 )));
             let sid = session.id.clone();

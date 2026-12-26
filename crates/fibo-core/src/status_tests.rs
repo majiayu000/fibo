@@ -263,6 +263,79 @@ fn a_pane_offers_complete_unless_its_agent_works_asks_or_it_is_settled() {
 }
 
 #[test]
+fn a_todo_receipt_closes_only_its_original_idle_run_while_still_linked() {
+    use crate::model::{Edit, OutcomeVersions};
+    use std::sync::Arc;
+
+    let mut w = crate::sample::every_state();
+    w.outcome_versions = OutcomeVersions::begin("host".into());
+    Arc::make_mut(w.content.get_mut("tasked").unwrap()).turn_key = "seen".into();
+    let set = |outcome| Edit::SetTaskOutcome {
+        id: "task".into(),
+        outcome,
+        seen: None,
+    };
+    w.edit(set(Outcome::Completed)).unwrap();
+    let close = Edit::CloseTaskPane {
+        task: "task".into(),
+        task_version: w.task_outcome_version("task").unwrap(),
+        run: w.agent_run("pty-tasked").unwrap(),
+        turn: "seen".into(),
+        failed_at: None,
+        version: w.session_outcome_version("tasked").unwrap(),
+        input: 0,
+    };
+    let keep = |change: fn(&mut Workspace)| {
+        let mut facts = w.clone();
+        change(&mut facts);
+        let mut next = facts.clone();
+        assert!(
+            next.edit_with_snapshot(close.clone(), Some(&facts))
+                .is_err()
+        );
+        assert!(next.terminal_tab("pty-tasked").is_some());
+    };
+    keep(|w| {
+        w.edit(Edit::SetOutcome {
+            id: "tasked".into(),
+            seen: None,
+            outcome: Outcome::Completed,
+        })
+        .unwrap();
+    });
+    keep(|w| w.agent_runs.get_mut("tasked").unwrap().token = "new".into());
+    keep(|w| w.agent_runs.get_mut("tasked").unwrap().input = Some(1));
+    keep(|w| w.agent_runs.get_mut("tasked").unwrap().input = None);
+    keep(|w| Arc::make_mut(w.content.get_mut("tasked").unwrap()).turn_key = "next".into());
+    keep(|w| Arc::make_mut(w.content.get_mut("tasked").unwrap()).live_pending = true);
+    keep(|w| Arc::make_mut(w.content.get_mut("tasked").unwrap()).turn = Turn::Running);
+    keep(|w| Arc::make_mut(w.content.get_mut("tasked").unwrap()).turn = Turn::Error);
+    keep(|w| {
+        w.edit(Edit::AssignTask {
+            id: "tasked".into(),
+            task: None,
+        })
+        .unwrap();
+    });
+    let mut changed = w.clone();
+    changed.edit(set(Outcome::Open)).unwrap();
+    changed.edit(set(Outcome::Completed)).unwrap();
+    assert!(
+        w.clone()
+            .edit_with_snapshot(close.clone(), Some(&changed))
+            .is_err()
+    );
+    let facts = w.clone();
+    w.edit_with_snapshot(close, Some(&facts)).unwrap();
+    assert!(w.terminal_tab("pty-tasked").is_none());
+    assert_eq!(w.task_outcomes["task"], Outcome::Completed);
+    assert_eq!(
+        w.current_agent("pty-tasked").unwrap().outcome,
+        Outcome::Open
+    );
+}
+
+#[test]
 fn marking_a_failed_turn_closes_only_its_own_idle_pane() {
     use crate::model::{Edit, OutcomeVersions};
     use std::sync::Arc;

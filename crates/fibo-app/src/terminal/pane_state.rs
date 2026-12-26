@@ -82,6 +82,8 @@ pub(super) enum Stage {
 pub(super) struct Handoff {
     /// The CLI being started; `None` for one started by hand, which any input box fits.
     pub(super) agent: Option<fibo_core::agent::Agent>,
+    /// Remote commands and their input must stay on this one connection owner.
+    pub(super) owner: Option<(String, u64)>,
     pub(super) command: Option<String>,
     pub(super) text: Option<String>,
     pub(super) stage: Stage,

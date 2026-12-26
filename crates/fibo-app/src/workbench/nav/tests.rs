@@ -133,7 +133,11 @@ fn retiring_the_workbench_under_a_peek_preserves_the_peeks_route() {
     let mut origin = spot("a", "t1");
     origin.host = Some("underneath".into());
     origin.hosted = Some(HostedSpot::History("original-underlying-history".into()));
-    origin.peek = Some(("peek-owner".into(), "remote:peek-owner:t1".into()));
+    origin.peek = Some(PeekSpot {
+        host: Some("peek-owner".into()),
+        terminal: "remote:peek-owner:t1".into(),
+        session: "original".into(),
+    });
     let after = spot("b", "t2");
     let mut trail = Trail::default();
 
@@ -151,7 +155,7 @@ fn retiring_the_workbench_under_a_peek_preserves_the_peeks_route() {
 
 #[cfg(feature = "visual-test")]
 mod routes {
-    use super::spot;
+    use super::{PeekSpot, spot};
     use crate::machines::{Link, Remote, Spec};
     use crate::workbench::tests::bench;
     use crate::workbench::*;
@@ -215,6 +219,9 @@ mod routes {
         local.update_in(cx, |w, window, cx| {
             w.machines.push(alias("far"));
             w.hosts.views.push(("far".into(), remote));
+            w.refresh_remote_waiting();
+            w.sidebar.preset = "machine-rail".into();
+            w.set_machine_scope(Some("far".into()));
             w.draw_host("far".into(), cx);
             assert_eq!(w.needs_you().len(), 1);
             assert_eq!(status_of(&w.workspace, w.needs_you()[0]), Status::Waiting);
@@ -230,12 +237,46 @@ mod routes {
             );
             assert_eq!(w.here_key(cx).as_deref(), Some("fork"));
             assert!(w.nav.pending_focus);
+            assert_eq!(w.machine_scope(), None);
             w.go_back(window, cx);
+            assert_eq!(w.machine_scope(), Some(0));
             assert_eq!(w.hosts.showing.as_deref(), Some("far"));
             assert_eq!(
                 w.here_key(cx).as_deref(),
                 Some("remote:same-machine:shared")
             );
+        });
+    }
+
+    #[gpui::test]
+    fn back_restores_preview_on_a_remote_machine_over_the_original_local_tab(
+        cx: &mut TestAppContext,
+    ) {
+        let cx = cx.add_empty_window();
+        let local = bench(cx, "here", fibo_core::sample::every_state());
+        let relay = bench(cx, "same-instance", Workspace::default());
+        local.update_in(cx, |w, window, cx| {
+            cx.set_global(crate::ui::peek::PeekChoice(true));
+            w.store.begin_busy(None);
+            w.nav.space = "space".into();
+            w.nav.tab = Some("tab-running".into());
+            w.nav.focused = Some("pty-running".into());
+            w.machines.push(alias("relay"));
+            w.hosts.views.push(("relay".into(), relay));
+            w.refresh_remote_waiting();
+            w.sidebar.preset = "machine-rail".into();
+            let key = "remote:same-machine:shared";
+            let (index, row) = w.remote_row_with_key("relay", key).unwrap();
+            w.open_remote_peek(index, row.card, &row.host_name, window, cx);
+            assert_eq!(w.here_key(cx).as_deref(), Some(key));
+            w.open_notice("error", window, cx);
+            assert_eq!(w.here_key(cx).as_deref(), Some("error"));
+            w.go_back(window, cx);
+            assert_eq!(w.machine_scope(), Some(index));
+            assert_eq!(w.here_key(cx).as_deref(), Some(key));
+            assert_eq!(w.nav.tab.as_deref(), Some("tab-running"));
+            w.dismiss_peek(cx);
+            assert_eq!(w.here_key(cx).as_deref(), Some("running"));
         });
     }
 
@@ -251,7 +292,11 @@ mod routes {
             w.refresh_remote_waiting();
             assert_eq!(w.hosts.remote_waiting.owner_for(1), 0);
             let mut start = spot("local", "t");
-            start.peek = Some(("relay".into(), "remote:same-machine:shared".into()));
+            start.peek = Some(PeekSpot {
+                host: Some("relay".into()),
+                terminal: "remote:same-machine:shared".into(),
+                session: "fork".into(),
+            });
             w.nav.trail.jump(start, None, "fork");
             w.go_back(window, cx);
             assert_eq!(w.hosts.showing.as_deref(), Some("relay"));
@@ -298,11 +343,17 @@ mod routes {
         local.update_in(cx, |w, window, cx| {
             w.machines.push(alias("relay"));
             w.hosts.views.push(("relay".into(), far));
+            w.refresh_remote_waiting();
+            w.sidebar.preset = "machine-rail".into();
+            w.set_machine_scope(Some("relay".into()));
             w.draw_host("relay".into(), cx);
             w.open_notice("fork", window, cx);
+            assert_eq!(w.machine_scope(), None);
+            assert!(!w.local_hidden());
             assert!(w.board_in_front());
             assert_eq!(w.here_key(cx).as_deref(), Some("fork"));
             w.go_back(window, cx);
+            assert_eq!(w.machine_scope(), Some(0));
             assert_eq!(w.hosts.showing.as_deref(), Some("relay"));
             assert_eq!(
                 w.here_key(cx).as_deref(),
@@ -321,6 +372,7 @@ mod routes {
             w.machines.push(alias("relay"));
             w.hosts.views.push(("relay".into(), far));
             w.refresh_remote_waiting();
+            w.sidebar.preset = "machine-rail".into();
             w.nav.focused = Some("covered".into());
             w.enter_card(&w.workspace.agent_sessions[0].clone(), window, cx);
             assert_eq!(w.visual_lit_rows(cx), ["fork"]);
@@ -331,7 +383,9 @@ mod routes {
                 Some(board::remote::remote_session_id(0, "fork"))
             );
             assert_eq!(w.visual_lit_rows(cx), ["remote:same-machine:fork"]);
+            assert_eq!(w.machine_scope(), Some(0));
             w.go_back(window, cx);
+            assert_eq!(w.machine_scope(), None);
             assert!(w.board_in_front());
             assert_eq!(w.here_key(cx).as_deref(), Some("fork"));
         });
@@ -624,4 +678,26 @@ mod routes {
             assert!(w.overview.here.is_none());
         });
     }
+
+    fn audit_active() -> Workspace {
+        let mut w = crate::workbench::tests::fixture();
+        let s = &mut w.agent_sessions[0];
+        s.current = true;
+        s.terminal = Some("t0".into());
+        s.outcome = Outcome::Open;
+        w.content.insert(
+            s.id.clone(),
+            Content {
+                interactive: true,
+                turn: Turn::Completed,
+                updated: now(),
+                ..Default::default()
+            }
+            .into(),
+        );
+        w
+    }
+
+    mod navigation_tests;
+    mod sidebar_tests;
 }

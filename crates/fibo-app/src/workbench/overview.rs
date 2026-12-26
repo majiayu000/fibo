@@ -77,7 +77,7 @@ pub(super) struct OverviewState {
     pub(super) spots: super::board_drawer::BoardSpots,
     pub(super) toast: Option<super::board_drawer::Toast>,
     pub(super) toast_seq: u64,
-    pub(super) card_menu: Option<ShownSession>,
+    pub(super) card_menu: Option<std::rc::Rc<sessions::CardMenu>>,
     /// Opened by coming back after a while, not by the user: titled 「欢迎回来」.
     pub(super) welcome: bool,
     /// Holds keyboard focus while the overview shows, so Esc returns to the panes.
@@ -161,8 +161,9 @@ impl Workbench {
     }
     /// Back to the tab that was in view, its focused pane taking the keyboard again.
     pub(super) fn leave_overview(&mut self, cx: &mut Context<Self>) {
-        if self.hosts.embedded && self.overview.show_closed {
+        if self.hosts.embedded && (self.overview.show_closed || self.nav.drawer_over_board) {
             self.overview.show_closed = false;
+            self.overview.drawer = None;
             self.overview.here = None;
             self.go(Navigate::BackToBoard, cx);
             return;
@@ -445,7 +446,7 @@ impl Workbench {
                         .child(label(format!(
                             "{} · {} · {} · {}",
                             self.session_hidden(s).unwrap_or(""),
-                            s.runtime.executable(),
+                            self.host.agent_executable(s.runtime),
                             s.cli_session_id,
                             s.cwd
                         )))

@@ -57,6 +57,10 @@ export function statusColor(c: Shown, t: Theme): string {
 export function rank(c: Card): number {
   const k = statusKey(c);
   if (k === 'approval') return 0;
+  // A first prompt can precede a session. Otherwise a host-excluded wait stays
+  // reachable in the ordinary list, without pinning it or announcing it as urgent.
+  if (c.trust || c.update || c.hooks) return 1;
+  if (c.needs_you === false && (k === 'waiting' || k === 'error' || k === 'review')) return 5;
   if (k === 'waiting') return 1;
   if (k === 'error' || c.launch?.state === 'failed' || c.launch?.state === 'late') return 2;
   if (k === 'running' || k === 'background') return 3;

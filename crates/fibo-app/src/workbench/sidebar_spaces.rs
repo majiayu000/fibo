@@ -83,7 +83,13 @@ impl Workbench {
     pub(super) fn first_agent(&self) -> Agent {
         self.tasks
             .last_agent
-            .unwrap_or(self.workspace.settings.default_agent)
+            .filter(|a| self.host.has_agent(*a))
+            .or_else(|| {
+                let agent = self.workspace.settings.default_agent;
+                self.host.has_agent(agent).then_some(agent)
+            })
+            .or_else(|| self.host.agents().into_iter().next())
+            .unwrap_or_default()
     }
     pub(super) fn space_theme_key(&self, id: &str) -> String {
         SpaceFilter {
@@ -175,7 +181,12 @@ impl Workbench {
     /// The dense presets' top line: the space shown, `▾` opening the space menu (switch,
     /// add, rename, folder, remove), a badge when another space needs you, and the
     /// space's todos as a small `待办 3` that unfolds them below.
-    pub(super) fn space_line(&self, all_spaces: bool, cx: &Context<Self>) -> gpui::Div {
+    pub(super) fn space_line(
+        &self,
+        all_spaces: bool,
+        todos: usize,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
         let shown = if self.board_in_front() {
             self.overview.local_space().map(str::to_owned)
         } else {
@@ -190,7 +201,7 @@ impl Workbench {
             .gap(px(T::S4))
             .pb(px(T::S4))
             .font_family(T::UI_FONT);
-        if let Some((_, field, _)) = self
+        if let Some((_, field, ..)) = self
             .layout
             .renaming_space
             .as_ref()
@@ -219,7 +230,6 @@ impl Workbench {
             .map(|c| c.waiting + c.errors)
             .sum::<usize>();
         let name = space.map_or_else(|| t!("全部空间").to_owned(), |s| s.name.clone());
-        let todos = self.space_todos().0.len();
         let open = self.tasks.todos_open;
         line.when(!all_spaces, |line| {
             line.child(
@@ -356,8 +366,28 @@ impl Workbench {
             cx.notify();
         }
     }
+    /// A click delivered after a switch or reconnect belongs to the old button.
+    pub(super) fn open_empty_space(
+        &mut self,
+        target: &SpaceFilter,
+        instance: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sidebar.space_filter.as_ref() == Some(target)
+            && self
+                .sidebar_source(target.host.as_deref(), cx)
+                .and_then(|w| w.store.workspace_instance())
+                == Some(instance)
+        {
+            self.open_space_shell(target.host.as_deref(), Some(&target.id), cx);
+        }
+    }
     pub(super) fn empty_space(&self, target: SpaceFilter, cx: &Context<Self>) -> gpui::Div {
         use crate::ui::theme::Flat as F;
+        let instance = self
+            .sidebar_source(target.host.as_deref(), cx)
+            .and_then(|w| w.store.workspace_instance())
+            .map(str::to_owned);
         div()
             .mx(px(F::EDGE))
             .mt(px(T::S4))
@@ -370,40 +400,37 @@ impl Workbench {
             .text_size(px(F::TAG))
             .text_color(T::color(F::third()))
             .child(t!("这个空间还没有会话。"))
-            .when(
-                self.sidebar_source(target.host.as_deref(), cx).is_some(),
-                |d| {
-                    d.child(
-                        div()
-                            .id(gpui::SharedString::from(format!(
-                                "space-open-{}",
-                                target.key()
-                            )))
-                            .role(gpui::accesskit::Role::Button)
-                            .h(px(F::CHIP))
-                            .px(px(T::S8))
-                            .flex()
-                            .items_center()
-                            .rounded(px(T::CONTROL_RADIUS))
-                            .border(px(T::BORDER_WIDTH))
-                            .border_color(T::color(F::chip_line()))
-                            .text_color(T::color(F::second()))
-                            .cursor_pointer()
-                            .hover(|s| s.border_color(T::color(F::chip_on_line())))
-                            .child(t!("在这里开一个终端"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_space_shell(target.host.as_deref(), Some(&target.id), cx);
-                            })),
-                    )
-                },
-            )
+            .when_some(instance, |d, instance| {
+                d.child(
+                    div()
+                        .id(gpui::SharedString::from(format!(
+                            "space-open-{}",
+                            target.key()
+                        )))
+                        .role(gpui::accesskit::Role::Button)
+                        .h(px(F::CHIP))
+                        .px(px(T::S8))
+                        .flex()
+                        .items_center()
+                        .rounded(px(T::CONTROL_RADIUS))
+                        .border(px(T::BORDER_WIDTH))
+                        .border_color(T::color(F::chip_line()))
+                        .text_color(T::color(F::second()))
+                        .cursor_pointer()
+                        .hover(|s| s.border_color(T::color(F::chip_on_line())))
+                        .child(t!("在这里开一个终端"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_empty_space(&target, &instance, cx);
+                        })),
+                )
+            })
     }
     pub(super) fn space_name_editor(
         &self,
         owner: &Self,
         target: &SpaceFilter,
     ) -> Option<gpui::Div> {
-        let (_, field, _) = self
+        let (_, field, ..) = self
             .layout
             .renaming_space
             .as_ref()

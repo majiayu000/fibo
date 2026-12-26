@@ -2,14 +2,26 @@
 use super::*;
 use fibo_remote::protocol::Card;
 
-/// Break equal start times by stable card ID, even if the workspace changes order. The
-/// first of each is 要你处理's tier (`needs_order`), as the sidebar and ⌘J have it.
-pub(super) fn order_indexed(column: Column, keyed: &mut [(usize, u64, String, Option<usize>)]) {
+/// Tie-break on the conversation, never its terminal or the route used to open it.
+/// The last field carries the board id and workspace hint through the sort.
+pub(super) fn order_indexed<T>(column: Column, keyed: &mut [(usize, u64, &str, T)]) {
     match column {
-        Column::Needs => keyed.sort_by_key(|(tier, at, ..)| (*tier, *at)),
-        Column::Running => keyed.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.2.cmp(&b.2))),
-        _ => keyed.sort_by_key(|(_, at, ..)| std::cmp::Reverse(*at)),
+        Column::Needs => keyed.sort_by_key(|&(tier, at, session, _)| (tier, at, session)),
+        _ => keyed.sort_by_key(|&(_, at, session, _)| (std::cmp::Reverse(at), session)),
     }
+}
+
+pub(super) fn terminal_order(card: &Card, column: Column) -> (usize, u64, &str) {
+    let at = if column == Column::Running {
+        card.running_since
+    } else {
+        card.updated
+    };
+    (
+        card_tier(card),
+        at.unwrap_or(0),
+        card.session.as_deref().unwrap_or(&card.id),
+    )
 }
 
 /// Where another machine's terminal stands in 要你处理. An older host may name no state

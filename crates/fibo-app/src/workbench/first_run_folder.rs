@@ -59,13 +59,16 @@ impl Workbench {
     /// A folder the user picked for `space` (the recent list or the Finder): during the
     /// welcome page it replaces the offer, so a start before the host's reply neither pins
     /// the offer over it nor opens in the old folder.
-    pub(super) fn space_dir_chosen(&mut self, space: &str, cwd: &str) {
+    pub(super) fn space_dir_chosen(&mut self, space: &str, seen: &str, cwd: &str) {
         if !self.first_run.on {
             return;
         }
-        self.first_run.chosen = true;
-        self.first_run.repo = None;
-        if let Some(own) = (self.workspace.spaces.iter_mut()).find(|s| s.id == space) {
+        // A newer folder already shown must also survive the optimistic launch preview.
+        if let Some(own) =
+            (self.workspace.spaces.iter_mut()).find(|s| s.id == space && s.cwd == seen)
+        {
+            self.first_run.chosen = true;
+            self.first_run.repo = None;
             own.cwd = cwd.to_owned();
         }
     }
@@ -79,11 +82,17 @@ impl Workbench {
         let Some(space) = self.first_run_space().cloned() else {
             return;
         };
-        let space = Space { cwd: repo, ..space };
         if let Some(own) = (self.workspace.spaces.iter_mut()).find(|s| s.id == space.id) {
-            own.cwd = space.cwd.clone();
+            own.cwd = repo.clone();
         }
-        self.edit(Edit::UpdateSpace(space), cx);
+        self.edit(
+            Edit::SetSpaceDir {
+                id: space.id,
+                seen: space.cwd,
+                cwd: repo,
+            },
+            cx,
+        );
     }
     /// 「启动一个 Agent」 with where it opens and 「选择项目文件夹…」, then the recent folders
     /// when that is open.

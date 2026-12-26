@@ -61,6 +61,10 @@ pub struct Workspace {
     /// None: a host that does none of it, whose windows do not offer it.
     #[serde(default, deserialize_with = "scheduled::read_schedule")]
     pub scheduled: Option<Schedule>,
+    /// Due day -> Unix time of 9:00 on the host that will open the session.
+    /// Only in client snapshots. The stored task log keeps the calendar day alone.
+    #[serde(default)]
+    pub due_start_times: std::collections::BTreeMap<String, u64>,
     /// A manually linked branch session ID and its parent session ID.
     #[serde(default)]
     pub review_branches: std::collections::BTreeMap<String, String>,
@@ -678,7 +682,7 @@ pub use content_map::ContentMap;
 pub use history::History;
 pub use outcome_versions::OutcomeVersions;
 mod edit;
-pub use edit::{AgentRun, Edit, RunStamp, SeenSession, Setting};
+pub use edit::{AgentRun, Edit, RunStamp, SeenSession, Setting, SpaceRemoval};
 mod pins;
 mod scheduled;
 pub use scheduled::{Dropped, Hold, Schedule, Scheduled, Step, Work};

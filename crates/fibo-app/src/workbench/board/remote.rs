@@ -75,13 +75,28 @@ impl RemoteCard {
         }
     }
 
-    fn agent(&self) -> Option<Agent> {
+    fn agent(&self, owner: Option<&Workbench>) -> Option<Agent> {
         match &self.target {
             Target::Terminal(card) => {
                 let key = card.agent.as_deref()?;
-                Agent::all()
-                    .into_iter()
-                    .find(|a| a.key().eq_ignore_ascii_case(key))
+                // The wire key is lowercased. Keep the exact identity of a remote
+                // adapter even if this Mac has no declaration for it.
+                if let Some(s) = owner.and_then(|w| w.current_agent(&card.id))
+                    && card.session.as_deref() == Some(s.id.as_str())
+                    && s.runtime.key().eq_ignore_ascii_case(key)
+                {
+                    return Some(s.runtime);
+                }
+                Some(
+                    owner
+                        .and_then(|w| {
+                            w.host
+                                .agents()
+                                .into_iter()
+                                .find(|a| a.key().eq_ignore_ascii_case(key))
+                        })
+                        .unwrap_or_else(|| Agent::from_key(key)),
+                )
             }
             Target::Session(session) => Some(session.agent),
         }
@@ -179,10 +194,7 @@ pub(in crate::workbench) fn board_history(
         .collect();
     w.agent_sessions
         .iter()
-        .filter(|s| {
-            !live.contains(s.id.as_str())
-                && super::super::sessions::session_hidden_in(w, s).is_none()
-        })
+        .filter(|s| !live.contains(s.id.as_str()))
         .filter_map(|s| {
             let column = column_of(w, s, now).filter(|c| *c != Column::Stale)?;
             Some(BoardSession {
@@ -239,11 +251,12 @@ impl Workbench {
         }
         let mut out = Vec::new();
         for (index, space) in self.board_machines() {
-            let owner = self.machine_view(index);
+            let view = self.machine_view(index);
+            let owner = view.as_ref().map(|v| v.read(cx));
             let changed = o.changed_only.then(|| {
                 let mut ids = FxHashSet::default();
-                if let Some(owner) = &owner {
-                    let w = &owner.read(cx).workspace;
+                if let Some(owner) = owner {
+                    let w = &owner.workspace;
                     for s in &w.agent_sessions {
                         if changed_since(w, s, o.since) {
                             ids.insert(s.id.as_str());
@@ -259,9 +272,9 @@ impl Workbench {
                 {
                     continue;
                 }
-                let agent = r.agent();
+                let agent = r.agent(owner);
                 if r.online
-                    && r.column != Column::Done
+                    && r.column.unfinished()
                     && let Some(a) = agent
                 {
                     count(a);
@@ -336,40 +349,32 @@ impl Workbench {
     ) -> (Vec<String>, Vec<Option<usize>>, usize) {
         let mut active = local.len();
         let needs_col = column == Column::Needs;
-        let mut keyed: Vec<(usize, u64, String, Option<usize>)> = Vec::with_capacity(local.len());
+        let mut keyed = Vec::with_capacity(local.len());
         for &(ws_idx, s) in local {
             let tier = if needs_col {
-                needs_order(status_of(&self.workspace, s))
+                needs_order(self.jump_status(s))
             } else {
                 0
             };
             keyed.push((
                 tier,
                 board_time(&self.workspace, s, column),
-                s.id.clone(),
-                Some(ws_idx),
+                s.id.as_str(),
+                (s.id.clone(), Some(ws_idx)),
             ));
         }
         for r in remote.iter().filter(|r| r.column == column) {
             active += usize::from(r.online);
-            let (tier, at) = match &r.target {
-                Target::Terminal(card) => (
-                    card_tier(card),
-                    if column == Column::Running {
-                        card.running_since
-                    } else {
-                        card.updated
-                    }
-                    .unwrap_or(0),
-                ),
-                Target::Session(s) => (needs_order(s.status), s.at),
+            let (tier, at, session) = match &r.target {
+                Target::Terminal(card) => order::terminal_order(card, column),
+                Target::Session(s) => (needs_order(s.status), s.at, s.id.as_str()),
             };
-            keyed.push((tier, at, r.board_id(), None));
+            keyed.push((tier, at, session, (r.board_id(), None)));
         }
         order_indexed(column, &mut keyed);
         let mut ids = Vec::with_capacity(keyed.len());
         let mut indices = Vec::with_capacity(keyed.len());
-        for (_, _, id, idx) in keyed {
+        for (_, _, _, (id, idx)) in keyed {
             ids.push(id);
             indices.push(idx);
         }
@@ -426,7 +431,10 @@ impl Workbench {
             ),
         };
         let id = r.board_id();
-        let agent = r.agent();
+        let owner = self.machine_view(r.index);
+        let view = owner.as_ref().map(|v| v.read(cx));
+        let host = view.map(|v| &v.host);
+        let agent = r.agent(view);
         let index = r.index;
         let open = r.target.clone();
         let route = std::sync::Arc::downgrade(&self.machines[index].view);
@@ -490,7 +498,16 @@ impl Workbench {
                     }
                 }
             }));
+        let (mut more, mut menu) = (None, None);
         if let Some(dragged) = self.drag_remote_card(&r, title.clone(), cx) {
+            if let Some(target) = dragged.session_target()
+                && target.menu_owner(self, cx).is_some()
+            {
+                let group = gpui::SharedString::from(format!("board-card-{id}"));
+                frame = frame.group(group.clone());
+                more = Some(self.board_more(&id, group, Some((target, r.column)), cx));
+                menu = self.board_menu(&id, Some(target), cx);
+            }
             frame = frame.on_drag(dragged, lift_card(cx.entity().downgrade()));
         }
         frame
@@ -501,7 +518,10 @@ impl Workbench {
                     .gap(px(T::S6))
                     .text_size(px(T::META))
                     .text_color(T::color(T::muted()))
-                    .when_some(agent, |d, a| d.child(agent_mark(a, T::color(T::muted()))))
+                    .when_some(agent, |d, a| {
+                        let name = host.map_or_else(|| a.key().to_owned(), |h| h.agent_name(a));
+                        d.child(named_mark(a, &name, T::color(T::muted())))
+                    })
                     .child(name_pill(r.machine.clone(), link.opacity(0.4), None, link))
                     .when_some(when, |d, when| {
                         d.child(
@@ -511,7 +531,8 @@ impl Workbench {
                                 .text_color(T::color(T::muted())),
                         )
                         .child(when)
-                    }),
+                    })
+                    .when_some(more, |d, more| d.child(div().flex_1()).child(more)),
             )
             .child(super::card::title_with_pr(title, pr))
             .when_some(quote, |d, q| d.child(session_quote(r.column, q)))
@@ -524,36 +545,7 @@ impl Workbench {
                     .children(state)
                     .children(fix.flatten()),
             )
-    }
-    /// An ended card opens its transcript on its machine's board, just as a local
-    /// card opens the drawer. Only the drawer's explicit continue action resumes it.
-    pub(in crate::workbench) fn open_remote_board_session(
-        &mut self,
-        index: usize,
-        id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let (Some(host), Some(view)) = (self.machine_host(index), self.machine_view(index)) else {
-            return false;
-        };
-        let showed = view.update(cx, |w, cx| {
-            if !w.workspace.agent_sessions.iter().any(|s| s.id == id) {
-                return false;
-            }
-            w.overview.agent = None;
-            w.overview.filter_space = None;
-            w.overview.changed_only = false;
-            w.show_overview(cx);
-            w.overview.drawer = Some(id.to_owned());
-            cx.notify();
-            true
-        });
-        if showed {
-            self.close_peek(cx);
-            self.show_host(host, None, window, cx);
-        }
-        showed
+            .children(menu)
     }
 
     /// Capture the remote card the user sees. The board's numerical slot may be

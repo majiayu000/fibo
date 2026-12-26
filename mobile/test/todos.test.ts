@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import type { Card, Machine, Todo } from '../src/remote/hub';
 import { tapSpace } from '../src/ui/inbox';
-import { dueTone, lastNote, shelveTodos, todoTone, touched, waitingTerminal } from '../src/ui/todos';
+import { dueTone, lastNote, shelveTodos, todoTone, touched, waitingTarget } from '../src/ui/todos';
 
 const todo = (id: string, space: string, more: Partial<Todo> = {}): Todo => ({ id, space, title: id, agent: 'claude', ...more });
 const machine = (todos: Todo[], cards: Partial<Card>[] = [], id = 'm') =>
@@ -49,12 +49,22 @@ describe('the 待办 tab', () => {
   });
   test('its count goes to the conversation that waits, or to the todo when that is no longer so', () => {
     const asks = todo('x', 'a', { waiting: 1, terminal: 't' });
-    const at = (needs_you: boolean, id = 't') => ({ cards: [{ id, needs_you }] as unknown as Card[] });
-    expect(waitingTerminal(at(true), asks)).toBe('t');
-    expect(waitingTerminal(at(false), asks)).toBeUndefined();
-    expect(waitingTerminal(at(true, 'other'), asks)).toBeUndefined();
-    expect(waitingTerminal(at(true), { ...asks, waiting: 0 })).toBeUndefined();
-    expect(waitingTerminal(undefined, asks)).toBeUndefined();
+    const at = (needs_you: boolean, id = 't') => machine([asks], [{ id, needs_you }]);
+    expect(waitingTarget(at(true), asks.id)).toEqual({ terminal: 't' });
+    expect(waitingTarget(at(false), asks.id)).toBeUndefined();
+    expect(waitingTarget(at(true, 'other'), asks.id)).toBeUndefined();
+    expect(waitingTarget({ ...at(true), todos: [{ ...asks, waiting: 0 }] }, asks.id)).toBeUndefined();
+    expect(waitingTarget(undefined, asks.id)).toBeUndefined();
+  });
+  test('a background question takes the count to its session only while it still asks', () => {
+    const asks = todo('x', 'a', { waiting: 1, session: 'bg' });
+    const m = machine([asks], [{ id: 'running', needs_you: false }]);
+    m.others = [{ kind: 'background', session: 'bg', needs_you: true }] as Machine['others'];
+    expect(waitingTarget(m, asks.id)).toEqual({ session: 'bg' });
+    expect(waitingTarget({ ...m, status: 'offline' }, asks.id)).toBeUndefined();
+    expect(waitingTarget({ ...m, todos: [] }, asks.id)).toBeUndefined();
+    m.others![0].needs_you = false;
+    expect(waitingTarget(m, asks.id)).toBeUndefined();
   });
   test('a chip shows one space; a space that has gone reads as all; one space has no chips', () => {
     const m = machine([todo('x', 'a'), todo('y', 'b')]);

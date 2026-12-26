@@ -16,7 +16,7 @@ pub(super) mod quiet;
 mod quiet_space;
 mod remote_menu;
 mod shared_row;
-pub(in crate::workbench) use shared_row::MachineRow;
+pub(in crate::workbench) use shared_row::{MachineList, MachineRow};
 
 /// A running terminal of another machine, as its host listed it: what ⌘J and the
 /// right-click menu go by. The column's rows are its sessions (`MachineRow`).
@@ -94,7 +94,7 @@ impl Workbench {
     pub(super) fn sidebar_presets(&self) -> impl Iterator<Item = &'static Preset> + use<'_> {
         all_presets()
             .iter()
-            .filter(|p| !p.only_with_machines() || !self.machines.is_empty())
+            .filter(|p| !p.only_with_machines() || self.hosts.embedded || !self.machines.is_empty())
     }
     pub(super) fn machine_layout(&self) -> Machines {
         if self.machines.is_empty() {
@@ -183,7 +183,8 @@ impl Workbench {
         Some(view.spec.host.clone())
     }
     pub(super) fn machine_section_key(host: &str) -> String {
-        format!("machine:{host}")
+        // A host can be named "local", or even contain a section's suffix.
+        format!("machine:remote:{}:{host}", host.len())
     }
 
     /// A second connection to this machine shares the same terminal keys.
@@ -210,30 +211,39 @@ impl Workbench {
         ))
     }
     /// The other machines' rows that go in 会话优先's own list.
-    pub(super) fn listed_remote_rows<'a>(&'a self, cx: &'a gpui::App) -> Vec<MachineRow<'a>> {
+    pub(super) fn listed_remote_rows<'a>(&'a self, cx: &'a gpui::App) -> Vec<MachineList<'a>> {
         match (self.machine_scope(), self.machine_layout()) {
             (Some(index), _) => {
                 let only = self.machine_space_of(index);
-                let mut rows = self.session_rows_of(index, cx);
-                rows.retain(|r| only.as_ref().is_none_or(|space| r.space == space.id));
-                rows
+                self.machine_list(
+                    index,
+                    only.as_ref().map(|s| s.id.as_str()),
+                    fibo_core::sidebar::Grouping::Recent,
+                    cx,
+                )
+                .into_iter()
+                .collect()
             }
             (None, Machines::Mixed) if self.space_filter().is_none() => (0..self.machines.len())
                 .filter(|i| self.listed_machine(*i))
-                .flat_map(|i| self.session_rows_of(i, cx))
+                .filter_map(|i| {
+                    self.machine_list(i, None, fibo_core::sidebar::Grouping::Recent, cx)
+                })
                 .collect(),
             _ => Vec::new(),
         }
     }
     /// Ask the remote workbench for the same count its own status bar shows.
     /// The sidebar can be filtered and includes only a limited slice of history.
-    pub(super) fn remote_summary(&self, index: usize, cx: &gpui::App) -> String {
+    pub(super) fn remote_summary(&self, index: usize, open: bool, cx: &gpui::App) -> String {
         let Some(owner) = self.machine_view(index) else {
             return t!("连接中…").to_owned();
         };
-        t!(
-            "{unfinished} 个没收尾",
-            unfinished = owner.read(cx).facts().unfinished
+        let w = owner.read(cx);
+        super::sidebar_machine_views::local_note(
+            w.facts().unfinished,
+            open,
+            w.workspace.quiet_spaces.len(),
         )
     }
     /// Lightweight summary `(host, online, needs_you)` for chips and rail buttons in one lock.
@@ -288,7 +298,15 @@ impl Workbench {
         let (waiting, error) = (facts.needs_asking, facts.needs_failed);
         let needs = self.local_needs();
         let (there, asks, failed) = self.hosts.remote_waiting.wants;
-        let group = if asks || waiting || needs > self.needs_you().len() {
+        // A question on a resumed conversation changes its urgency even
+        // when that session was already counted once for review.
+        let question = self
+            .store
+            .recognition()
+            .first_asks()
+            .into_iter()
+            .any(|t| fibo_core::status::first_ask_visible(&self.workspace, t));
+        let group = if asks || waiting || question {
             Status::Waiting
         } else if failed || error {
             Status::Error
@@ -336,6 +354,43 @@ impl Workbench {
             })
             .on_click(cx.listener(|this, _, window, cx| this.next_waiting(window, cx)))
     }
+    pub(super) fn jump_status(&self, s: &AgentSession) -> Status {
+        if s.current
+            && let Some(t) = s.terminal.as_deref()
+            && self.store.recognition().asks_first(t)
+            && fibo_core::status::first_ask_visible(&self.workspace, t)
+        {
+            return Status::Waiting;
+        }
+        status_of(&self.workspace, s)
+    }
+    /// The menu can outlive a first prompt. Never follow a row after the prompt went away.
+    pub(crate) fn open_first_prompt(
+        &mut self,
+        terminal: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.store.recognition().asks_first(terminal)
+            || !fibo_core::status::first_ask_visible(&self.workspace, terminal)
+        {
+            return;
+        }
+        self.cancel_host_pick();
+        self.cancel_pending_notice(cx);
+        self.note_jump(&self.local_terminal_key(terminal), cx);
+        self.focus_first_prompt(terminal, window, cx);
+        self.note_landed();
+    }
+    fn focus_first_prompt(&mut self, terminal: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_peek(cx);
+        let space = self
+            .workspace
+            .terminal_tab(terminal)
+            .map(|t| t.space.clone());
+        self.reveal_machine(None, space.as_deref());
+        self.focus_terminal(terminal, window, cx);
+    }
     pub(super) fn next_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // As another machine's main area, the window's key: it goes to every machine.
         if self.hosts.embedded {
@@ -346,7 +401,7 @@ impl Workbench {
             Here(AgentSession),
             Trust(String),
             There(usize, Box<Card>, String),
-            Saved(usize, String),
+            Saved(usize, String, Option<String>),
         }
         // What blocks an Agent comes up before a finished turn to check (`needs_order`).
         let tier = |g: Option<Status>| g.map_or(usize::MAX, fibo_core::status_group::needs_order);
@@ -360,9 +415,9 @@ impl Workbench {
             .needs_you()
             .into_iter()
             .map(|s| {
-                let g = status_of(&self.workspace, s);
+                let g = self.jump_status(s);
                 (
-                    (tier(Some(g)), looked_at(self, s)),
+                    (tier(Some(g)), !g.blocked() && looked_at(self, s)),
                     s.id.clone(),
                     Next::Here(s.clone()),
                 )
@@ -381,13 +436,13 @@ impl Workbench {
         all.extend(self.trust_asks().into_iter().map(|t| {
             (
                 (tier(Some(Status::Waiting)), false),
-                t.clone(),
+                self.local_terminal_key(&t),
                 Next::Trust(t),
             )
         }));
         all.extend(self.remote_waiting_rows().map(|(index, r)| {
             let g = r.card.status.as_deref().and_then(Status::from_key);
-            let seen = there(index, r.card.session.as_deref());
+            let seen = !g.is_some_and(Status::blocked) && there(index, r.card.session.as_deref());
             (
                 (tier(g), seen),
                 r.key,
@@ -395,12 +450,15 @@ impl Workbench {
             )
         }));
         for &index in &self.hosts.remote_waiting.routes {
-            let view = crate::sync::lock(&self.machines[index].view);
-            all.extend(view.board_history.iter().filter(|s| s.needs_you).map(|s| {
+            // Looking up the owner in `there` takes the same machine lock.
+            let history = crate::sync::lock(&self.machines[index].view)
+                .board_history
+                .clone();
+            all.extend(history.iter().filter(|s| s.needs_you).map(|s| {
                 (
                     (tier(Some(s.status)), there(index, Some(&s.id))),
                     super::board::remote::remote_session_id(index, &s.id),
-                    Next::Saved(index, s.id.clone()),
+                    Next::Saved(index, s.id.clone(), s.space.clone()),
                 )
             }));
         }
@@ -420,7 +478,7 @@ impl Workbench {
                 (Next::There(index, card, _), Some((owner, terminal))) if !reading_history => {
                     owner == index && terminal == &card.id
                 }
-                (Next::Saved(index, id), Some((owner, session))) if reading_history => {
+                (Next::Saved(index, id, _), Some((owner, session))) if reading_history => {
                     owner == index && session == id
                 }
                 (_, Some(_)) => false,
@@ -432,30 +490,17 @@ impl Workbench {
         self.note_jump(&key, cx);
         match next {
             Next::Here(session) => {
-                if self.peek.as_ref().is_some_and(|p| p.remote.is_some()) {
-                    self.close_peek(cx);
-                }
                 let space = self.workspace.session_space(&session).map(str::to_owned);
                 self.reveal_machine(None, space.as_deref());
                 self.enter_card(&session, window, cx);
             }
-            Next::Trust(terminal) => {
-                if self.peek.as_ref().is_some_and(|p| p.remote.is_some()) {
-                    self.close_peek(cx);
-                }
-                let space = self
-                    .workspace
-                    .terminal_tab(&terminal)
-                    .map(|t| t.space.clone());
-                self.reveal_machine(None, space.as_deref());
-                self.focus_terminal(&terminal, window, cx);
-            }
+            Next::Trust(terminal) => self.focus_first_prompt(&terminal, window, cx),
             Next::There(index, card, name) => {
                 self.reveal_machine(Some(index), Some(&card.space));
                 self.open_remote_peek(index, *card, &name, window, cx);
             }
-            Next::Saved(index, id) => {
-                self.reveal_machine(Some(index), None);
+            Next::Saved(index, id, space) => {
+                self.reveal_machine(Some(index), space.as_deref());
                 self.open_remote_board_session(index, &id, window, cx);
             }
         }
@@ -522,7 +567,10 @@ impl Workbench {
     /// whether this machine's rows are off the list.
     pub fn visual_column(&self, cx: &gpui::App) -> (usize, Option<usize>, bool) {
         (
-            self.listed_remote_rows(cx).len(),
+            self.listed_remote_rows(cx)
+                .iter()
+                .map(|m| m.pinned.len() + m.open.len() + m.closed.len())
+                .sum(),
             self.machine_scope(),
             self.local_hidden(),
         )
@@ -556,6 +604,73 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "visual-test")]
+    #[gpui::test]
+    fn a_hooks_prompt_on_review_raises_priority_without_counting_twice(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let cx = cx.add_empty_window();
+        let mut workspace = fibo_core::sample::every_state();
+        workspace
+            .agent_sessions
+            .retain(|s| matches!(s.id.as_str(), "review" | "error"));
+        let here = crate::workbench::tests::bench(cx, "here", workspace);
+        here.update(cx, |w, _| {
+            assert_eq!(w.wants(), (2, Status::Error));
+            let mut seen = fibo_core::protocol::RecognitionStatus::default();
+            seen.terminal_hooks.insert(
+                "pty-review".into(),
+                fibo_core::protocol::HooksPrompt {
+                    instance: "seen".into(),
+                    agent: fibo_core::agent::Agent::Codex,
+                    question: "Review hooks".into(),
+                },
+            );
+            w.store.set_recognition(seen, w.workspace.revision);
+            assert_eq!(w.wants(), (2, Status::Waiting));
+            assert_eq!(
+                w.jump_status(w.workspace.current_agent("pty-review").unwrap()),
+                Status::Waiting
+            );
+            assert!(w.trust_asks().is_empty());
+        });
+    }
+
+    #[cfg(feature = "visual-test")]
+    #[gpui::test]
+    fn next_waiting_advances_from_hooks_on_a_deferred_session(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        let mut workspace = fibo_core::sample::every_state();
+        workspace
+            .agent_sessions
+            .retain(|s| matches!(s.id.as_str(), "deferred" | "error"));
+        let here = crate::workbench::tests::bench(cx, "here", workspace);
+        here.update_in(cx, |w, window, cx| {
+            w.store.begin_busy(None);
+            let mut seen = fibo_core::protocol::RecognitionStatus::default();
+            seen.terminal_hooks.insert(
+                "pty-deferred".into(),
+                fibo_core::protocol::HooksPrompt {
+                    instance: "seen".into(),
+                    agent: fibo_core::agent::Agent::Claude,
+                    question: "Review hooks".into(),
+                },
+            );
+            w.store.set_recognition(seen, w.workspace.revision);
+            assert_eq!(w.wants(), (2, Status::Waiting));
+            w.open_first_prompt("pty-deferred", window, cx);
+            assert_eq!(w.here_key(cx).as_deref(), Some("deferred"));
+            for expected in ["error", "deferred", "error"] {
+                w.next_waiting(window, cx);
+                assert_eq!(w.here_key(cx).as_deref(), Some(expected));
+            }
+            w.store
+                .set_recognition(Default::default(), w.workspace.revision);
+            w.open_first_prompt("pty-deferred", window, cx);
+            assert_eq!(w.here_key(cx).as_deref(), Some("error"));
+        });
+    }
 
     #[test]
     fn a_machine_reads_by_its_short_name() {

@@ -544,7 +544,8 @@ mod tests {
             .unwrap();
         store.save(&initial, &before).unwrap();
         let mut next = before.clone();
-        next.edit(Edit::RemoveSpace { id: "s".into() }).unwrap();
+        next.edit(Edit::DeleteSpace(before.space_removal("s")))
+            .unwrap();
         let id = RequestId {
             client: "fixture".into(),
             id: "close".into(),

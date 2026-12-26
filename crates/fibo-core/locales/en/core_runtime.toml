@@ -174,12 +174,15 @@
 "这个待办的结局刚被改过，看一眼再定" = "This to-do's outcome just changed; take a look before deciding"
 "空间 ID 已存在" = "Space ID already exists"
 "空间名称不能为空" = "Space name cannot be empty"
+"空间名称刚被改过，请核对后再改名" = "The space name changed. Check the current name before renaming it."
+"空间目录刚被改过，请核对后再选" = "The space folder changed. Check the current folder and choose again."
 "待办 ID 已存在" = "To-do ID already exists"
 "待办标题不能为空" = "To-do title cannot be empty"
 "验收条目需要独立 ID 和非空说明" = "Each acceptance check needs a unique ID and a non-empty description"
 "证据只认测试、提交和文件改动" = "Only tests, commits, and file edits count as evidence"
 "至少要留一个空间" = "Keep at least one space"
 "空间里还有 {open} 个没收尾的待办，先完成或放弃它们" = "{open} open {open|to-do remains|to-dos remain} in this space; complete or abandon {open|it|them} first"
+"这个空间里的标签或画面刚变了，请再确认一次" = "The tabs or panes in this space changed. Review them and confirm again."
 "其他空间都先不管了，先接着管一个" = "Every other space is quiet; unquiet another space first"
 
 [program state and protocol]

@@ -121,13 +121,33 @@ impl Workbench {
             && let Some(terminal) = terminal
         {
             let peek = hidden && crate::ui::peek::enabled(cx);
-            if let Some(host) = host {
+            if let (Some(host), Some(view)) = (host, view) {
                 let Some(index) = self.machine_index(host) else {
                     return;
                 };
                 // You can still look at a machine put aside without re-enabling its menus.
                 if peek || self.machine_quiet(index) {
-                    self.click_there(index, &terminal, false, window, cx);
+                    // A quiet space has real rows but no exported terminal cards.
+                    // Recheck the clicked conversation on this exact connection.
+                    let owner = view.read(cx);
+                    let Some(current) = owner.workspace.agent_sessions.iter().find(|s| {
+                        s.id == session.id && owner.row_terminal(s) == Some(terminal.as_str())
+                    }) else {
+                        return;
+                    };
+                    let machine = crate::sync::lock(&self.machines[index].view);
+                    let title = RemoteTitle {
+                        title: owner.session_title(current),
+                        host: machine
+                            .machine
+                            .as_ref()
+                            .map_or_else(|| host.to_owned(), |m| m.name.clone()),
+                        status: Some(status_of(&owner.workspace, current)),
+                        machine: host.to_owned(),
+                        terminal,
+                    };
+                    drop(machine);
+                    self.open_remote_terminal(index, title, session.id.clone(), window, cx);
                     return;
                 }
             } else if peek {
@@ -143,14 +163,18 @@ impl Workbench {
             cx,
         );
     }
-    fn open_peek(
+    pub(super) fn open_peek(
         &mut self,
         session: &AgentSession,
         terminal: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.peek.as_ref().is_none_or(|p| p.terminal != terminal) {
+        if self
+            .peek
+            .as_ref()
+            .is_none_or(|p| p.remote.is_some() || p.terminal != terminal || p.session != session.id)
+        {
             let pane = cx.new(|cx| {
                 let mut pane = Pane::new(self.store.socket(), &terminal, false, cx);
                 pane.peek = true;
@@ -160,11 +184,8 @@ impl Workbench {
                 .detach();
             // Typing in the peek is typing: it brings a space put aside back too.
             cx.subscribe(&pane, |this, pane, event, cx| {
-                if matches!(event, crate::terminal::pane::PaneEvent::Typed)
-                    && !this.workspace.quiet_spaces.is_empty()
-                {
-                    let terminal = pane.read(cx).terminal_id().to_owned();
-                    this.work_began_on_terminal(&terminal, cx);
+                if matches!(event, crate::terminal::pane::PaneEvent::Typed) {
+                    this.typed_in_pane(&pane, cx);
                 }
             })
             .detach();
@@ -180,10 +201,32 @@ impl Workbench {
             // Looked at: a turn it finished out of view is not waiting to be read.
             self.track_seen(cx);
         }
+        self.focus_peek(window, cx);
+    }
+    /// A new choice wins even if the underlying tab and pane never change.
+    pub(super) fn focus_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_host_pick();
+        self.cancel_pending_notice(cx);
+        // Back may have just restored the host underneath. Its queued
+        // terminal must take focus before the peek, not on the next frame.
+        if let Some(view) = self.hosted_view()
+            && view.read(cx).hosts.go.is_some()
+        {
+            view.update(cx, |w, cx| w.settle_hosts(window, cx));
+        }
         if let Some(peek) = &self.peek {
             window.focus(&peek.pane.focus_handle(cx), cx);
         }
         cx.notify();
+    }
+    /// An explicit navigation brings the chosen workbench to the foreground.
+    pub(super) fn reveal_workbench(&mut self, cx: &mut Context<Self>) {
+        if self.hosts.embedded {
+            cx.emit(super::hosts::HostEvent::RevealWorkbench);
+            return;
+        }
+        self.cancel_pending_notice(cx);
+        self.close_peek(cx);
     }
     pub(super) fn close_peek(&mut self, cx: &mut Context<Self>) {
         self.hosts.closing = None;
@@ -195,17 +238,18 @@ impl Workbench {
     /// Explicitly dismissing the focused peek returns input to the workbench beneath it.
     pub(super) fn dismiss_peek(&mut self, cx: &mut Context<Self>) {
         if self.peek.is_some() {
-            self.close_peek(cx);
+            self.reveal_workbench(cx);
             self.restore_shown_focus(cx);
         }
     }
     /// A tab that now shows the peeked terminal takes it over: two attachments to one
     /// terminal would leave the tab's read-only.
     pub(super) fn drop_shown_peek(&mut self, shown: &[String]) {
-        if self
-            .peek
-            .as_ref()
-            .is_some_and(|p| shown.contains(&p.terminal))
+        if self.shows_host(None)
+            && self
+                .peek
+                .as_ref()
+                .is_some_and(|p| p.remote.is_none() && shown.contains(&p.terminal))
         {
             self.peek = None;
         }
@@ -292,11 +336,14 @@ impl Workbench {
     }
 
     pub(super) fn peek_view(&self, peek: &Peek, cx: &Context<Self>) -> gpui::AnyElement {
-        let session = self
-            .workspace
-            .agent_sessions
-            .iter()
-            .find(|s| s.id == peek.session);
+        let session = match &peek.remote {
+            Some(_) => None,
+            None => self
+                .workspace
+                .agent_sessions
+                .iter()
+                .find(|s| s.id == peek.session),
+        };
         let (group, title, approval) = match &peek.remote {
             Some(remote) => self.remote_peek_header(remote),
             None => (
@@ -556,4 +603,45 @@ pub(super) fn peek_home_outline() -> gpui::Div {
         .rounded(px(T::CONTROL_RADIUS))
         .border(px(T::BORDER_WIDTH))
         .border_color(T::color(T::control()))
+}
+
+#[cfg(all(test, feature = "visual-test"))]
+#[gpui::test]
+fn back_restores_preview_over_its_original_tab(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let here = crate::workbench::tests::bench(cx, "here", fibo_core::sample::every_state());
+    here.update_in(cx, |w, window, cx| {
+        w.store.begin_busy(None);
+        w.nav.space = "space".into();
+        w.nav.tab = Some("tab-running".into());
+        w.nav.focused = Some("pty-running".into());
+        let s = w.workspace.current_agent("pty-review").unwrap().clone();
+        w.open_peek(&s, "pty-review".into(), window, cx);
+        assert_eq!(w.here_key(cx).as_deref(), Some("review"));
+        w.open_notice("error", window, cx);
+        assert_eq!(w.here_key(cx).as_deref(), Some("error"));
+        w.go_back(window, cx);
+        assert_eq!(w.here_key(cx).as_deref(), Some("review"));
+        assert_eq!(w.nav.tab.as_deref(), Some("tab-running"));
+        w.go_back(window, cx);
+        assert_eq!(w.here_key(cx).as_deref(), Some("error"));
+        w.go_back(window, cx);
+        w.dismiss_peek(cx);
+        assert_eq!(w.here_key(cx).as_deref(), Some("running"));
+
+        // A later session on the same terminal must never inherit the preview.
+        w.open_peek(&s, "pty-review".into(), window, cx);
+        w.open_notice("error", window, cx);
+        let reused = w
+            .workspace
+            .agent_sessions
+            .iter_mut()
+            .find(|a| a.id == s.id)
+            .unwrap();
+        reused.id = "replacement".into();
+        w.workspace.revision += 1;
+        w.go_back(window, cx);
+        assert!(w.peek.is_none());
+        assert_eq!(w.here_key(cx).as_deref(), Some("running"));
+    });
 }

@@ -92,6 +92,13 @@ pub enum Request {
     RecognitionStatus,
     /// Which registered Agent commands this host's login shell can find.
     AgentCommands,
+    /// The choices and login commands for a window on another machine.
+    AgentChoices,
+    /// Resolve one choice on its own machine. A resume names the workspace's session.
+    AgentCommand {
+        agent: crate::model::Agent,
+        resume: Option<String>,
+    },
     /// Each Agent's limits as this host's own window shows them, plugins' readings included:
     /// for a window attached from another machine, which cannot read those files. Hosts
     /// before it answer with an error.

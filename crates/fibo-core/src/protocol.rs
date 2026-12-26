@@ -207,6 +207,17 @@ pub enum Reply {
     Recognition(RecognitionStatus),
     /// None if the login shell could not answer. An empty list means it found none.
     AgentCommands(Option<Vec<String>>),
+    AgentChoices {
+        agents: Vec<crate::agent::AgentChoice>,
+        /// None if the login shell could not answer. An empty list means it found none.
+        found: Option<Vec<String>>,
+    },
+    /// The line to type in this host's terminal and its own shell's invocation for
+    /// a launch that must start the Agent before its pane is attached.
+    AgentCommand {
+        command: String,
+        argv: Vec<String>,
+    },
     /// [`Request::Quotas`].
     Quotas(Vec<(crate::agent::Agent, crate::quota::Quota)>),
     /// [`Request::InstallPlugin`].

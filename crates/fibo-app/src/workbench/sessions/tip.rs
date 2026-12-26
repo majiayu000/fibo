@@ -33,7 +33,7 @@ impl Workbench {
         lines.push(TipLine::Quiet(if naming == Some(NameSource::Agent) {
             folder
         } else {
-            format!("{} · {folder}", s.runtime.name())
+            format!("{} · {folder}", self.host.agent_name(s.runtime))
         }));
         lines
     }

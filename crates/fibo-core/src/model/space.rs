@@ -3,6 +3,23 @@
 use super::*;
 
 impl Workspace {
+    /// Closing a space follows its tabs, including panes moved here from another space.
+    pub fn space_removal(&self, id: &str) -> SpaceRemoval {
+        let tabs = self
+            .tabs
+            .iter()
+            .filter(|t| t.space == id)
+            .map(|t| {
+                let panes = t.layout.iter().flat_map(Layout::ids).collect();
+                (t.id.clone(), panes)
+            })
+            .collect();
+        SpaceRemoval {
+            id: id.into(),
+            tabs,
+        }
+    }
+
     /// The space a session is listed under: its todo's; else its terminal's, the space whose
     /// tabs show it; else, for one Fibo did not open, the deepest space holding its folder.
     /// Not the project's space when it works in one inside the terminal's: the sidebar then

@@ -59,7 +59,6 @@ field turn	mobile/src/ui/busy.ts	1
 field turn_started	crates/fibo-app/src/workbench/sessions/here_card.rs	1
 field turn_started	crates/fibo-host/src/host/snapshot.rs	1
 in-front	crates/fibo-app/src/workbench/sidebar_list/list_scroll.rs	1
-in-front	crates/fibo-app/src/workbench/sidebar_machines.rs	2
 keycap	crates/fibo-app/src/terminal/open_path.rs	7
 keycap	crates/fibo-app/src/terminal/pane_links.rs	1
 keycap	crates/fibo-app/src/workbench/board/composer.rs	1

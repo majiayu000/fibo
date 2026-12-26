@@ -97,17 +97,25 @@ fn assert_same_as_walking(w: &Workspace, resumed: &HashMap<String, String>, now:
         .filter(|s| fibo_core::status_group::unfinished(w, s, now))
         .count();
     assert_eq!(facts.unfinished, unfinished, "unfinished");
-    let glyphs = |pick: &dyn Fn(Status) -> bool| {
-        w.agent_sessions
+    for (group, count) in facts.glyph_counts(w, &Default::default()) {
+        let walked = w
+            .agent_sessions
             .iter()
             .map(|s| &**s)
-            .filter(shown)
-            .filter(|s| s.managed() && s.outcome.needs_review(now))
-            .filter(|s| pick(fibo_core::status::of(w, s, now)))
-            .count()
-    };
-    assert_eq!(facts.working, glyphs(&|g| g.working()), "working");
-    assert_eq!(facts.review, glyphs(&|g| g == Status::Review), "review");
+            .filter(|s| {
+                let status = fibo_core::status::of(w, s, now);
+                if group == Status::Running {
+                    shown(s)
+                        && (s.managed() || w.background_job(s).is_some())
+                        && s.outcome.needs_review(now)
+                        && status.moving()
+                } else {
+                    w.needs_you(s, now) && status == group
+                }
+            })
+            .count();
+        assert_eq!(count, walked, "{group:?}");
+    }
 
     for space in &w.spaces {
         let listed: Vec<_> = w
@@ -251,7 +259,7 @@ fn facts_answer_as_walking_every_session_does() {
         "a resume is listed"
     );
     assert!(
-        facts.working > 0 && facts.review > 0 && !facts.needs_you.is_empty(),
+        !facts.working.is_empty() && facts.needs_you.iter().any(|(_, g)| *g == Status::Review),
         "{facts:?}"
     );
     let on_tab = facts.current_on(&w, &w.tab_terminals("tab"));
@@ -455,4 +463,29 @@ fn a_phone_counts_what_waits_in_a_quiet_space_as_the_window_does() {
     w.lost_agents
         .insert("pty-waiting".into(), Some("waiting".into()));
     assert_same_as_walking(&w, &HashMap::new(), now);
+}
+
+#[test]
+fn review_is_not_error() {
+    let mut w = fibo_core::sample::every_state();
+    w.agent_sessions.retain(|s| s.id == "review");
+    let facts = FrameFacts::work_out(&w, inputs(&w, &HashMap::new(), fibo_core::content::now()));
+    let mut seen = fibo_core::protocol::RecognitionStatus::default();
+    let glyphs = |seen: &fibo_core::protocol::RecognitionStatus| {
+        facts
+            .glyph_counts(&w, seen)
+            .into_iter()
+            .filter(|(_, n)| *n > 0)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(glyphs(&seen), [(Status::Review, 1)]);
+    seen.terminal_hooks.insert(
+        "pty-review".into(),
+        fibo_core::protocol::HooksPrompt {
+            instance: "test".into(),
+            agent: Agent::Claude,
+            question: "Review hooks?".into(),
+        },
+    );
+    assert_eq!(glyphs(&seen), [(Status::Waiting, 1)]);
 }

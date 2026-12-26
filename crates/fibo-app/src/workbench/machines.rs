@@ -60,14 +60,7 @@ impl Workbench {
     /// they are. A window attached to one machine (「在新窗口打开」) runs its own forward
     /// there instead: when the way to it changes, that forward starts again the new way.
     pub(super) fn follow_machines_file(&mut self, cx: &mut Context<Self>) {
-        let own = (self.host.attached())
-            .then(|| {
-                Some((
-                    self.host.name(),
-                    self.store.socket().parent()?.to_path_buf(),
-                ))
-            })
-            .flatten();
+        let own = self.host.attached().then(|| self.host.name());
         let stopped = Arc::new(AtomicBool::new(false));
         let stop = stopped.clone();
         cx.on_release(move |_, _| {
@@ -103,18 +96,30 @@ impl Workbench {
             .detach();
         cx.spawn(async move |this, cx| {
             let way = |host: &str| Remote::new(crate::machines::current(host));
-            let mut kept = own.as_ref().map(|(host, _)| way(host));
+            let mut kept = own.as_deref().map(way);
             while rx.next().await.is_some() {
-                if let (Some((host, root)), Some(kept)) = (&own, kept.as_mut()) {
+                if let (Some(host), Some(kept)) = (&own, kept.as_mut()) {
                     let fresh = way(host);
                     if !kept.same_way(&fresh) {
                         *kept = fresh;
-                        let (host, root) = (host.clone(), root.clone());
+                        let Ok(mut attached) = this.read_with(cx, |w, _| w.host.clone()) else {
+                            return;
+                        };
                         let restart = cx.background_executor().spawn(async move {
-                            crate::attach::restart(&host, &root).map_err(|e| (host, e))
+                            let result = attached.restart();
+                            (attached, result)
                         });
-                        if let Err((host, e)) = restart.await {
+                        // Restarts run in order. The registered forward can change even
+                        // when the initial wait times out and its supervisor keeps trying.
+                        let (attached, result) = restart.await;
+                        if let Err(e) = result {
                             log::warn!("reaching {host} the new way: {e}");
+                        }
+                        if this
+                            .update(cx, |w, cx| w.follow_forward(attached, cx))
+                            .is_err()
+                        {
+                            return;
                         }
                     }
                     continue;
@@ -128,6 +133,23 @@ impl Workbench {
             }
         })
         .detach();
+    }
+
+    /// The new route may have delivered the workspace before restart returned.
+    /// A refused change leaves the original route and its in-flight probe alone.
+    pub(super) fn follow_forward(&mut self, attached: crate::attach::Host, cx: &mut Context<Self>) {
+        if self.host.same_forward(&attached) {
+            return;
+        }
+        self.host = attached;
+        self.refresh_agent_choices(cx);
+        if let Some(view) = &self.settings {
+            view.update(cx, |view, cx| {
+                view.agent_host = self.host.clone();
+                cx.notify();
+            });
+        }
+        cx.notify();
     }
 
     /// The round trip shown beside a machine's name, timed every `PING_EVERY` in the
@@ -219,32 +241,50 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(machine) = self.machine_host(index) else {
+            return;
+        };
+        let title = RemoteTitle {
+            title: shown_title(&card),
+            host: name.to_owned(),
+            status: card.status.as_deref().and_then(Status::from_key),
+            machine,
+            terminal: card.id,
+        };
+        self.open_remote_terminal(index, title, card.session.unwrap_or_default(), window, cx);
+    }
+
+    pub(super) fn open_remote_terminal(
+        &mut self,
+        index: usize,
+        title: RemoteTitle,
+        session: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Worked in that machine's own workbench here, as a session of this one is.
-        if self.open_on_host(index, card.id.clone(), window, cx) {
+        if self.open_on_host(index, title.terminal.clone(), window, cx) {
             return;
         }
         let Some(remote) = self.machines.get(index) else {
             return;
         };
-        let host = crate::sync::lock(&remote.view).spec.host.clone();
+        let host = &title.machine;
         // Its terminal over that machine's own link here, as its workbench reaches it.
         let Some(socket) =
-            (self.machine_view_by_host(&host)).map(|v| v.read(cx).store.socket().to_owned())
+            (self.machine_view_by_host(host)).map(|v| v.read(cx).store.socket().to_owned())
         else {
-            self.error = Some(t!(
-                "没能打开 {host}：{e}",
-                host = &host,
-                e = t!("那台电脑没连上")
-            ));
+            self.error = Some(t!("没能打开 {host}：{e}", host, e = t!("那台电脑没连上")));
             cx.notify();
             return;
         };
-        let key = remote_key(&crate::sync::lock(&remote.view), &card.id);
+        let key = remote_key(&crate::sync::lock(&remote.view), &title.terminal);
         if self.peek.as_ref().is_none_or(|p| {
-            p.terminal != key || p.remote.as_ref().is_none_or(|r| r.machine != host)
+            p.terminal != key
+                || p.session != session
+                || p.remote.as_ref().is_none_or(|r| &r.machine != host)
         }) {
-            let id = card.id.clone();
-            let pane = cx.new(|cx| Pane::peek_at(&socket, &id, cx));
+            let pane = cx.new(|cx| Pane::peek_at(&socket, &title.terminal, cx));
             cx.observe(&pane, |this, _, cx| this.pane_changed(cx))
                 .detach();
             // Typing here is typing: it brings a machine put aside back, as it does a space.
@@ -255,28 +295,18 @@ impl Workbench {
                 }
             })
             .detach();
-            let title = shown_title(&card);
             self.peek = Some(Peek {
                 terminal: key,
-                session: String::new(),
+                session,
                 pane,
                 answering: false,
                 note: None,
                 confirm_end: false,
-                remote: Some(RemoteTitle {
-                    title,
-                    host: name.to_owned(),
-                    status: card.status.as_deref().and_then(Status::from_key),
-                    machine: host,
-                    terminal: card.id.clone(),
-                }),
+                remote: Some(title),
             });
         }
         self.see_remote_peek(cx);
-        if let Some(peek) = &self.peek {
-            window.focus(&peek.pane.focus_handle(cx), cx);
-        }
-        cx.notify();
+        self.focus_peek(window, cx);
     }
 }
 

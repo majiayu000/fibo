@@ -1,7 +1,8 @@
 // The 待办 tab: every todo you have not closed, by space, and the conversations nobody has
 // touched for days. What runs now is the home screen's; this is what you wrote down to do.
 // Pure, so tests run it without React Native.
-import type { Card, Machine, Todo } from '../remote/hub';
+import type { Card, Machine, Other, Todo } from '../remote/types';
+import { type Shown, otherCard } from './others';
 import { spaceName } from './status';
 
 export type TodoItem = { m: Machine; todo: Todo };
@@ -31,8 +32,12 @@ export const dueTone = (t: Todo): 'err' | 'wait' | 'dim' => (t.overdue ? 'err' :
 
 /** The conversation a todo's count goes to: only one that needs you now, else none, and the
  *  todo itself opens. The one it names may have been answered, or only work on it. */
-export function waitingTerminal(m: Pick<Machine, 'cards'> | undefined, t: Todo): string | undefined {
-  return t.waiting ? m?.cards.find((c) => c.id === t.terminal && c.needs_you)?.id : undefined;
+export function waitingTarget(m: Machine | undefined, id: string): { terminal: string } | { session: string } | undefined {
+  if (m?.status !== 'online') return;
+  const t = m.todos?.find((todo) => todo.id === id);
+  if (!t?.waiting) return;
+  if (t.terminal && m.cards.some((c) => c.id === t.terminal && c.needs_you)) return { terminal: t.terminal };
+  if (t.session && m.others?.some((o) => o.session === t.session && o.kind === 'background' && o.needs_you)) return { session: t.session };
 }
 
 /** How a state's words are coloured: yours to judge, being worked on, or quiet. */
@@ -44,6 +49,9 @@ export function todoTone(t: Todo): 'ok' | 'run' | 'dim' {
 
 export type TodoChip = { space: string | null; count: number };
 
+/** Live terminal cards declare their column. History has no terminal and carries the host's status. */
+export const isStale = (c: Card | Other) => !!c.agent && ('kind' in c ? c.status === 'stale' : c.column === 'stale');
+
 export type TodoShelf = {
   /** The space shown, null for all; a saved one that has gone reads as all. */
   filter: string | null;
@@ -53,7 +61,7 @@ export type TodoShelf = {
   groups: { space: string; items: TodoItem[] }[];
   total: number;
   /** Conversations untouched past the computer's stale days, in the space shown. */
-  stale: { m: Machine; c: Card }[];
+  stale: { m: Machine; c: Shown }[];
 };
 
 export function shelveTodos(machines: Machine[], selected: string | null): TodoShelf {
@@ -66,7 +74,7 @@ export function shelveTodos(machines: Machine[], selected: string | null): TodoS
     .sort((a, b) => byUrgency(a.todo, b.todo) || order(a.todo) - order(b.todo) || touched(b.todo) - touched(a.todo));
   const groups = new Map<string, TodoItem[]>();
   for (const i of shown) groups.set(name(i), [...(groups.get(name(i)) ?? []), i]);
-  const allStale = machines.flatMap((m) => m.cards.filter((c) => c.column === 'stale' && !!c.agent).map((c) => ({ m, c })));
+  const allStale = machines.flatMap((m) => [...m.cards.filter(isStale), ...(m.others ?? []).filter(isStale).map(otherCard)].map((c) => ({ m, c })));
   const stale = allStale
     .filter((i) => filter === null || spaceName(i.m, i.c) === filter)
     .sort((a, b) => (b.c.updated ?? 0) - (a.c.updated ?? 0));

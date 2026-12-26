@@ -51,11 +51,11 @@ impl Workbench {
                     String::new(),
                     String::new(),
                 ),
-                Hit::NextWaiting => (
+                Hit::NextWaiting(len) => (
                     glyph("→"),
                     t!("跳到下一个等你的会话").into(),
                     String::new(),
-                    t!("{len} 个", len = self.needs_you().len()),
+                    t!("{len} 个", len),
                     String::new(),
                 ),
                 Hit::More { section, hidden } => {
@@ -78,14 +78,13 @@ impl Workbench {
                     String::new(),
                     String::new(),
                 ),
-                Hit::View(id) => {
+                Hit::View { id, active } => {
                     let name = fibo_core::i18n::say(&presets::find(id).name).to_owned();
-                    let on = self.sidebar.preset().id == *id;
                     (
                         glyph("▤"),
                         t!("左栏视图：{name}", name),
                         String::new(),
-                        if on {
+                        if *active {
                             t!("正在用").into()
                         } else {
                             String::new()
@@ -144,7 +143,7 @@ impl Workbench {
                         task.map(|t| {
                             t!(
                                 "{executable} · {len} 条验收",
-                                executable = t.agent.executable(),
+                                executable = self.host.agent_executable(t.agent),
                                 len = t.acceptance.len()
                             )
                         })
@@ -153,7 +152,7 @@ impl Workbench {
                             .unwrap_or_default(),
                     )
                 }
-                Hit::RemoteMessage { host, hit } => (
+                Hit::RemoteMessage { host, hit, .. } => (
                     glyph("“"),
                     excerpt(&hit.text, query, EXCERPT),
                     self.remote_message_sub(host, hit, cx),
@@ -193,9 +192,12 @@ impl Workbench {
                                 .unwrap_or_else(|| home_relative(&self.host, &s.cwd));
                             let sub = if self.search.branch_parent.is_some() {
                                 let key: String = s.cli_session_id.chars().take(8).collect();
-                                format!("{place} · {} · {key}", s.runtime.executable())
+                                format!(
+                                    "{place} · {} · {key}",
+                                    self.host.agent_executable(s.runtime)
+                                )
                             } else {
-                                format!("{place} · {}", s.runtime.executable())
+                                format!("{place} · {}", self.host.agent_executable(s.runtime))
                             };
                             (
                                 glyph("❯"),

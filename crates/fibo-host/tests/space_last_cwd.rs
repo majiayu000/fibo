@@ -138,11 +138,63 @@ fn closing_a_terminal_remembers_where_an_unpinned_space_was() {
     // Remembered across a restart, and gone with the space.
     let h = Host::start(&root);
     assert!(same(h.workspace().space_start_dir("free"), &sub));
-    h.edit(Edit::RemoveSpace { id: "free".into() });
+    h.edit(Edit::DeleteSpace(h.workspace().space_removal("free")));
     assert!(!h.workspace().space_last_cwd.contains_key("free"));
     drop(h);
     let _ = fs::remove_dir_all(&root);
     let _ = fs::remove_dir_all(&work);
+}
+
+#[test]
+fn a_stale_space_removal_stops_nothing_and_replays_its_refusal() {
+    let root = std::env::temp_dir().join(format!("kl-rm-{}", uuid::Uuid::new_v4().simple()));
+    let h = Host::start(&root);
+    h.edit(space("free", ""));
+    h.edit(space("keep", ""));
+    h.open("free", "first", &root, &root);
+    h.open("keep", "other", &root, &root);
+    let confirmed = h.workspace().space_removal("free");
+    let request = Request::Edit {
+        request: Some(RequestId::fresh()),
+        edit: Edit::DeleteSpace(confirmed.clone()),
+    };
+    h.open("free", "later", &root, &root);
+    let refusal = rpc(&h.socket, &request).unwrap_err().to_string();
+    assert!(refusal.contains("再确认"), "{refusal}");
+    let w = h.workspace();
+    assert_eq!(w.tab_terminals("tab-first"), ["first"]);
+    assert_eq!(w.tab_terminals("tab-later"), ["later"]);
+    assert_eq!(w.terminals.len(), 3);
+    assert!(w.terminals.iter().all(|t| t.state == ProcessState::Running));
+    assert!(!w.space_last_cwd.contains_key("free"));
+
+    // Even when the original set returns, retrying the same request cannot delete it.
+    h.edit(Edit::ClosePane {
+        terminal: "later".into(),
+    });
+    assert_eq!(h.workspace().space_removal("free"), confirmed);
+    assert_eq!(rpc(&h.socket, &request).unwrap_err().to_string(), refusal);
+    h.edit(Edit::DeleteSpace(h.workspace().space_removal("free")));
+    let until = Instant::now() + Duration::from_secs(10);
+    while h
+        .workspace()
+        .terminals
+        .iter()
+        .any(|t| t.id == "first" && t.state == ProcessState::Running)
+    {
+        assert!(Instant::now() < until, "confirmed terminal kept running");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let w = h.workspace();
+    assert!(!w.spaces.iter().any(|s| s.id == "free"));
+    assert!(!w.space_last_cwd.contains_key("free"));
+    assert_eq!(w.tab_terminals("tab-other"), ["other"]);
+    assert!(w
+        .terminals
+        .iter()
+        .any(|t| t.id == "other" && t.state == ProcessState::Running));
+    drop(h);
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]

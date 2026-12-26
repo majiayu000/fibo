@@ -59,10 +59,10 @@ pub(super) fn list(
         // The window's own count beside a space put aside; what waits in it stays unlisted.
         space.waiting = Some(status::quiet_space_waiting(w, &space.id, now) as u32);
     }
-    let todos = (status::unfinished_todos(w, now).into_iter())
-        .map(|t| todo(w, t, now, role.allows("todooutcome")))
-        .collect();
     let others = fibo_core::remote_others::others(w, now);
+    let todos = (status::unfinished_todos(w, now).into_iter())
+        .map(|t| todo(w, t, now, role.allows("todooutcome"), &others.rows))
+        .collect();
     let others_more = others.more;
     let others = (others.rows.into_iter())
         .map(|mut other| {
@@ -110,19 +110,31 @@ fn controls(agent: Agent) -> fibo_remote::cards::AgentControls {
 
 /// A todo with what the phone shows of it: its state, your words, the progress so far, and
 /// the terminal of a conversation working on it.
-fn todo(w: &Workspace, t: &Task, now: u64, can_settle: bool) -> rp::Todo {
+fn todo(w: &Workspace, t: &Task, now: u64, can_settle: bool, others: &[rp::Other]) -> rp::Todo {
     let state = status::task_state(w, t, now);
     let log = w.task_logs.get(&t.id);
     let waiting = status::todo_waiting(w, &t.id, now);
     let of = |s: &&AgentSession| s.task.as_ref() == Some(&t.id);
-    let working = (w.agent_sessions.iter().map(|s| &**s)).filter(of);
-    let mut ours = waiting.iter().copied().chain(working);
-    let terminal = (ours.clone())
-        .find_map(|s| status::live_terminal(w, s))
-        .map(|term| term.id.clone());
-    let behind = (terminal.is_none())
-        .then(|| ours.find(|s| w.background_job(s).is_some()))
-        .flatten();
+    let mut working = (w.agent_sessions.iter().map(|s| &**s)).filter(of);
+    // Resolve both kinds of waiting target before falling back to ordinary work.
+    let live =
+        |s: &AgentSession| status::live_terminal(w, s).map(|term| (Some(term.id.clone()), None));
+    let background = |s: &AgentSession| w.background_job(s).map(|_| (None, Some(s.id.clone())));
+    let (terminal, session) = waiting
+        .iter()
+        .copied()
+        .find_map(|s| {
+            // A background question beyond the list cap cannot be opened here.
+            live(s).or_else(|| {
+                others
+                    .iter()
+                    .find(|o| o.session == s.id && o.kind == rp::OtherKind::Background)
+                    .map(|o| (None, Some(o.session.clone())))
+            })
+        })
+        .or_else(|| working.clone().find_map(live))
+        .or_else(|| working.find_map(background))
+        .unwrap_or_default();
     // A closed one keeps its day but is late for nothing, as `due_tasks`.
     let due = w.task_due(&t.id).filter(|_| !state.closed());
     let days = due.and_then(|day| days_until(day, now));
@@ -147,7 +159,7 @@ fn todo(w: &Workspace, t: &Task, now: u64, can_settle: bool) -> rp::Todo {
             .collect(),
         created: log.and_then(|l| l.created),
         terminal,
-        session: behind.map(|s| s.id.clone()),
+        session,
         due: due.map(str::to_owned),
         due_label: due.map(|day| due_label(day, now)),
         overdue: days.is_some_and(|d| d < 0),
@@ -220,7 +232,15 @@ mod tests {
             agent: Agent::Claude,
         };
         w.tasks.push(task("late"));
-        let read = |w: &Workspace| todo(w, w.tasks.last().unwrap(), now, true);
+        let read = |w: &Workspace| {
+            todo(
+                w,
+                w.tasks.last().unwrap(),
+                now,
+                true,
+                &fibo_core::remote_others::others(w, now).rows,
+            )
+        };
         let plain = read(&w);
         assert_eq!(
             (plain.due, plain.due_label, plain.waiting),
@@ -257,6 +277,62 @@ mod tests {
         assert_eq!(asked.waiting, Some(1));
         assert_eq!(asked.waiting_label.as_deref(), Some("1 个要你处理"));
         assert_eq!(asked.terminal.as_deref(), Some("pty-waiting"));
+
+        // The ordinary terminal stays open when the question moves into the background.
+        let s = w
+            .agent_sessions
+            .iter_mut()
+            .find(|s| s.id == "waiting")
+            .unwrap();
+        s.current = false;
+        s.terminal = None;
+        w.background_jobs.push(BackgroundJob {
+            id: "job".into(),
+            runtime: s.runtime,
+            cli_session_id: s.cli_session_id.clone(),
+        });
+        let behind = read(&w);
+        assert_eq!(behind.waiting, Some(1));
+        assert_eq!(
+            (behind.terminal, behind.session.as_deref()),
+            (None, Some("waiting"))
+        );
+    }
+
+    #[test]
+    fn todo_target_follows_priority() {
+        let mut w = fibo_core::sample::every_state();
+        let at = fibo_core::content::now();
+        w.agent_sessions
+            .retain(|s| matches!(s.id.as_str(), "review" | "waiting"));
+        for s in &mut w.agent_sessions {
+            s.task = Some("task".into());
+            if s.id == "waiting" {
+                s.current = false;
+                s.terminal = None;
+                w.background_jobs.push(BackgroundJob {
+                    id: "job".into(),
+                    runtime: s.runtime,
+                    cli_session_id: s.cli_session_id.clone(),
+                });
+            }
+        }
+        // The order the sessions reached disk must not trump the question.
+        w.agent_sessions.sort_by_key(|s| s.id == "waiting");
+        for _ in 0..2 {
+            let t = todo(
+                &w,
+                &w.tasks[0],
+                at,
+                true,
+                &fibo_core::remote_others::others(&w, at).rows,
+            );
+            assert_eq!(t.waiting, Some(2));
+            assert_eq!((t.terminal, t.session.as_deref()), (None, Some("waiting")));
+            let capped = todo(&w, &w.tasks[0], at, true, &[]);
+            assert_eq!(capped.terminal.as_deref(), Some("pty-review"));
+            w.agent_sessions.reverse();
+        }
     }
 
     /// 接着做 goes to the conversation working on a todo while its terminal is open.
@@ -276,10 +352,13 @@ mod tests {
             agent: Agent::Claude,
         });
         let now = fibo_core::content::now();
-        assert_eq!(todo(&w, w.tasks.last().unwrap(), now, true).terminal, None);
+        assert_eq!(
+            todo(&w, w.tasks.last().unwrap(), now, true, &[]).terminal,
+            None
+        );
         w.agent_sessions[session].task = Some("phone-todo".into());
         let live = status::live_terminal(&w, &w.agent_sessions[session]).map(|t| t.id.clone());
-        let t = todo(&w, w.tasks.last().unwrap(), now, true);
+        let t = todo(&w, w.tasks.last().unwrap(), now, true, &[]);
         assert_eq!(t.terminal, live);
         assert_eq!(
             t.state_label.as_deref(),
@@ -291,13 +370,16 @@ mod tests {
         for t in &mut w.terminals {
             t.state = ProcessState::Exited;
         }
-        assert_eq!(todo(&w, w.tasks.last().unwrap(), now, true).session, None);
+        assert_eq!(
+            todo(&w, w.tasks.last().unwrap(), now, true, &[]).session,
+            None
+        );
         w.background_jobs.push(BackgroundJob {
             id: "job".into(),
             runtime: s.runtime,
             cli_session_id: s.cli_session_id.clone(),
         });
-        let t = todo(&w, w.tasks.last().unwrap(), now, true);
+        let t = todo(&w, w.tasks.last().unwrap(), now, true, &[]);
         assert_eq!((t.terminal, t.session), (None, Some(s.id.clone())));
     }
 

@@ -363,15 +363,24 @@ fn addspace_replay_returns_the_same_space_after_the_desktop_moves_it() {
         .contains("请求号"));
     let matched = json!({ "op": "addspace", "path": first, "request": "matched-existing" });
     assert_eq!(phone.ok(matched.clone()), original);
-    h.call(Request::Edit {
-        request: None,
-        edit: Edit::UpdateSpace(Space {
+    for edit in [
+        Edit::RenameSpace {
             id: id.clone(),
-            cwd: moved.to_string_lossy().into_owned(),
+            seen: original["name"].as_str().unwrap().into(),
             name: "Renamed".into(),
-        }),
-    })
-    .unwrap();
+        },
+        Edit::SetSpaceDir {
+            id: id.clone(),
+            seen: original["cwd"].as_str().unwrap().into(),
+            cwd: moved.to_string_lossy().into_owned(),
+        },
+    ] {
+        h.call(Request::Edit {
+            request: None,
+            edit,
+        })
+        .unwrap();
+    }
     drop(phone);
     let mut phone = Remote::open(&h, None, &[]);
     fs::remove_dir(&first).unwrap();
@@ -390,7 +399,7 @@ fn addspace_replay_returns_the_same_space_after_the_desktop_moves_it() {
     assert_eq!(phone.ok(add.clone())["id"], id, "still the original space");
     h.call(Request::Edit {
         request: None,
-        edit: Edit::RemoveSpace { id: id.clone() },
+        edit: Edit::DeleteSpace(h.workspace().space_removal(&id)),
     })
     .unwrap();
     for request in [add, matched] {

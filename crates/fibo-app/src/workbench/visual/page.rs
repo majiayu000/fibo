@@ -317,16 +317,15 @@ impl Workbench {
                     .find(|t| t.id == "task1")
                     .unwrap()
                     .prompt();
-                let command = self
+                let agent = self
                     .workspace
                     .tasks
                     .iter()
                     .find(|t| t.id == "task1")
                     .unwrap()
-                    .agent
-                    .command();
+                    .agent;
                 self.layout.panes["pstart"].update(cx, |pane, cx| {
-                    pane.start_agent(&command, Some(text), None, cx)
+                    pane.start_agent(Some(agent), agent.command(), Some(text), false, None, cx)
                 });
             }
             "Cleanup" | "CleanupOpen" => {

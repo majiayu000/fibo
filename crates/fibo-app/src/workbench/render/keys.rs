@@ -197,6 +197,7 @@ impl Workbench {
         }
     }
     fn focus_pane(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.reveal_workbench(cx);
         self.nav.zoomed = None;
         self.nav.focused = Some(id.clone());
         self.sync_panes(cx);

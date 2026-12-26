@@ -37,6 +37,19 @@ impl Agent {
     pub fn all() -> Vec<Agent> {
         registry().specs.iter().map(|s| Agent(s.key)).collect()
     }
+    /// A single registry snapshot for the window. Templates and file paths stay here.
+    pub fn choices() -> Vec<AgentChoice> {
+        registry()
+            .specs
+            .iter()
+            .map(|s| AgentChoice {
+                agent: Agent(s.key),
+                name: s.name.clone(),
+                executable: s.executable.clone(),
+                input_hint: s.input_hint.clone(),
+            })
+            .collect()
+    }
     pub fn key(self) -> &'static str {
         self.0
     }
@@ -195,6 +208,15 @@ fn intern(key: &str) -> &'static str {
             k
         }
     }
+}
+
+/// What another machine needs to offer a start and recognize its input box.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentChoice {
+    pub agent: Agent,
+    pub name: String,
+    pub executable: String,
+    pub input_hint: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

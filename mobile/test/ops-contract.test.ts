@@ -260,6 +260,7 @@ describe('ops_v1.json cross-language contract', () => {
       spaceList: snap!.fields.spaceList,
       quietSpaces: snap!.fields.quietSpaces,
       todos: snap!.fields.todos,
+      others: snap!.fields.others,
       agentNames: snap!.fields.agentNames,
       link: {
         machine: 'mach-1',
@@ -272,6 +273,7 @@ describe('ops_v1.json cross-language contract', () => {
     };
     const inbox = shelve(arrange([machine], []), null);
     expect(inbox.pinned.map((i) => i.c.id)).toEqual([card.id]);
+    expect(inbox.ahead.map((i) => i.c.session)).toContain('sess-9');
 
     const todos = shelveTodos([machine], null);
     expect(todos.total).toBe(1);

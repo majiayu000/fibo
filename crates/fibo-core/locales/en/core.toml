@@ -154,6 +154,7 @@
 "先选好在哪个目录开工" = "Pick the folder to start in first"
 "这条待办没有在等你定要不要开工" = "This to-do is not waiting for you to decide on a start"
 "到期自动开工" = "Start on its due day"
+"{day} {time}（{host} 时间）" = "{day} {time} ({host} time)"
 "在 {cwd}" = "In {cwd}"
 "还没选目录" = "No folder picked"
 "换目录…" = "Change folder…"

@@ -11,6 +11,7 @@ use crate::{
     },
 };
 use fibo_core::{model::*, protocol::*};
+use forms::FormKind;
 use gpui::{Context, Entity, Focusable, Window, div, prelude::*, px};
 use requests::ShownSession;
 use std::{
@@ -33,8 +34,7 @@ pub struct Workbench {
     unsure: Option<(std::rc::Rc<str>, requests::Retry)>,
     /// An embedded host can fail while hidden. It owns its own retry.
     remote_note: Option<String>,
-    /// The notification route and the visible host, page and pane while it loads.
-    /// A newer choice takes precedence even if the local tab never changed.
+    /// Route and visible spot while loading. A newer choice wins even in the same local tab.
     pending_route: Option<(String, nav::Spot)>,
     /// The older host is being stopped; the app quits and reopens once it is gone.
     restarting: bool,
@@ -165,8 +165,7 @@ enum MenuPage {
     Why,
 }
 struct Form {
-    kind: FormKind,
-    cleanup_session: Option<(String, fibo_core::model::SeenSession)>,
+    defer: Option<forms::DeferTarget>,
     original: Option<Task>,
     fields: Vec<Entity<Field>>,
     agent: Agent,
@@ -179,12 +178,6 @@ struct Form {
     sending: Option<task_save::Save>,
     /// Typing in any field redraws the form's checks and preview.
     _watch: Vec<gpui::Subscription>,
-}
-#[derive(Clone, Copy)]
-enum FormKind {
-    Task,
-    Defer,
-    TaskDefer,
 }
 fn id() -> String {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -482,22 +475,21 @@ impl Workbench {
         let mut this = Self::initial(host, store, workspace, nav, search, cx);
         this.sidebar = sidebar_list::SidebarPrefs::load();
         this.machines = Self::start_machines(&this.host);
+        // An attached machine supplies its choices after the first greeting.
+        let welcome = this.first_run.on;
+        this.first_run.on &= !this.host.attached();
         if embedded {
             this.hosts.embedded = true;
-            // The welcome is this machine's (its marker is read here), never another's.
-            this.first_run.on = false;
             return this;
         }
         this.sync_panes(cx);
         this.follow_machines_file(cx);
         this.read_hooks(cx);
-        // Which Agent CLIs this machine has, once, in the background: the empty tab greys
-        // out the missing ones instead of starting a shell that says 「command not found」.
         this.probe_agents(cx);
         // A fresh install is greeted where the empty tab is, instead of with a bare shell.
         if this.first_run.on {
             this.start_first_run(cx);
-        } else if this.workspace.terminals.is_empty() && !this.nav.overview() {
+        } else if !welcome && this.workspace.terminals.is_empty() && !this.nav.overview() {
             this.launch(false, None, cx);
         }
         this
@@ -613,7 +605,7 @@ impl Workbench {
                 subagents_all: HashSet::new(),
                 workflows_open: HashSet::new(),
                 space_menu: None,
-                space_removing: false,
+                space_removing: None,
                 choosing_dir: None,
                 folder_field: None,
                 space_quieting: false,
@@ -660,10 +652,14 @@ impl Workbench {
         w: Workspace,
         cx: &mut Context<Self>,
     ) {
+        let first_snapshot = self.store.workspace_instance().is_none();
         if self
             .store
             .accept_workspace(instance, w.revision, self.workspace.revision)
         {
+            if first_snapshot {
+                self.search.retire_messages();
+            }
             self.replace_workspace(w, cx);
         }
     }
@@ -693,8 +689,7 @@ impl Workbench {
                 .unwrap_or(queue.len());
             }
         }
-        // The host still holds the pre-drag ratio until mouse-up. Keep the local
-        // preview while accepting everything else in its snapshot.
+        // Keep the local drag preview until mouse-up while accepting the rest of the snapshot.
         if let Some(drag) = &mut self.layout.drag
             && !drag.preserve_preview(&mut self.workspace, &mut w)
         {
@@ -704,7 +699,8 @@ impl Workbench {
         {
             crate::desktop::notifications_enable();
         }
-        self.workspace = w;
+        let old_spaces = std::mem::replace(&mut self.workspace, w).spaces;
+        self.follow_removed_spaces(&old_spaces);
         self.facts.forget();
         self.first_run_follow(cx);
         if let Some(view) = &self.settings
@@ -748,12 +744,8 @@ impl Workbench {
             || previous.terminal_reports != status.terminal_reports
             || trust_asked(previous) != trust_asked(&status);
         self.follow_plugins(status.plugins_revision, cx);
-        if remote_changed && let Some(view) = &self.settings {
-            let remote = status.remote.clone();
-            view.update(cx, |v, cx| {
-                v.remote = remote;
-                cx.notify();
-            });
+        if remote_changed {
+            self.refresh_remote_settings(&status.remote, cx);
         }
         self.store.set_recognition(status, self.workspace.revision);
         if self.store.follow(revision, self.workspace.revision) {

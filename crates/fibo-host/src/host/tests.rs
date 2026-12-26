@@ -174,6 +174,56 @@ fn settings_reject_a_conflicting_choice_and_legacy_full_write() {
 }
 
 #[test]
+fn space_edits_merge_across_windows_and_a_retry_cannot_undo_a_later_rename() {
+    let (host, root) = fixture();
+    let shared = Arc::new(Mutex::new(host));
+    let save = |edit, request| {
+        client::dispatch(
+            &shared,
+            Request::Edit {
+                edit,
+                request: Some(request),
+            },
+        )
+    };
+    let original = Space {
+        id: "s".into(),
+        name: "before".into(),
+        cwd: "/old".into(),
+    };
+    save(Edit::AddSpace(original.clone()), RequestId::fresh()).unwrap();
+    let rename = |seen: &str, name: &str| Edit::RenameSpace {
+        id: original.id.clone(),
+        seen: seen.into(),
+        name: name.into(),
+    };
+    let request = RequestId::fresh();
+    let first = rename(&original.name, "first");
+    save(first.clone(), request.clone()).unwrap();
+    save(
+        Edit::SetSpaceDir {
+            id: original.id.clone(),
+            seen: original.cwd.clone(),
+            cwd: "/picked".into(),
+        },
+        RequestId::fresh(),
+    )
+    .unwrap();
+    save(rename("first", "latest"), RequestId::fresh()).unwrap();
+    // The original receipt still succeeds. A new request with the same stale
+    // arguments must fail, and the original id cannot authorize changed input.
+    save(first.clone(), request.clone()).unwrap();
+    assert!(save(first, RequestId::fresh()).is_err());
+    assert!(save(rename("latest", "first"), request).is_err());
+    drop(shared);
+    let (store, loaded) = Store::open(&root).unwrap();
+    assert_eq!(loaded.spaces[0].name, "latest");
+    assert_eq!(loaded.spaces[0].cwd, "/picked");
+    drop(store);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_workspace_write_error_stays_visible_until_a_commit_succeeds() {
     let (mut host, root) = fixture();
     let revision = host.workspace.revision;

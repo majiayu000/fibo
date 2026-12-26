@@ -28,6 +28,7 @@ macro_rules! rest_fields {
             pinned_terminals,
             seen_turns,
             scheduled,
+            due_start_times,
             review_branches,
             spaces,
             tasks,

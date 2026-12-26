@@ -442,7 +442,7 @@ fn tab_order_and_removed_spaces_survive_reopen() {
     .unwrap();
     let err = w
         .clone()
-        .edit(Edit::RemoveSpace { id: "gone".into() })
+        .edit(Edit::DeleteSpace(w.space_removal("gone")))
         .unwrap_err();
     assert!(err.contains("1 个没收尾的待办"), "{err}");
     w.edit(Edit::SetTaskOutcome {
@@ -451,10 +451,10 @@ fn tab_order_and_removed_spaces_survive_reopen() {
         outcome: Outcome::Abandoned,
     })
     .unwrap();
-    w.edit(Edit::RemoveSpace { id: "gone".into() }).unwrap();
+    w.edit(Edit::DeleteSpace(w.space_removal("gone"))).unwrap();
     assert!(
         w.clone()
-            .edit(Edit::RemoveSpace { id: "keep".into() })
+            .edit(Edit::DeleteSpace(w.space_removal("keep")))
             .is_err(),
         "last space stays"
     );

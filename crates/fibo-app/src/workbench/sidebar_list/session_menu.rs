@@ -1,5 +1,23 @@
 use super::*;
 
+impl ShownSession {
+    /// Only the parent can reverse a parent closure. Both the expanded row and
+    /// the context menu take you there without changing either outcome.
+    pub(in crate::workbench) fn ending_action(
+        &self,
+        undo: &'static str,
+    ) -> (&'static str, SessionAction) {
+        if let Some(id) = &self.closed_task {
+            return (t!("打开待办详情"), SessionAction::ParentTodo(id.clone()));
+        }
+        let (label, next) = match self.seen.outcome {
+            Outcome::Open => (t!("标记完成"), Outcome::Completed),
+            _ => (undo, Outcome::Open),
+        };
+        (label, SessionAction::Settle(next, Box::new(self.clone())))
+    }
+}
+
 impl Workbench {
     pub(in crate::workbench) fn session_menu_host(&self) -> Option<&str> {
         self.layout.session_menu.as_ref()?.0.as_deref()
@@ -33,7 +51,6 @@ impl Workbench {
         session: &ShownSession,
     ) -> Vec<(&'static str, SessionAction)> {
         let terminal = session.terminal.clone();
-        let settle = |outcome| SessionAction::Settle(outcome, Box::new(session.clone()));
         let mut out = vec![(t!("打开"), SessionAction::Open)];
         if let Some(t) = terminal.as_ref().filter(|_| self.can_pin()) {
             let pinned = self.pins().contains(t);
@@ -47,15 +64,15 @@ impl Workbench {
             ));
         }
         out.push((t!("重命名"), SessionAction::Rename));
-        out.push(match session.seen.outcome {
-            Outcome::Open => (t!("标记完成"), settle(Outcome::Completed)),
-            _ => (t!("撤销结局"), settle(Outcome::Open)),
-        });
+        out.push(session.ending_action(t!("撤销结局")));
         if let Some(t) = terminal {
             out.push((t!("关闭终端"), SessionAction::Close(t)));
         }
-        if session.seen.outcome != Outcome::Abandoned {
-            out.push((t!("放弃"), settle(Outcome::Abandoned)));
+        if session.closed_task.is_none() && session.seen.outcome != Outcome::Abandoned {
+            out.push((
+                t!("放弃"),
+                SessionAction::Settle(Outcome::Abandoned, Box::new(session.clone())),
+            ));
         }
         out
     }
@@ -130,7 +147,13 @@ impl Workbench {
             }
             owner.session_action(id, action, drawn, window, cx)
         });
-        if run == Some(false) && host.is_some() && matches!(action, SessionAction::Settle(..)) {
+        if run == Some(false)
+            && host.is_some()
+            && matches!(
+                action,
+                SessionAction::Settle(..) | SessionAction::ParentTodo(_)
+            )
+        {
             // A local refusal has no host receipt to forward out of the embedded view.
             self.error = self
                 .sidebar_source(host, cx)
@@ -140,7 +163,10 @@ impl Workbench {
         if run == Some(true)
             && matches!(
                 action,
-                SessionAction::Open | SessionAction::Continue | SessionAction::Close(_)
+                SessionAction::Open
+                    | SessionAction::Continue
+                    | SessionAction::Close(_)
+                    | SessionAction::ParentTodo(_)
             )
         {
             self.show_sidebar_owner(host, window, cx);
@@ -170,6 +196,17 @@ impl Workbench {
             SessionAction::Pin(terminal) => self.toggle_pin(terminal, cx),
             SessionAction::Rename => self.rename_session(id, window, cx),
             SessionAction::Close(terminal) => self.close_pane(terminal, cx),
+            SessionAction::ParentTodo(task) => {
+                if self.shown_session(id).and_then(|s| s.closed_task).as_ref() != Some(task)
+                    || !self.workspace.tasks.iter().any(|t| t.id == *task)
+                {
+                    self.error = Some(t!("卡片已变化，请看过当前内容再操作").into());
+                    self.unsure = None;
+                    cx.notify();
+                    return false;
+                }
+                self.go(Navigate::Task(task.clone()), cx);
+            }
             SessionAction::Settle(outcome, shown) => {
                 return self.settle_session(shown, outcome.clone(), drawn, cx);
             }
@@ -229,5 +266,46 @@ impl Workbench {
             );
         }
         assert_eq!(menus[0], menus[1]);
+    }
+}
+
+#[cfg(all(test, feature = "visual-test"))]
+#[gpui::test]
+fn undo_names_closing_owner(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    for outcome in [Outcome::Completed, Outcome::Abandoned] {
+        let mut ws = fibo_core::sample::every_state();
+        ws.agent_sessions.retain(|s| s.id == "tasked");
+        ws.agent_sessions[0].current = false;
+        ws.task_outcomes.insert("task".into(), outcome.clone());
+        let bench = crate::workbench::tests::bench(cx, "here", ws);
+        bench.update_in(cx, |w, window, cx| {
+            let shown = w.shown_session("tasked").unwrap();
+            let menu = w.session_menu_entries(&shown);
+            assert!(
+                !menu
+                    .iter()
+                    .any(|(_, a)| matches!(a, SessionAction::Settle(..)))
+            );
+            let (label, action) = shown.ending_action(t!("撤销完成"));
+            assert_eq!(label, t!("打开待办详情"));
+            assert!(
+                menu.iter()
+                    .any(|(_, a)| matches!(a, SessionAction::ParentTodo(task) if task == "task"))
+            );
+            w.dispatch_session_action(None, "tasked", &action, window, cx);
+            assert_eq!(w.nav.task_detail.as_deref(), Some("task"));
+            assert_eq!(w.workspace.task_outcomes["task"], outcome);
+            assert_eq!(w.workspace.agent_sessions[0].outcome, Outcome::Open);
+            w.nav.task_detail = None;
+            w.workspace.task_outcomes.clear();
+            w.dispatch_session_action(None, "tasked", &action, window, cx);
+            assert!(w.nav.task_detail.is_none());
+            let shown = w.shown_session("tasked").unwrap();
+            assert!(matches!(
+                shown.ending_action(t!("撤销结局")).1,
+                SessionAction::Settle(Outcome::Completed, _)
+            ));
+        });
     }
 }

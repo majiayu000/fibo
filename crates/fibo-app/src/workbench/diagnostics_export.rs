@@ -160,10 +160,16 @@ mod tests {
         let old = logs.join("old");
         let peer = serve(
             &forward,
-            Reply::Logs(vec![LogTail {
-                name: "host.log".into(),
-                text: "remote host\n".into(),
-            }]),
+            Reply::Logs(vec![
+                LogTail {
+                    name: "host.log".into(),
+                    text: "remote host\n".into(),
+                },
+                LogTail {
+                    name: "remote-log.jsonl".into(),
+                    text: "remote activity\n".into(),
+                },
+            ]),
         );
         let older = serve(&old, Reply::Error("unknown variant DiagnosticLogs".into()));
         let folder = export(
@@ -196,6 +202,11 @@ mod tests {
             "local crash\n"
         );
         assert!(!here.join("host.log").exists());
+        assert!(!here.join("remote-log.jsonl").exists());
+        assert_eq!(
+            fs::read_to_string(folder.join("This-Computer-2/remote-log.jsonl")).unwrap(),
+            "remote activity\n"
+        );
         assert_eq!(
             fs::read_to_string(folder.join("This-Computer-2/host.log")).unwrap(),
             "remote host\n"

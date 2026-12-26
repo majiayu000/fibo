@@ -194,21 +194,7 @@ impl Workbench {
 
     /// The sessions the sidebar would show: working ones and those that need you.
     fn status_sessions(&self) -> (Vec<&AgentSession>, Vec<&AgentSession>) {
-        let needs = self.needs_you();
-        let working = self
-            .workspace
-            .agent_sessions
-            .iter()
-            .map(|s| &**s)
-            .filter(|s| {
-                s.current
-                    && self.session_hidden(s).is_none()
-                    && !self.session_closed(s)
-                    && status_of(&self.workspace, s).moving()
-                    && !needs.iter().any(|n| n.id == s.id)
-            })
-            .collect();
-        (working, needs)
+        (self.facts().working(&self.workspace), self.needs_you())
     }
 
     fn quota_cells(&self, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
@@ -239,6 +225,7 @@ impl Workbench {
             .gap(px(T::S10));
         let mut said = Vec::new();
         for (agent, quota) in pins.readings(&all) {
+            let name = self.host.agent_name(agent);
             let stale = quota.is_some_and(|q| q.stale(now));
             let mut cell = div()
                 .flex()
@@ -247,13 +234,17 @@ impl Workbench {
                 .px(px(T::S4))
                 .rounded(px(T::CHIP_RADIUS))
                 .bg(T::color(T::chip()))
-                .child(super::board::agent_mark(agent, T::color(T::secondary())))
+                .child(super::board::named_mark(
+                    agent,
+                    &name,
+                    T::color(T::secondary()),
+                ))
                 .when(stale, |d| {
                     d.child(div().text_color(T::color(T::muted())).child("*"))
                 });
             let slot = div().flex_shrink_0().flex().items_center().h(row_height);
             let Some(quota) = quota else {
-                let waiting = t!("{name} · 等待新读数", name = agent.name());
+                let waiting = t!("{name} · 等待新读数", name);
                 said.push(waiting.clone());
                 row = row.child(slot.child(cell.child(label(waiting))));
                 continue;
@@ -272,7 +263,7 @@ impl Workbench {
             }
             for (i, w) in windows.iter().enumerate() {
                 let (fill, ink) = colors(w, stale);
-                said.push(format!("{} {} {}%", agent.name(), w.label(), w.used));
+                said.push(format!("{name} {} {}%", w.label(), w.used));
                 cell = cell
                     .when(i > 0, |d| {
                         d.child(div().text_color(T::color(T::muted())).child("·"))
@@ -372,12 +363,13 @@ impl Workbench {
             .iter()
             .any(|(_, q)| q.windows.iter().any(|w| !w.name.is_empty()));
         for (agent, quota) in readings {
+            let name = self.host.agent_name(agent);
             let stale = quota.is_some_and(|q| q.stale(now));
             let pinned = pins.0.contains(&agent);
             let mut head = div().flex().items_baseline().gap(px(T::S6)).child(
                 div().font_weight(gpui::FontWeight::SEMIBOLD).child(format!(
                     "{}{}",
-                    agent.name(),
+                    name,
                     if stale { " *" } else { "" }
                 )),
             );
@@ -397,7 +389,7 @@ impl Workbench {
                 .when_some(quota.filter(|q| q.at != 0), |d, q| {
                     d.child(label(t!("读数 {v1}", v1 = ago(q.at, now))))
                 })
-                .child(Self::pin_chip(agent, pinned));
+                .child(Self::pin_chip(agent, &name, pinned));
             let mut block = div()
                 .flex()
                 .flex_col()
@@ -485,16 +477,16 @@ impl Workbench {
         )
     }
 
-    fn pin_chip(agent: Agent, pinned: bool) -> gpui::Stateful<gpui::Div> {
+    fn pin_chip(agent: Agent, name: &str, pinned: bool) -> gpui::Stateful<gpui::Div> {
         let text = if pinned {
             t!("取消固定")
         } else {
             t!("固定到状态栏")
         };
         let action = if pinned {
-            t!("从状态栏取消固定 {name}", name = agent.name())
+            t!("从状态栏取消固定 {name}", name)
         } else {
-            t!("状态栏固定显示 {name}", name = agent.name())
+            t!("状态栏固定显示 {name}", name)
         };
         div()
             .id(gpui::SharedString::from(format!(
@@ -537,7 +529,7 @@ impl Workbench {
         Some(if w.resets_at > now {
             t!(
                 "{name} {label}额度已用 {used}%，{v4}后重置",
-                name = session.runtime.name(),
+                name = self.host.agent_name(session.runtime),
                 label = w.label(),
                 used = w.used,
                 v4 = left(w.resets_at, now)
@@ -545,7 +537,7 @@ impl Workbench {
         } else {
             t!(
                 "{name} {label}额度已用 {used}%",
-                name = session.runtime.name(),
+                name = self.host.agent_name(session.runtime),
                 label = w.label(),
                 used = w.used
             )

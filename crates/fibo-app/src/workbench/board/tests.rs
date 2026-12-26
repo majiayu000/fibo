@@ -137,15 +137,15 @@ fn a_running_card_says_what_its_turn_is_at() {
 #[test]
 fn mixed_columns_keep_one_order() {
     let mut keyed = vec![
-        (2, 30, "local-new".into(), None),
-        (0, 50, "remote-asks".into(), None),
-        (2, 10, "remote-old".into(), None),
+        (2, 30, "local-new", ()),
+        (0, 50, "remote-asks", ()),
+        (2, 10, "remote-old", ()),
     ];
     order_indexed(Column::Needs, &mut keyed);
-    let ids: Vec<_> = keyed.iter().map(|k| k.2.as_str()).collect();
+    let ids: Vec<_> = keyed.iter().map(|k| k.2).collect();
     assert_eq!(ids, ["remote-asks", "remote-old", "local-new"]);
     order_indexed(Column::Review, &mut keyed);
-    let ids: Vec<_> = keyed.iter().map(|k| k.2.as_str()).collect();
+    let ids: Vec<_> = keyed.iter().map(|k| k.2).collect();
     assert_eq!(ids, ["remote-asks", "local-new", "remote-old"]);
 }
 
@@ -178,13 +178,13 @@ fn running_board_keeps_turn_order_as_output_arrives() {
         let at = board_time(&w, &s, Column::Running);
         assert_eq!(at, 100);
         let mut cards = vec![
-            (0, at, "local".to_owned(), Some(1)),
-            (0, 200, "remote".to_owned(), None),
-            (0, 100, "another".to_owned(), Some(0)),
+            (0, at, "local", Some(1)),
+            (0, 200, "remote", None),
+            (0, 100, "another", Some(0)),
         ];
         order_indexed(Column::Running, &mut cards);
         assert_eq!(
-            cards.iter().map(|k| k.2.as_str()).collect::<Vec<_>>(),
+            cards.iter().map(|k| k.2).collect::<Vec<_>>(),
             ["remote", "another", "local"]
         );
         assert_eq!(cards[2].3, Some(1));
@@ -196,7 +196,7 @@ fn running_board_keeps_turn_order_as_output_arrives() {
 #[test]
 fn what_blocks_an_agent_comes_first_in_needs_whichever_machine_has_it() {
     let card = |status: Option<&str>, waiting: Option<&str>| {
-        card_tier(
+        order::card_tier(
             &serde_json::from_value(serde_json::json!({
                 "id":"t", "space":"s", "tab":"tab", "cwd":"/", "phase":"idle",
                 "status": status, "waiting": waiting,
@@ -205,19 +205,14 @@ fn what_blocks_an_agent_comes_first_in_needs_whichever_machine_has_it() {
         )
     };
     let mut keyed = vec![
-        (needs_order(Status::Review), 10, "finished".into(), None),
-        (
-            card(Some("review"), None),
-            20,
-            "remote-finished".into(),
-            None,
-        ),
-        (needs_order(Status::Error), 30, "failed".into(), None),
-        (card(None, Some("?")), 40, "remote-asks".into(), None),
-        (needs_order(Status::Waiting), 50, "asks".into(), None),
+        (needs_order(Status::Review), 10, "finished", ()),
+        (card(Some("review"), None), 20, "remote-finished", ()),
+        (needs_order(Status::Error), 30, "failed", ()),
+        (card(None, Some("?")), 40, "remote-asks", ()),
+        (needs_order(Status::Waiting), 50, "asks", ()),
     ];
     order_indexed(Column::Needs, &mut keyed);
-    let ids: Vec<_> = keyed.iter().map(|k| k.2.as_str()).collect();
+    let ids: Vec<_> = keyed.iter().map(|k| k.2).collect();
     assert_eq!(
         ids,
         [
@@ -228,4 +223,189 @@ fn what_blocks_an_agent_comes_first_in_needs_whichever_machine_has_it() {
             "remote-finished"
         ]
     );
+}
+
+#[test]
+fn a_terminal_name_does_not_break_a_tie_between_sessions() {
+    use fibo_remote::protocol::Card;
+    let terminal = |id: &str, session: &str| -> Card {
+        serde_json::from_value(serde_json::json!({
+            "id":id, "space":"s", "tab":"tab", "cwd":"/", "phase":"working",
+            "session":session, "running_since":100, "updated":120, "status":"review",
+        }))
+        .unwrap()
+    };
+    let cards = [terminal("a", "z"), terminal("z", "a")];
+    for column in [Column::Running, Column::Needs, Column::Review] {
+        let mut rows = cards.each_ref().map(|card| {
+            let (tier, at, session) = order::terminal_order(card, column);
+            (tier, at, session, remote::remote_id(0, &card.id))
+        });
+        assert_eq!(rows[0].1, if column == Column::Running { 100 } else { 120 });
+        order_indexed(column, &mut rows);
+        assert_eq!(rows[0].2, "a");
+        assert_eq!(rows[0].3, remote::remote_id(0, "z"));
+    }
+}
+
+#[cfg(feature = "visual-test")]
+mod parity {
+    use super::*;
+    use crate::machines::{Link, Remote, Spec};
+    use crate::workbench::tests::bench;
+    use fibo_core::{
+        protocol::{HooksPrompt, RecognitionStatus},
+        remote_cards,
+        sample::every_state,
+    };
+    use gpui::{TestAppContext, VisualTestContext};
+
+    fn with_remote(
+        cx: &mut VisualTestContext,
+        ws: Workspace,
+        seen: RecognitionStatus,
+    ) -> Entity<Workbench> {
+        let machine = Remote::new(Spec::new("far".into()));
+        let at = now();
+        {
+            let mut view = crate::sync::lock(&machine.view);
+            view.link = Link::Online;
+            view.snapshot = Some(("far".into(), 1));
+            view.terminals = remote_cards::cards(&ws, &seen, at);
+            view.board_history = remote::board_history(&ws, &view.terminals, at).into();
+        }
+        let far = bench(cx, "far", ws);
+        far.update(cx, |w, _| {
+            w.store.set_recognition(seen, w.workspace.revision)
+        });
+        let here = bench(cx, "here", Workspace::default());
+        here.update(cx, |w, _| {
+            w.machines.push(machine);
+            w.hosts.views.push(("far".into(), far));
+            w.refresh_remote_waiting();
+        });
+        here
+    }
+
+    #[gpui::test]
+    fn hook_order_matches_board(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let mut ws = every_state();
+        ws.agent_sessions
+            .retain(|s| matches!(s.id.as_str(), "review" | "error"));
+        let mut seen = RecognitionStatus::default();
+        seen.terminal_hooks.insert(
+            "pty-review".into(),
+            HooksPrompt {
+                instance: "hook".into(),
+                agent: Agent::Claude,
+                question: "Review hooks".into(),
+            },
+        );
+        let here = with_remote(cx, ws, seen);
+        here.update(cx, |w, cx| {
+            let remote = w.remote_cards(cx, |_| {});
+            assert_eq!(
+                w.board_column_items(Column::Needs, &[], &remote).0,
+                ["remote:0:pty-review", "remote:0:pty-error"]
+            );
+            let owner = w.machine_view(0).unwrap();
+            let local = owner.read(cx);
+            let rows: Vec<_> = local
+                .workspace
+                .agent_sessions
+                .iter()
+                .enumerate()
+                .map(|(i, s)| (i, &**s))
+                .collect();
+            assert_eq!(
+                local.board_column_items(Column::Needs, &rows, &[]).0,
+                ["review", "error"]
+            );
+            let sessions = local.column_sessions(Column::Needs, now());
+            assert_eq!(
+                sessions.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+                ["review", "error"]
+            );
+        });
+    }
+
+    fn active_and_history(agent: Agent) -> Workspace {
+        let mut ws = every_state();
+        ws.agent_sessions
+            .retain(|s| matches!(s.id.as_str(), "review" | "exited"));
+        for s in &mut ws.agent_sessions {
+            s.runtime = agent;
+            s.current = s.id == "review";
+        }
+        ws
+    }
+
+    #[gpui::test]
+    fn agent_filter_preserves_identity(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let agent = Agent::from_key("audit-custom-x");
+        let here = with_remote(cx, active_and_history(agent), Default::default());
+        here.update(cx, |w, cx| {
+            w.overview.agent = Some(agent);
+            let mut counts = vec![];
+            let rows = w.remote_cards(cx, |a| counts.push(a));
+            assert_eq!(
+                rows.iter().filter_map(|r| r.session()).collect::<Vec<_>>(),
+                ["review", "exited"]
+            );
+            assert_eq!(counts, [agent, agent]);
+            w.overview.agent = Some(Agent::Claude);
+            assert!(w.remote_cards(cx, |_| {}).is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn offline_counts_exclude_copies(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let here = with_remote(cx, active_and_history(Agent::Claude), Default::default());
+        here.update(cx, |w, cx| {
+            for (link, count) in [
+                (Link::Online, 1),
+                (Link::Offline("disconnected".into()), 0),
+                (Link::Online, 1),
+            ] {
+                crate::sync::lock(&w.machines[0].view).link = link;
+                w.refresh_remote_waiting();
+                let mut agents = 0;
+                let cards = w.remote_cards(cx, |_| agents += 1);
+                assert_eq!(heading::unfinished_on(&[], &cards).elsewhere, count * 2);
+                assert_eq!(agents, count * 2);
+                for column in [Column::Review, Column::Needs] {
+                    let (ids, _, active) = w.board_column_items(column, &[], &cards);
+                    assert_eq!(ids.len(), 1);
+                    assert_eq!(active, count, "{column:?}");
+                }
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn changed_filter_covers_done(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let mut ws = every_state();
+        ws.agent_sessions.retain(|s| s.id == "review");
+        ws.task_outcomes.insert("task".into(), Outcome::Completed);
+        let here = bench(cx, "here", ws);
+        here.update_in(cx, |w, window, cx| {
+            w.overview.since = 1;
+            for changed in [false, true, false] {
+                w.overview.changed_only = changed;
+                let _ = w.board_body_content(window, cx);
+                let columns = w.overview.columns.borrow();
+                assert_eq!(columns[&Column::Needs].ids, ["review"]);
+                let done = &columns[&Column::Done].ids;
+                if changed {
+                    assert!(done.is_empty());
+                } else {
+                    assert_eq!(done, &["todo:task"]);
+                }
+            }
+        });
+    }
 }

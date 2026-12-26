@@ -82,3 +82,111 @@ mod tests {
         assert!(!find("清屏").0.contains(&Action::Clear));
     }
 }
+
+#[cfg(all(test, feature = "visual-test"))]
+mod window_commands {
+    use super::*;
+    use crate::machines::{Remote, Spec};
+    use crate::workbench::hosts::HostEvent;
+    use crate::workbench::tests::bench;
+    use gpui::TestAppContext;
+
+    fn actions(w: &Workbench, query: &str) -> Vec<Hit> {
+        w.search_sections(query)
+            .into_iter()
+            .flat_map(|s| s.hits)
+            .collect()
+    }
+
+    #[gpui::test]
+    fn next_waiting_shows_the_window_queue_in_both_palettes(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let local = bench(cx, "here", Workspace::default());
+        let embedded = bench(cx, "remote", Workspace::default());
+        embedded.update(cx, |w, _| w.hosts.embedded = true);
+        local.update(cx, |w, cx| {
+            let waiting = |w: &Workbench| {
+                actions(w, "").into_iter().find_map(|hit| match hit {
+                    Hit::NextWaiting(n) => Some(n),
+                    _ => None,
+                })
+            };
+            assert_eq!(waiting(w), None);
+            // Only a different computer has work. Its second alias adds no rows.
+            for host in ["ssh", "relay"] {
+                let card = serde_json::from_value(serde_json::json!({
+                    "id":"same", "space":"space", "tab":"tab", "cwd":"/",
+                    "phase":"idle", "agent":"codex", "session":"ask", "needs_you":true,
+                    "status": Status::Waiting.key(),
+                }))
+                .unwrap();
+                let remote = Remote::fixed(Spec::new(host.into()), vec![], vec![card]);
+                crate::sync::lock(&remote.view).snapshot = Some(("other".into(), 1));
+                w.machines.push(remote);
+            }
+            w.refresh_remote_waiting();
+            w.share_window_sidebar(&embedded, Some(w.sidebar_width()), cx);
+            assert!(w.needs_you().is_empty());
+            assert_eq!(w.wants().0, 1);
+            assert_eq!(waiting(w), Some(1));
+            assert_eq!(waiting(embedded.read(cx)), Some(1));
+            crate::sync::lock(&w.machines[1].view).snapshot = Some(("another".into(), 1));
+            w.refresh_remote_waiting();
+            w.share_window_sidebar(&embedded, None, cx);
+            assert_eq!(waiting(w), Some(2));
+            assert_eq!(waiting(embedded.read(cx)), Some(2));
+            w.machines.clear();
+            w.refresh_remote_waiting();
+            w.share_window_sidebar(&embedded, None, cx);
+            assert_eq!(waiting(embedded.read(cx)), None);
+        });
+    }
+
+    #[gpui::test]
+    fn embedded_palette_lists_and_requests_the_windows_sidebar_presets(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let local = bench(cx, "here", Workspace::default());
+        let far = bench(cx, "other", Workspace::default());
+        far.update(cx, |w, _| {
+            w.hosts.embedded = true;
+            w.sidebar.preset = "directory".into();
+        });
+        let requested = local.update(cx, |w, cx| {
+            let choice = cx.new(|cx| {
+                cx.subscribe(&far, |choice, _, event, _| {
+                    if let HostEvent::ChooseSidebarPreset(id) = event {
+                        *choice = Some(id.clone());
+                    }
+                })
+                .detach();
+                None
+            });
+            w.machines
+                .push(Remote::fixed(Spec::new("far".into()), vec![], vec![]));
+            w.sidebar.preset = "machine-fold".into();
+            w.share_window_sidebar(&far, None, cx);
+            choice
+        });
+        far.update_in(cx, |w, window, cx| {
+            w.open_palette(window, cx);
+            let views = actions(w, "视图");
+            assert!(views.contains(&Hit::View {
+                id: "machine-fold".into(),
+                active: true
+            }));
+            assert!(views.contains(&Hit::View {
+                id: "directory".into(),
+                active: false
+            }));
+            let rail = views
+                .into_iter()
+                .find(|h| matches!(h, Hit::View { id, .. } if id == "machine-rail"))
+                .unwrap();
+            w.open_hit(rail, window, cx);
+            assert!(!w.search.is_open());
+            assert_eq!(w.sidebar.preset, "directory");
+        });
+        cx.run_until_parked();
+        requested.read_with(cx, |id, _| assert_eq!(id.as_deref(), Some("machine-rail")));
+    }
+}

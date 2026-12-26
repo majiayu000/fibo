@@ -89,9 +89,11 @@ fn host_started_task_waits_for_real_agent_input(cx: &mut gpui::TestAppContext) {
             state.vt = Some(vt);
         }
         p.start_agent(
-            "codex",
-            Some("Send the original task words".into()),
             Some(Agent::Codex),
+            "codex".into(),
+            Some("Send the original task words".into()),
+            true,
+            None,
             cx,
         );
         assert!(
@@ -151,7 +153,13 @@ fn reply_branch_waits_at_the_agent_prompt_for_manual_enter(cx: &mut gpui::TestAp
     pane.update_in(cx, |pane, window, cx| {
         window.focus(&pane.focus, cx);
         screen(pane, b"\x1b[?2004hproject % ");
-        pane.start_reply_draft(Agent::Codex, "original reply\nlast line".into(), cx);
+        pane.start_reply_draft(
+            Agent::Codex,
+            Agent::Codex.command(),
+            "original reply\nlast line".into(),
+            None,
+            cx,
+        );
         pane.step_handoff(cx);
         assert!(matches!(pane.handoff_state(), Some(HandoffState::Waiting)));
 
@@ -178,4 +186,82 @@ fn reply_branch_waits_at_the_agent_prompt_for_manual_enter(cx: &mut gpui::TestAp
 
     cx.simulate_keystrokes("enter");
     pane.read_with(cx, |pane, _| assert!(pane.handoff_state().is_none()));
+}
+
+#[cfg(feature = "visual-test")]
+#[gpui::test]
+fn a_delayed_agent_command_cannot_be_typed_into_a_new_instance(cx: &mut gpui::TestAppContext) {
+    use super::{Agent, Pane};
+    use crate::connection::Connection;
+    use fibo_core::terminal::Vt;
+
+    let socket = std::env::temp_dir().join("agent-handoff/workbench.sock");
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let (tx, rx) = futures::channel::mpsc::unbounded();
+        Pane::with(
+            Connection::unstarted(false),
+            socket.clone(),
+            "t",
+            tx,
+            rx,
+            cx,
+        )
+    });
+    crate::attach::as_far(&socket, || {
+        pane.update(cx, |pane, cx| {
+            let mut vt = Vt::new(80, 24).unwrap();
+            vt.feed(b"\x1b[?2004hproject % ");
+            {
+                let mut state = pane.connection.state.lock().unwrap();
+                state.instance = Some("replacement".into());
+                state.writable = true;
+                state.vt = Some(vt);
+            }
+            pane.start_agent(
+                Some(Agent::Codex),
+                "codex --chosen".into(),
+                None,
+                false,
+                Some("chosen".into()),
+                cx,
+            );
+            pane.step_handoff(cx);
+            assert!(pane.handoff.is_none());
+            assert_eq!(
+                pane.local_error.as_deref(),
+                Some(t!("后台连接已更换，请重新打开后再试"))
+            );
+            pane.connection.state.lock().unwrap().instance = Some("chosen".into());
+            pane.start_agent(
+                Some(Agent::Codex),
+                "codex --old".into(),
+                None,
+                false,
+                Some("chosen".into()),
+                cx,
+            );
+            pane.host().forget_agents();
+            pane.step_handoff(cx);
+            assert!(pane.handoff.is_none());
+            assert_eq!(
+                pane.local_error.as_deref(),
+                Some(t!("Agent 声明已更新，请重新选择"))
+            );
+            pane.start_agent(
+                Some(Agent::Codex),
+                "codex --updated".into(),
+                None,
+                false,
+                Some("chosen".into()),
+                cx,
+            );
+            pane.step_handoff(cx);
+            assert!(pane.local_error.is_none());
+            assert!(pane.held.is_empty());
+            let events = pane.connection.finish_unstarted();
+            assert!(matches!(events.as_slice(),
+                [fibo_core::protocol::Request::Input { bytes, lossy: false }] if bytes.as_slice() == b"codex --updated\r"
+            ));
+        });
+    });
 }

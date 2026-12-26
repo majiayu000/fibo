@@ -2,6 +2,17 @@
 use super::*;
 
 impl Workbench {
+    /// Only the space that narrowed this list can offer a launch here.
+    pub(super) fn empty_space_target(&self, local_hidden: bool) -> Option<&SpaceFilter> {
+        let filter = self.sidebar.space_filter.as_ref()?;
+        match filter.host.as_ref() {
+            None if !local_hidden && self.local_list_space() == Some(filter.id.as_str()) => {
+                Some(filter)
+            }
+            Some(_) if self.machine_space_of(self.machine_scope()?).is_some() => Some(filter),
+            _ => None,
+        }
+    }
     pub(in crate::workbench) fn sidebar_view(
         &self,
         space_name: &str,
@@ -12,6 +23,10 @@ impl Workbench {
             return None;
         }
         let dense = self.sidebar.dense();
+        // The fixed column owns only local todos. Its buttons and the rows they
+        // open use the same selection, even while another machine is in front.
+        let todos = self.space_todos();
+        let todo_count = todos.as_ref().map(|(front, _)| front.len());
         // 会话优先, the default: the spaces as lettered tiles on top, then every space's
         // sessions in one list, each row naming its space.
         let recent = self.sidebar.preset().group == fibo_core::sidebar::Grouping::Recent;
@@ -39,7 +54,7 @@ impl Workbench {
                 .when(all_spaces, |d| {
                     d.child(div().mx(px(-T::S8)).children(self.space_tiles(None, cx)))
                 })
-                .child(self.space_line(all_spaces, cx));
+                .child(self.space_line(all_spaces, todo_count.unwrap_or_default(), cx));
         } else {
             sidebar = sidebar.child(
                 div()
@@ -59,7 +74,7 @@ impl Workbench {
             let counts = facts.space_counts(&id);
             let (count, waiting, errors, group) =
                 (counts.count, counts.waiting, counts.errors, counts.group());
-            if let Some((_, field, _)) = self
+            if let Some((_, field, ..)) = self
                 .layout
                 .renaming_space
                 .as_ref()
@@ -178,77 +193,14 @@ impl Workbench {
                     .on_click(cx.listener(|this, _, _, cx| this.new_space_on(None, cx))),
             );
         }
-        // Sorted by what each row shows. Within a state, newest started first: the
-        // host keeps sessions in creation order, while `updated` ticks with every
-        // output line and would move rows under the pointer.
-        // Only sessions open in a tab; closed ones live in the overview, ready to resume.
         let local_hidden = self.local_hidden();
-        let in_space: Vec<_> = self
-            .workspace
-            .agent_sessions
-            .iter()
-            .map(|s| &**s)
-            .enumerate()
-            .filter(|(_, s)| {
-                !local_hidden
-                    && self.session_hidden(s).is_none()
-                    && match (all_spaces, self.space_filter()) {
-                        (true, None) => true,
-                        (true, Some(only)) => self.workspace.session_space(s) == Some(only),
-                        (false, _) => {
-                            self.workspace.session_space(s) == Some(self.nav.space.as_str())
-                        }
-                    }
-            })
-            .collect();
-        // A WASM preset (and 会话优先) only needs the newest `CLOSED_SHOWN` closed sessions;
-        // pick top-K by timestamp first so we skip computing `session_status` on hundreds of
-        // older closed sessions, and only count `closed_recently` when the preset does not
-        // own closed rows itself.
-        let mut closed_all: Vec<_> = in_space
-            .iter()
-            .filter(|(_, s)| self.session_closed(s))
-            .map(|(i, s)| (*s, self.session_updated(s), *i))
-            .collect();
-        let ended_total = closed_all.len();
-        let keep = super::sidebar_wasm::CLOSED_SHOWN;
-        let top_ended: &[(&AgentSession, u64, usize)] = if closed_all.len() > keep {
-            let (head, _, _) = closed_all
-                .select_nth_unstable_by_key(keep, |(_, at, i)| (std::cmp::Reverse(*at), *i));
-            head.sort_unstable_by_key(|(_, at, i)| (std::cmp::Reverse(*at), *i));
-            head
+        let only = self.local_list_space();
+        let rows = if local_hidden {
+            SidebarRows::default()
         } else {
-            closed_all.sort_unstable_by_key(|(_, at, i)| (std::cmp::Reverse(*at), *i));
-            &closed_all
+            self.sidebar_rows(only, self.sidebar.preset().group)
         };
-        let ended = super::sidebar_wasm::Closed {
-            total: ended_total,
-            rows: top_ended
-                .iter()
-                .map(|(s, ..)| {
-                    let (g, attention) = session_status(&self.workspace, &self.attention.unseen, s);
-                    (*s, g, attention)
-                })
-                .collect(),
-        };
-        let mut sessions: Vec<_> = in_space
-            .into_iter()
-            .filter(|(_, s)| self.session_open(s))
-            .map(|(i, s)| {
-                let (g, attention) = session_status(&self.workspace, &self.attention.unseen, s);
-                (s, g, attention, i)
-            })
-            .collect();
-        // Newest first inside a tier, by the time the row shows. Live work keys on when
-        // its turn began, which holds still while it prints, so two running rows never
-        // trade places under the pointer.
-        sessions.sort_by_key(|(s, g, attention, i)| {
-            (
-                sidebar_rank(*g, *attention),
-                std::cmp::Reverse(self.row_time(s, *g)),
-                std::cmp::Reverse(*i),
-            )
-        });
+        let closed = rows.recent_closed;
         // The one row lit: what is in front, wherever the view went (a peek, another
         // machine drawn here, this machine's focused pane).
         let current = self.in_front(cx);
@@ -258,38 +210,27 @@ impl Workbench {
         // saying what it reported.
         let mut unread = self.unlinked_in(|terminal| {
             !local_hidden
-                && self.workspace.terminal_tab(terminal).is_some_and(|tab| {
-                    match (all_spaces, self.space_filter()) {
-                        (true, None) => true,
-                        (true, Some(only)) => tab.space == only,
-                        (false, _) => tab.space == self.nav.space,
-                    }
-                })
+                && self
+                    .workspace
+                    .terminal_tab(terminal)
+                    .is_some_and(|tab| only.is_none_or(|id| tab.space == id))
         });
         unread.extend(self.listed_remote_unlinked(cx));
         unread.sort_by(|a, b| a.terminal.cmp(&b.terminal));
-        if !local_hidden {
+        if let Some((front, folded)) = todos {
             sidebar = sidebar.child(
                 div()
                     .when(recent, |d| d.px(px(T::S8)))
-                    .child(self.todos_view(space_name, dense, cx)),
+                    .child(self.todos_view(space_name, dense, &front, &folded, cx)),
             );
         }
         // Sessions only: the terminals with none count under their own heading.
-        let listed_count = sessions.len();
+        let listed_count = rows.open.len() + rows.pinned.len();
         sidebar = sidebar.child(self.sessions_header(listed_count, cx));
-        let listed = sessions.into_iter().map(|(s, g, a, _)| (s, g, a)).collect();
-        let (rows, more, owns_closed) = self.session_list(listed, &ended, current.as_deref(), cx);
+        let (rows, more, owns_closed) = self.session_list(rows, current.as_deref(), cx);
         // The combined list can have remote or ended rows with no local sessions.
-        let empty = listed_count == 0 && unread.is_empty() && rows.is_empty();
-        if empty
-            && let Some(filter) = &self.sidebar.space_filter
-            && empty_space_shown(
-                filter.host.is_none(),
-                local_hidden,
-                self.machine_scope().is_some(),
-            )
-        {
+        let empty = listed_count == 0 && unread.is_empty() && rows.is_empty() && closed == 0;
+        if empty && let Some(filter) = self.empty_space_target(local_hidden) {
             sidebar = sidebar.child(self.empty_space(filter.clone(), cx));
         } else if !local_hidden && empty {
             sidebar = sidebar.child(
@@ -324,48 +265,17 @@ impl Workbench {
                 .when(recent, |d| d.mx(px(T::S8)))
                 .text_size(px(T::META))
                 .text_color(T::color(T::link()))
-                .on_click(cx.listener(|this, _, _, cx| this.show_overview(cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.local_overflow(false, cx))),
             );
         }
-        if !owns_closed {
-            let closed = closed_all
-                .iter()
-                .filter(|(s, ..)| closed_recently(&self.workspace, s))
-                .count();
-            if closed > 0 {
-                sidebar = sidebar.child(
-                    button(
-                        "sidebar-closed-sessions",
-                        if dense {
-                            t!(
-                                "已关闭 {closed} · {key} 找回",
-                                closed,
-                                key = crate::keymap::keycap(cx, crate::keymap::Action::Search)
-                            )
-                        } else {
-                            t!("已关闭 {closed} 个 · 点开接着聊", closed)
-                        },
-                    )
-                    .border_0()
-                    .justify_start()
-                    .when(dense, |d| {
-                        d.mt(px(T::S8)).px(px(T::S8)).font_family(T::UI_FONT)
-                    })
-                    .when(recent, |d| {
-                        use crate::ui::theme::Flat as F;
-                        d.mx(px(F::ROW_EDGE)).px(px(F::ROW_PAD))
-                    })
-                    .text_size(px(T::META))
-                    .text_color(T::color(T::muted()))
-                    .on_click(cx.listener(|this, _, _, cx| this.show_closed(cx))),
-                );
-            }
+        if !owns_closed && closed > 0 {
+            sidebar = sidebar.child(self.closed_sessions_button(None, closed, cx));
         }
         // Last of this machine's list, so 另有 and 已关闭 stay with the sessions they count.
         sidebar = sidebar.children(self.unlinked_rows(unread, recent, cx));
         sidebar = sidebar.children(self.after_local_list(recent, cx));
         if recent {
-            return Some(self.flat_column(sidebar, cx));
+            return Some(self.flat_column(sidebar, todo_count, cx));
         }
         Some(
             div()
@@ -404,9 +314,50 @@ impl Workbench {
                 )
                 .child(self.sidebar_search(cx))
                 .child(sidebar)
-                .child(self.sidebar_foot(cx)),
+                .child(self.sidebar_foot(todo_count.unwrap_or_default(), cx)),
         )
     }
+    /// A directory only lists open sessions. The count below it goes to the
+    /// closed sessions on the same machine.
+    pub(in crate::workbench) fn closed_sessions_button(
+        &self,
+        host: Option<String>,
+        closed: usize,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let dense = self.sidebar.dense();
+        button(
+            Self::closed_button_id(host.as_deref()),
+            if dense {
+                t!(
+                    "已关闭 {closed} · {key} 找回",
+                    closed,
+                    key = crate::keymap::keycap(cx, crate::keymap::Action::Search)
+                )
+            } else {
+                t!("已关闭 {closed} 个 · 点开接着聊", closed)
+            },
+        )
+        .border_0()
+        .justify_start()
+        .when(dense, |d| {
+            d.mt(px(T::S8)).px(px(T::S8)).font_family(T::UI_FONT)
+        })
+        .text_size(px(T::META))
+        .text_color(T::color(T::muted()))
+        .on_click(
+            cx.listener(move |this, _, window, cx| this.show_closed(host.as_deref(), window, cx)),
+        )
+        .into_any_element()
+    }
+
+    pub(in crate::workbench) fn closed_button_id(host: Option<&str>) -> gpui::SharedString {
+        match host {
+            None => "sidebar-closed-sessions".into(),
+            Some(host) => format!("sidebar-closed-sessions-{host}").into(),
+        }
+    }
+
     /// Under the column's top edge: a field-like search that opens ⌘P.
     fn sidebar_search(&self, cx: &Context<Self>) -> gpui::Div {
         div().flex_shrink_0().px(px(T::S12)).pb(px(T::S4)).child(
@@ -451,13 +402,7 @@ impl Workbench {
     }
     /// The column's foot, one line: the key to the next session that needs you on the
     /// left; the space's todos, the view, pairing a phone and settings as quiet buttons.
-    fn sidebar_foot(&self, cx: &Context<Self>) -> gpui::Div {
-        let todos = self
-            .workspace
-            .tasks
-            .iter()
-            .filter(|t| t.space == self.nav.space)
-            .count();
+    fn sidebar_foot(&self, todos: usize, cx: &Context<Self>) -> gpui::Div {
         let todos_open = self.tasks.todos_open;
         let view_open = self.sidebar.view_menu.is_some();
         let mono = T::mono_family(cx);
@@ -554,31 +499,5 @@ impl Workbench {
                     .focus_visible(super::super::render::session_keys::focus_ring)
                     .on_click(cx.listener(|this, _, window, cx| this.show_settings(window, cx))),
             )
-    }
-}
-
-/// Whether this list owns the empty-space note for the picked space. A space on this
-/// machine needs this machine's rows on the list: with 本机 folded (or another machine
-/// shown alone) the list is empty because it is hidden, not because the space is.
-/// A space on another machine shows here only when that machine is shown alone.
-fn empty_space_shown(local_filter: bool, local_hidden: bool, machine_scoped: bool) -> bool {
-    if local_filter {
-        !local_hidden
-    } else {
-        machine_scoped
-    }
-}
-
-#[cfg(test)]
-mod empty_space_tests {
-    use super::empty_space_shown;
-
-    #[test]
-    fn folded_local_machine_hides_the_empty_space_note() {
-        assert!(empty_space_shown(true, false, false));
-        assert!(!empty_space_shown(true, true, false));
-        assert!(!empty_space_shown(true, true, true));
-        assert!(empty_space_shown(false, true, true));
-        assert!(!empty_space_shown(false, false, false));
     }
 }

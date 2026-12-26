@@ -81,7 +81,7 @@ impl Workbench {
         } else {
             t!("打开")
         };
-        let command = self.workspace.resume_command(s);
+        let copy = s.clone();
         Some(
             div()
                 .id("search-preview")
@@ -116,7 +116,7 @@ impl Workbench {
                         .child(chip(group))
                         .child(format!(
                             "{} · {place} · {}",
-                            s.runtime.executable(),
+                            self.host.agent_executable(s.runtime),
                             ago(self.workspace.session_updated(s), now())
                         )),
                 )
@@ -153,9 +153,7 @@ impl Workbench {
                                 self.copy_label("search-copy", t!("复制恢复命令")),
                             ))
                             .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.copy_text("search-copy", command.clone(), cx)
-                                },
+                                move |this, _, _, cx| this.copy_resume("search-copy", &copy, cx),
                             )),
                         ),
                 ),

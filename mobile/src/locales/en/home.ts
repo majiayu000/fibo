@@ -196,5 +196,5 @@ export const home: Record<string, Entry> = {
   正常: 'OK',
   '已结束 · {n}': 'Ended · {n}',
   '在别的终端程序里 · {n}': 'In another terminal app · {n}',
-  '还有 {n} 个更早的，在电脑上看': (a) => `${a.n} older one${s(a.n)}; see the computer`,
+  '还有 {n} 个会话，在电脑上看': (a) => `See ${a.n} more conversation${s(a.n)} on the computer`,
 };

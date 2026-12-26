@@ -421,12 +421,15 @@ impl Workbench {
                 }
             }
             MenuPage::Sessions => {
-                for agent in Agent::all() {
+                for agent in self.host.agents() {
                     let opened = menu.clone();
                     entries.push(
                         button(
-                            gpui::SharedString::from(format!("new-{}", agent.executable())),
-                            agent.name(),
+                            gpui::SharedString::from(format!(
+                                "new-{}",
+                                self.host.agent_executable(agent)
+                            )),
+                            self.host.agent_name(agent),
                         )
                         .w_full()
                         .on_click(cx.listener(move |this, _, _, cx| {

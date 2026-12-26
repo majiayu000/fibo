@@ -59,7 +59,7 @@ impl Workbench {
                 reason = reason
             ));
         }
-        meta = meta.child(sep()).child(task.agent.name());
+        meta = meta.child(sep()).child(self.host.agent_name(task.agent));
         if let Some(space) = space {
             meta = meta.child(sep()).child(space.name.clone());
             if outcome == Outcome::Open {

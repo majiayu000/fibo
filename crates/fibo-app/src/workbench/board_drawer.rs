@@ -16,6 +16,9 @@ pub(super) use decision::{Decision, PendingDrop};
 #[cfg(test)]
 mod drag_tests;
 
+#[cfg(all(test, feature = "visual-test"))]
+mod intent_tests;
+
 /// The rendered card supplies the target and preconditions, even if the board changes
 /// before GPUI delivers the drop. `id` only identifies the drawing and its flight.
 #[derive(Clone)]
@@ -62,7 +65,12 @@ pub(super) struct SessionTarget {
 }
 
 impl SessionTarget {
-    fn current(&self, workspace: &Workspace, instance: Option<&str>, column: Column) -> bool {
+    pub(super) fn current(
+        &self,
+        workspace: &Workspace,
+        instance: Option<&str>,
+        column: Column,
+    ) -> bool {
         let Some(session) = workspace.agent_sessions.iter().find(|s| s.id == self.id) else {
             return false;
         };
@@ -73,6 +81,34 @@ impl SessionTarget {
             && workspace.current_turn(&self.id).unwrap_or_default() == turn
             && live_terminal(workspace, session).map(|t| t.id.as_str()) == self.terminal.as_deref()
             && super::board::column_of(workspace, session, now()) == Some(column)
+    }
+
+    /// A menu follows its original connection across reorder, never a reused slot.
+    pub(super) fn menu_owner(
+        &self,
+        window: &Workbench,
+        cx: &gpui::App,
+    ) -> Option<(String, Entity<Workbench>)> {
+        let index = attached_index(&window.machines, &self.remote.as_ref()?.machine)?;
+        let owner = window.sidebar_owner(index)?;
+        let instance = self.instance.as_deref()?;
+        let store = &owner.read(cx).store;
+        let view = crate::sync::lock(&window.machines[index].view);
+        (view.snapshot.as_ref()?.0 == instance
+            && store.workspace_instance() == Some(instance)
+            && hosts::embedded_link(store) == crate::machines::Link::Online)
+            .then(|| (view.spec.host.clone(), owner))
+    }
+
+    pub(super) fn same_remote_card(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.terminal == other.terminal
+            && self.instance == other.instance
+            && self
+                .remote
+                .as_ref()
+                .zip(other.remote.as_ref())
+                .is_some_and(|(a, b)| a.machine.ptr_eq(&b.machine))
     }
 
     pub(super) fn edit(&self, outcome: Outcome) -> Edit {
@@ -94,6 +130,13 @@ fn attached_index(
 }
 
 impl DraggedCard {
+    pub(super) fn session_target(&self) -> Option<&SessionTarget> {
+        match &self.target {
+            DragTarget::Session(session) => Some(session),
+            DragTarget::Todo { .. } => None,
+        }
+    }
+
     pub(super) fn todo(w: &Workbench, task: &Task) -> Self {
         Self {
             id: task.id.clone(),
@@ -256,7 +299,7 @@ pub(super) struct Toast {
     pub(super) undo: Option<Rc<Decision>>,
     pub(super) refused: bool,
     /// Todos a 一起完成 button completes: the ones tied to a session just marked done.
-    pub(super) todos: Vec<String>,
+    offer: Option<Rc<todo_offer::Offer>>,
 }
 const TOAST_FOR: Duration = Duration::from_millis(4200);
 
@@ -274,14 +317,14 @@ impl Workbench {
         refused: bool,
         cx: &mut Context<Self>,
     ) {
-        self.put_toast(text, undo, refused, Vec::new(), TOAST_FOR, cx);
+        self.put_toast(text, undo, refused, None, TOAST_FOR, cx);
     }
     pub(super) fn put_toast(
         &mut self,
         text: String,
         undo: Option<Rc<Decision>>,
         refused: bool,
-        todos: Vec<String>,
+        offer: Option<todo_offer::Offer>,
         stay: Duration,
         cx: &mut Context<Self>,
     ) {
@@ -292,7 +335,7 @@ impl Workbench {
             text,
             undo,
             refused,
-            todos,
+            offer: offer.map(Rc::new),
         });
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -600,8 +643,7 @@ impl Workbench {
                         })),
                 )
             })
-            .when(!toast.todos.is_empty(), |d| {
-                let todos = toast.todos.clone();
+            .when_some(toast.offer.clone(), |d, offer| {
                 let undo = toast.undo.clone();
                 d.child(
                     button("toast-complete-todos", t!("一起完成"))
@@ -610,7 +652,7 @@ impl Workbench {
                         .text_color(T::color(T::primary()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.overview.toast = None;
-                            this.complete_offered_todos(undo.as_deref(), &todos, cx);
+                            this.complete_offered_todos(undo.as_deref(), &offer, cx);
                         })),
                 )
             })

@@ -64,7 +64,7 @@ impl Links {
         mut envelope: impl FnMut(String) -> &'a Request,
     ) -> Settled {
         let Some(timeout) = read_timeout(request) else {
-            return deliver_keeping(&self.socket, request, patience, envelope, None);
+            return deliver_keeping(&self.socket, request, patience, envelope, None, None);
         };
         if let Some(mut link) = self.take() {
             // The host restarted, or the way there changed: whatever failed, a new link tells.
@@ -88,7 +88,7 @@ impl Links {
                 Err(e) => log::debug!("kept link to {}: {e}", self.socket.display()),
             }
         }
-        deliver_keeping(&self.socket, request, patience, envelope, Some(self))
+        deliver_keeping(&self.socket, request, patience, envelope, Some(self), None)
     }
     fn take(&self) -> Option<Link> {
         self.idle
@@ -108,6 +108,7 @@ impl Links {
 /// After placement the same stream switches to the terminal protocol.
 pub struct LaunchLink {
     links: Links,
+    owner: Option<String>,
     prewarmed: std::sync::atomic::AtomicBool,
 }
 
@@ -115,7 +116,17 @@ impl LaunchLink {
     pub fn new(socket: &Path) -> Self {
         Self {
             links: Links::new(socket),
+            owner: None,
             prewarmed: false.into(),
+        }
+    }
+
+    /// Only connections greeted by the host that resolved this Agent's argv
+    /// can enter this private link, including after a lost receipt.
+    pub fn pinned(socket: &Path, instance: String) -> Self {
+        Self {
+            owner: Some(instance),
+            ..Self::new(socket)
         }
     }
 
@@ -125,6 +136,7 @@ impl LaunchLink {
         links.keep(Link { stream, instance });
         Self {
             links,
+            owner: None,
             prewarmed: true.into(),
         }
     }
@@ -162,9 +174,25 @@ impl LaunchLink {
             &self.links.socket,
             request,
             patience,
-            envelope,
+            |id| {
+                attempted = true;
+                envelope(id)
+            },
             Some(&self.links),
+            self.owner.as_deref(),
         );
+        // A replacement's Hello says nothing about a previous send to the
+        // chosen host. It cannot confirm or reject the missing receipt.
+        if attempted
+            && self.owner.is_some()
+            && let Settled::Refused(why) = &result
+            && super::refused_before_sending(why)
+        {
+            return Settled::Unknown {
+                sent: true,
+                error: std::io::Error::new(std::io::ErrorKind::Interrupted, why.clone()),
+            };
+        }
         if attempted && let Settled::Unknown { sent, .. } = &mut result {
             *sent = true;
         }

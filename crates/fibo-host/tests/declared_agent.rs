@@ -68,6 +68,9 @@ impl Host {
         command
             .args(["--ignored", "--exact", "daemon_fixture", "--nocapture"])
             .env("MOORING_FIXTURE_RUNTIME", root)
+            // A desktop AgentChoices probe must only read fixture login files.
+            .env("HOME", root)
+            .env("ZDOTDIR", root)
             .env("MOORING_PLUGIN_CATALOG", install_here::catalog())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit());

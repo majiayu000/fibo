@@ -30,7 +30,7 @@ fn need_badge(need: usize) -> gpui::Div {
 
 /// What the local heading says: this machine's 没收尾, the foot's and the status bar's
 /// number (#520). Folded, the spaces put aside fold with it, so it names them.
-fn local_note(unfinished: usize, open: bool, quiet: usize) -> String {
+pub(super) fn local_note(unfinished: usize, open: bool, quiet: usize) -> String {
     if open || quiet == 0 {
         t!("{unfinished} 个没收尾", unfinished)
     } else {
@@ -182,9 +182,9 @@ impl Workbench {
         } = h;
         let toggle = key.clone();
         let key_for_mark = key.clone();
-        let shown = key
-            .strip_prefix("machine:")
-            .map_or(1., |host| self.sidebar.motion.source_shown(host));
+        let shown = machine
+            .as_ref()
+            .map_or(1., |(_, host)| self.sidebar.motion.source_shown(host));
         let heading = div()
             .id(gpui::SharedString::from(format!("section-{key}")))
             .opacity(shown)
@@ -293,7 +293,7 @@ impl Workbench {
         let name = machine_label(&host).to_owned();
         let note = match &link {
             Link::Online => {
-                let note = self.remote_summary(index, cx);
+                let note = self.remote_summary(index, open, cx);
                 match super::latency::round_trip_words(&host) {
                     Some(rtt) => t!("{note} · {rtt}", note, rtt),
                     None => note,
@@ -323,14 +323,18 @@ impl Workbench {
         if !self.sidebar.showing(&key, online) {
             return out;
         }
-        let mut rows = self.session_rows_of(index, cx);
         let only = self.machine_space_of(index).map(|s| s.id);
-        if let Some(space) = &only {
-            rows.retain(|r| &r.space == space);
-        }
+        let Some(list) = self.machine_list(index, only.as_deref(), self.sidebar.preset().group, cx)
+        else {
+            out.extend(self.space_tiles(Some(index), cx));
+            return out;
+        };
         let unlinked = self.remote_unlinked(index, only.as_deref(), cx);
         out.extend(self.space_tiles(Some(index), cx));
-        if rows.is_empty()
+        if list.open.is_empty()
+            && list.pinned.is_empty()
+            && list.closed.is_empty()
+            && list.recent_closed == 0
             && unlinked.is_empty()
             && let Some(id) = &only
         {
@@ -339,30 +343,34 @@ impl Workbench {
                     .into_any_element(),
             );
         }
-        let mut pinned: Vec<_> = rows.iter().filter(|r| r.pin.is_some()).collect();
-        if !pinned.is_empty() {
+        let directory = self.sidebar.preset().group == Grouping::Directory;
+        if !list.pinned.is_empty() {
             let part = format!("{key}:pinned");
-            pinned.sort_by_key(|r| r.pin);
-            out.push(self.flat_fold(&part, t!("置顶"), pinned.len(), true, cx));
-            let open = self.sidebar.open(&part, true);
-            for r in pinned.into_iter().filter(|r| open || r.shown) {
+            let count = list.pinned.len();
+            out.push(if directory {
+                self.heading(t!("置顶").into(), count, cx)
+                    .mt(px(T::S14))
+                    .into_any_element()
+            } else {
+                self.flat_fold(&part, t!("置顶"), count, true, cx)
+            });
+            let open = directory || self.sidebar.open(&part, true);
+            for r in list.pinned.iter().filter(|r| open || r.shown) {
                 out.push(self.machine_row(r, self.machine_detail(r), cx));
             }
         }
-        let directory = self.sidebar.preset().group == Grouping::Directory;
         if directory {
-            rows.retain(|r| r.pin.is_none());
-            rows.reverse();
-            rows.sort_by_key(|r| {
-                (
-                    super::sidebar::sidebar_rank(r.l.1, r.l.2),
-                    std::cmp::Reverse(r.when),
-                )
-            });
+            let mut budget = self.sidebar.preset().row_limit();
+            let mut more = 0;
             self.directory_rows(
                 &format!("{key}:"),
-                rows.iter().map(|r| (r, r.l.0.cwd.as_str(), r.bucket)),
+                list.open.iter().map(|r| (r, r.l.0.cwd.as_str(), r.bucket)),
                 |out, r, folder| {
+                    if budget == 0 && !r.shown {
+                        more += 1;
+                        return;
+                    }
+                    budget = budget.saturating_sub(1);
                     let detail = self.machine_detail(r).map(|d| match folder {
                         Some(name) => d.prefix(name),
                         None => d,
@@ -372,8 +380,14 @@ impl Workbench {
                 &mut out,
                 cx,
             );
+            if more > 0 {
+                out.push(self.remote_overview_link(&host, more, false, cx));
+            }
+            if list.recent_closed > 0 {
+                out.push(self.remote_overview_link(&host, list.recent_closed, true, cx));
+            }
         } else {
-            self.recent_rows(Some(&host), Vec::new(), &rows, None, None, &mut out, cx);
+            self.recent_rows(Some(&host), Vec::new(), &[list], None, None, &mut out, cx);
         }
         out.extend(self.unlinked_rows(unlinked, !directory, cx));
         if self.machine_layout() == Machines::Below && only.is_none() && online {
@@ -603,6 +617,7 @@ impl Workbench {
     pub(super) fn flat_column(
         &self,
         list: gpui::Stateful<gpui::Div>,
+        todo_count: Option<usize>,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let column = div()
@@ -616,7 +631,7 @@ impl Workbench {
             .child(list)
             .children(self.quiet_lines(cx))
             .child(self.flat_keys(cx))
-            .child(self.flat_foot(cx));
+            .child(self.flat_foot(todo_count, cx));
         // The rail lies over the left of the column rather than beside it: in a row, taffy
         // measures the whole list's content to size it (117 M instructions a redraw).
         let body = match (self.machine_layout() == Machines::Rail).then(|| self.machine_rail(cx)) {
@@ -681,7 +696,7 @@ impl Workbench {
                 t!(
                     "{machine} · {note}",
                     machine,
-                    note = self.remote_summary(i, cx)
+                    note = self.remote_summary(i, true, cx)
                 )
             }
             None if self.host.attached() => t!(

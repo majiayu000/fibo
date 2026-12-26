@@ -36,7 +36,9 @@ impl Pane {
         }
         self.follow_input(cx);
         let sent = self.deliver(bytes, Origin::Typed, cx);
-        cx.emit(super::PaneEvent::Typed);
+        if sent {
+            cx.emit(super::PaneEvent::Typed);
+        }
         sent
     }
     pub fn terminal_id(&self) -> &str {

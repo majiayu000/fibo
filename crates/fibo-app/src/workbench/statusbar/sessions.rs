@@ -65,7 +65,7 @@ impl Workbench {
                         )
                         .child(label(format!(
                             "{} · {}",
-                            s.runtime.name(),
+                            self.host.agent_name(s.runtime),
                             ago(self.workspace.session_updated(s), now)
                         )))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -77,4 +77,32 @@ impl Workbench {
         }
         panel
     }
+}
+
+#[cfg(all(test, feature = "visual-test"))]
+#[gpui::test]
+fn background_work_is_listed(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let mut w = fibo_core::sample::every_state();
+    w.agent_sessions.retain(|s| s.id == "running");
+    let s = &mut w.agent_sessions[0];
+    s.terminal = None;
+    s.current = false;
+    w.background_jobs.push(BackgroundJob {
+        runtime: s.runtime,
+        cli_session_id: s.cli_session_id.clone(),
+        id: "job".into(),
+    });
+    let here = crate::workbench::tests::bench(cx, "here", w);
+    here.update(cx, |w, _| {
+        let (working, needs) = w.status_sessions();
+        assert!(needs.is_empty());
+        assert_eq!(
+            working.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            ["running"]
+        );
+        w.workspace.quiet_spaces.insert("space".into());
+        w.workspace.revision += 1;
+        assert!(w.status_sessions().0.is_empty());
+    });
 }

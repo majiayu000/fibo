@@ -8,6 +8,16 @@ use crate::workbench::diagnostics::TipLine;
 use crate::workbench::sidebar_list::{End, Listed, RowDetail, SessionAction};
 use fibo_core::status::live_terminal;
 
+/// A machine decorates the rows already selected by its own workbench.
+pub(in crate::workbench) struct MachineList<'a> {
+    pub host: String,
+    pub pinned: Vec<MachineRow<'a>>,
+    pub open: Vec<MachineRow<'a>>,
+    pub closed: Vec<MachineRow<'a>>,
+    pub overflow: usize,
+    pub recent_closed: usize,
+}
+
 /// One session of another machine, as its row is drawn and sorted.
 pub(in crate::workbench) struct MachineRow<'a> {
     pub(in crate::workbench) index: usize,
@@ -26,9 +36,6 @@ pub(in crate::workbench) struct MachineRow<'a> {
     pub(in crate::workbench) shown: bool,
     /// Its machine is 先不管: gray, and links coming and going do not show.
     quiet: bool,
-    /// Where it is in its machine's 置顶, when it is there.
-    pub(in crate::workbench) pin: Option<usize>,
-    pub(in crate::workbench) space: String,
     pub(in crate::workbench) needs_you: bool,
 }
 
@@ -55,18 +62,33 @@ impl Workbench {
             .or_else(|| resume_terminal(&self.workspace, &self.resuming.resumed, session))
             .map(|t| t.id.as_str())
     }
-    /// Machine `index`'s sessions this column lists: open ones and the newest ended ones,
-    /// left out where this machine's list leaves them out (automation, 先不管).
+    /// The unfiltered rows, for a machine put aside and for the selection probes.
     pub(in crate::workbench) fn session_rows_of<'a>(
         &'a self,
         index: usize,
         cx: &'a gpui::App,
     ) -> Vec<MachineRow<'a>> {
-        let (Some(remote), Some(view)) = (self.machines.get(index), self.machine_view(index))
+        let Some(mut list) =
+            self.machine_list(index, None, fibo_core::sidebar::Grouping::Recent, cx)
         else {
             return Vec::new();
         };
+        list.pinned.append(&mut list.open);
+        list.pinned.append(&mut list.closed);
+        list.pinned
+    }
+
+    pub(in crate::workbench) fn machine_list<'a>(
+        &'a self,
+        index: usize,
+        only: Option<&str>,
+        group: fibo_core::sidebar::Grouping,
+        cx: &'a gpui::App,
+    ) -> Option<MachineList<'a>> {
+        let remote = self.machines.get(index)?;
+        let view = self.machine_view(index)?;
         let w: &'a Workbench = view.read(cx);
+        let rows = w.sidebar_rows(only, group);
         // Before the lock: with a machine drawn here, what is in front is read under it.
         let here = self.in_front(cx);
         let front_route = self.front_listed_route();
@@ -77,17 +99,12 @@ impl Workbench {
             _ => None,
         };
         let now = crate::model::time::now();
-        let row = |s: &'a AgentSession, terminal: Option<&str>| {
-            let (g, attention) =
-                crate::model::session_state::session_status(&w.workspace, &w.attention.unseen, s);
-            let l = (s, g, attention);
+        let row = |l: Listed<'a>| {
+            let s = l.0;
+            let terminal = w.row_terminal(s);
             let bucket = w.row_bucket(&l);
             let key = remote_key(&v, terminal.unwrap_or(&s.id));
-            let when = match bucket {
-                Bucket::Running => w.turn_started(s),
-                _ => None,
-            }
-            .unwrap_or_else(|| w.session_updated(s));
+            let when = w.recent_time(s, bucket);
             MachineRow {
                 index,
                 from: w,
@@ -102,25 +119,20 @@ impl Workbench {
                     &key,
                 ),
                 key,
-                pin: terminal.and_then(|t| v.pins.iter().flatten().position(|p| p == t)),
                 bucket,
                 when,
                 quiet: v.spec.quiet,
-                space: w.workspace.session_space(s).unwrap_or_default().to_owned(),
                 needs_you: w.workspace.needs_you(s, now),
             }
         };
-        let listed = (w.workspace.agent_sessions.iter()).filter(|s| w.session_hidden(s).is_none());
-        let mut ended: Vec<_> = listed.clone().filter(|s| w.session_closed(s)).collect();
-        ended.sort_by_key(|s| std::cmp::Reverse(w.session_updated(s)));
-        ended.truncate(crate::workbench::sidebar_wasm::CLOSED_SHOWN);
-        let open: Vec<_> = listed
-            .filter(|s| w.session_open(s))
-            .map(|s| row(s, w.row_terminal(s)))
-            .collect();
-        open.into_iter()
-            .chain(ended.into_iter().map(|s| row(s, None)))
-            .collect()
+        Some(MachineList {
+            host: v.spec.host.clone(),
+            overflow: rows.closed.total.saturating_sub(rows.closed.rows.len()),
+            recent_closed: rows.recent_closed,
+            pinned: rows.pinned.into_iter().map(row).collect(),
+            open: rows.open.into_iter().map(row).collect(),
+            closed: rows.closed.rows.into_iter().map(row).collect(),
+        })
     }
     /// `r` drawn by `flat_row` from its machine's workbench, with `detail` its second line.
     pub(in crate::workbench) fn machine_row(
@@ -129,9 +141,13 @@ impl Workbench {
         detail: Option<RowDetail>,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        self.flat_row(r.from, Some(r), r.l, None, detail, End::State, cx)
-            .child(self.note_remote_row(r.key().to_owned(), r.bucket))
-            .into_any_element()
+        if !r.quiet() && self.sidebar.preset().group == fibo_core::sidebar::Grouping::Directory {
+            self.dense_row(Some(r), r.l, None, detail, End::State, cx)
+        } else {
+            self.flat_row(r.from, Some(r), r.l, None, detail, End::State, cx)
+        }
+        .child(self.note_remote_row(r.key().to_owned(), r.bucket))
+        .into_any_element()
     }
     /// Its second line as the chosen preset shows it.
     pub(in crate::workbench) fn machine_detail(&self, r: &MachineRow) -> Option<RowDetail> {
@@ -141,19 +157,6 @@ impl Workbench {
     pub(in crate::workbench) fn there_mark(&self, r: &MachineRow) -> Option<gpui::Div> {
         (!r.quiet && self.machine_layout() == Machines::Mixed && self.machine_scope().is_none())
             .then(|| machine_mark(machine_letter(machine_label(&r.host)), !r.online))
-    }
-    /// Its space's tag, gray on a machine put aside.
-    pub(in crate::workbench) fn there_tag(
-        &self,
-        r: &MachineRow,
-        id: &str,
-        name: &str,
-    ) -> gpui::Div {
-        if r.quiet {
-            quiet::quiet_tag(name)
-        } else {
-            self.space_tag(id, name)
-        }
     }
     /// The hover card while its machine is not connected.
     pub(in crate::workbench) fn there_tip(&self, r: &MachineRow) -> Option<Vec<TipLine>> {

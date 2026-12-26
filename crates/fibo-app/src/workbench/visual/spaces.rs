@@ -44,7 +44,7 @@ impl Workbench {
     pub fn visual_space_state(&self, window: &Window, cx: &gpui::App) -> VisualSpaceState {
         (
             self.layout.space_menu.is_some(),
-            self.layout.renaming_space.as_ref().map(|(_, field, _)| {
+            self.layout.renaming_space.as_ref().map(|(_, field, ..)| {
                 (
                     field.read(cx).text.clone(),
                     field.focus_handle(cx).is_focused(window),
@@ -66,7 +66,7 @@ impl Workbench {
         *position + gpui::point(px(T::S20), px(T::S6 + T::ROW * (index as f32 + 0.5)))
     }
     pub fn visual_space_rename_type(&mut self, text: &str, cx: &mut Context<Self>) {
-        if let Some((_, field, _)) = &self.layout.renaming_space {
+        if let Some((_, field, ..)) = &self.layout.renaming_space {
             field.update(cx, |f, cx| {
                 f.set_text(text);
                 cx.notify();
@@ -75,7 +75,7 @@ impl Workbench {
     }
     pub fn visual_end_space_rename(&mut self, save: bool, cx: &mut Context<Self>) {
         use crate::ui::field::FieldEvent;
-        let (_, field, _) = self
+        let (_, field, ..) = self
             .layout
             .renaming_space
             .as_ref()
@@ -198,10 +198,11 @@ impl Workbench {
         if let Some(space) = self.workspace.spaces.first() {
             let cwd = "/nonexistent/mooring-space-evidence".into();
             self.edit(
-                Edit::UpdateSpace(Space {
+                Edit::SetSpaceDir {
+                    id: space.id.clone(),
+                    seen: space.cwd.clone(),
                     cwd,
-                    ..space.clone()
-                }),
+                },
                 cx,
             );
         }

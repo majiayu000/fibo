@@ -645,15 +645,6 @@ impl Workbench {
             .get(&s.id)
             .and_then(|c| (fibo_core::content::Content::running_since)(c))
     }
-    /// The time a sidebar row sorts by: when the turn began for live work, which holds
-    /// still while it prints, otherwise when the session last changed.
-    pub(super) fn row_time(&self, s: &AgentSession, g: Status) -> u64 {
-        match g {
-            Status::Running => self.turn_started(s),
-            _ => None,
-        }
-        .unwrap_or_else(|| self.session_updated(s))
-    }
     fn wasm_end(&self, (s, _, _): Listed, trailing: &Trailing, cx: &Context<Self>) -> End {
         let ago = || crate::model::time::ago(self.session_updated(s), crate::model::time::now());
         match trailing {
@@ -716,7 +707,7 @@ impl Workbench {
             Some("closed") => row
                 .cursor_pointer()
                 .hover(|s| s.bg(T::color(T::raised())))
-                .on_click(cx.listener(|this, _, _, cx| this.show_closed(cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.show_closed(None, window, cx)))
                 .into_any_element(),
             _ => row.into_any_element(),
         }

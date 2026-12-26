@@ -397,3 +397,92 @@ fn a_remote_open_waits_for_its_receipt_and_follows_only_the_original_page(
         assert!(this.layout.opening.is_none(), "old opening must not return");
     });
 }
+
+#[gpui::test]
+fn a_late_agent_answer_cannot_outlive_a_reload_or_the_chosen_host(cx: &mut gpui::TestAppContext) {
+    with_launch(cx, |this, _, _, _| {
+        this.store.observe_instance("first");
+        let path = std::env::temp_dir().join("agent-late/workbench.sock");
+        this.host = crate::attach::as_far(&path, || crate::attach::Host::of(&path));
+        let revision = this.host.agent_revision();
+        let resolve = |w: &Workbench| {
+            w.agent_answer(
+                Some("first"),
+                revision,
+                Ok(("target --first".into(), vec![])),
+            )
+        };
+        assert_eq!(resolve(this).unwrap().0, "target --first");
+        this.host.forget_agents();
+        assert_eq!(
+            resolve(this).unwrap_err().to_string(),
+            t!("Agent 声明已更新，请重新选择")
+        );
+        this.store.observe_instance("second");
+        assert_eq!(
+            resolve(this).unwrap_err().to_string(),
+            t!("后台连接已更换，请重新打开后再试")
+        );
+    });
+}
+
+#[gpui::test]
+fn a_route_change_refreshes_the_open_picker_even_on_the_same_instance(
+    cx: &mut gpui::TestAppContext,
+) {
+    with_launch(cx, |this, _, window, cx| {
+        let path = std::env::temp_dir().join("agent-route/workbench.sock");
+        let route = || crate::attach::as_far(&path, || crate::attach::Host::of(&path));
+        this.host = route();
+        this.store.observe_instance("same");
+        this.host.forget_agents();
+        let old = this.host.agent_revision();
+        this.tasks.found = Some(HashSet::from(["first-cli".into()]));
+        this.open_settings(window, cx);
+        this.follow_forward(this.host.clone(), cx);
+        assert_eq!(old, this.host.agent_revision());
+        assert!(this.tasks.found.is_some());
+        this.follow_forward(route(), cx);
+        assert!(this.tasks.found.is_none());
+        assert!(this.tasks.probing);
+        let panel = this.settings.as_ref().unwrap().read(cx);
+        assert!(panel.agent_host.same_forward(&this.host));
+        assert!(
+            this.agent_answer(Some("same"), old, Ok(("first-cli".into(), vec![])))
+                .is_err()
+        );
+    });
+}
+
+#[gpui::test]
+fn remote_only_agent_is_offered_and_a_queued_shell_keeps_no_agent(cx: &mut gpui::TestAppContext) {
+    with_launch(cx, |this, _, _, cx| {
+        let path = std::env::temp_dir().join("agent-picker/workbench.sock");
+        this.host = crate::attach::as_far(&path, || crate::attach::Host::of(&path));
+        this.store.observe_instance("there");
+        let remote = Agent::from_key("there-only");
+        this.host.set_agents(vec![fibo_core::agent::AgentChoice {
+            agent: remote,
+            name: "There only".into(),
+            executable: "there-cli".into(),
+            input_hint: vec![],
+        }]);
+        this.workspace.settings.default_agent = remote;
+        this.tasks.last_agent = Some(Agent::Claude);
+        this.tasks.found = Some(HashSet::from(["there-cli".into()]));
+        assert_eq!(this.first_agent(), remote);
+        assert!(!this.agent_missing(remote));
+
+        this.tasks.chosen_agent = Some(remote);
+        this.launch(false, None, cx);
+        this.end_busy();
+        let queued = this.store.next_launch().unwrap();
+        assert_eq!(queued.agent, Some(remote));
+        assert_eq!(queued.agent_instance.as_deref(), Some("there"));
+
+        this.store.begin_busy(None);
+        this.launch(false, None, cx);
+        this.end_busy();
+        assert_eq!(this.store.next_launch(), Some(Launch::default()));
+    });
+}

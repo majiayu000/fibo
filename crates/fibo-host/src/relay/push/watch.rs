@@ -74,6 +74,11 @@ fn event(w: &Workspace, card: &Card) -> Option<Event> {
     let (kind, hook) = if card.approval.is_some() {
         (Kind::Approval, Hook::Waiting)
     } else {
+        // Plugin Done also covers a scheduled wakeup. Only alert for turns
+        // the host counts as needing attention, as the desktop does.
+        if !w.needs_you(owner, now) {
+            return None;
+        }
         let state = fibo_core::status::of(w, owner, now);
         // A plugin can track interrupted turns as done. The phone keeps
         // those in the inbox without ringing a completion alert. One put off was asked for.
@@ -248,6 +253,18 @@ mod tests {
             .iter()
             .find(|c| c.id == "pty-waiting")
             .and_then(|c| event(w, c))
+    }
+
+    #[test]
+    fn a_background_wakeup_and_a_deferred_question_do_not_ring() {
+        let w = fibo_core::sample::every_state();
+        let cards =
+            fibo_core::remote_cards::cards(&w, &RecognitionStatus::default(), devices::now());
+        for id in ["pty-background", "pty-deferred", "pty-hidden"] {
+            let card = cards.iter().find(|c| c.id == id).unwrap();
+            assert!(!card.needs_you);
+            assert!(event(&w, card).is_none(), "{id}");
+        }
     }
 
     #[test]

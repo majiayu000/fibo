@@ -67,7 +67,8 @@ pub(crate) fn pending_work(c: &Content) -> bool {
         || c.background.is_some_and(|b| b.keeps_working() || b.wakes())
 }
 
-pub(crate) fn close_refusal(w: &Workspace, s: &AgentSession) -> Option<String> {
+/// Live work that vetoes a conditional close, even on an already settled session.
+pub fn close_refusal(w: &Workspace, s: &AgentSession) -> Option<String> {
     live_terminal(w, s)?;
     if !w.agent_runs.contains_key(&s.id) {
         return Some(t!("还没确认这个 Agent 的进程，已保留画面，请刷新后再试").into());

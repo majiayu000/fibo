@@ -127,6 +127,36 @@ describe('inbox lists', () => {
     expect(where(plain({ outcome: 'deferred', status: 'review', needs_you: true }))).toBe('inbox');
   });
 
+  test('only the host’s active wait is pinned, counted and announced', () => {
+    const q = (id: string, extra: Partial<Card>) => card(id, 'waiting', 0, { session: id, needs_you: false, waiting: 'Continue?', ...extra });
+    const m = machine([q('deferred', { outcome: 'deferred' }), q('hidden', {}), q('live', { needs_you: true })]);
+    const a = arrange([m], ['m/deferred', 'm/hidden']);
+    const s = shelve(a, null);
+    expect(ids(s.pinned)).toEqual(['live']);
+    expect(ids(s.later)).toEqual(['deferred']);
+    expect(ids(s.behind)).toEqual(['hidden']);
+    expect(restLabel(s.behind)).toBe('其他 · 1');
+    expect([s.acts, s.waiting]).toEqual([1, 1]);
+    expect(pulse(s)).toEqual({ text: '1 个waiting', urgent: true });
+    expect(asksElsewhere([m], 'm', 'live')).toEqual([]);
+    expect(ids(searchCards(a, '', null)).sort()).toEqual(['deferred', 'hidden', 'live']);
+  });
+
+  test('host-excluded errors and reviews stay accessible without an alert', () => {
+    const cards = ['error', 'review'].map((k) => card(k, k, 0, { needs_you: false, phase: 'idle' }));
+    const s = shelve(arrange([machine(cards)], []), null);
+    expect(ids(s.behind).sort()).toEqual(['error', 'review']);
+    expect([s.acts, s.waiting, pulse(s).urgent]).toEqual([0, 0, false]);
+  });
+
+  test('a real approval and startup prompts remain answerable even without a counted session', () => {
+    const prompts = [{ trust: { folder: '/', question: 'Trust?' } }, { hooks: { question: 'Review?' } }, { update: { question: 'Update?' } }, { approval: 'Allow?' }];
+    for (const prompt of prompts) {
+      const c = card('ask', 'waiting', 0, { ...prompt, needs_you: false, outcome: 'deferred' });
+      expect(ids(arrange([machine([c])], []).pinned)).toEqual(['ask']);
+    }
+  });
+
   test('a 稍后提醒 still waiting its hour stays put', () => {
     expect(where(plain({ outcome: 'deferred', status: 'review', needs_you: false }))).toBe('later');
   });
