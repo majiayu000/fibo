@@ -29,6 +29,8 @@ pub(super) struct Hosts {
     pub(super) beside: Option<f32>,
     /// Drawn embedded: how many need you on every machine, as the window counts them.
     pub(super) window_wants: Option<(usize, fibo_core::status::Status)>,
+    /// The visible sidebar's preset, including layouts for multiple machines.
+    pub(super) window_preset: Option<&'static str>,
     /// Where to go the next time it draws: asked for before it was shown.
     pub(super) go: Option<String>,
     /// The machines list changed: reach those new to it on the next frame.
@@ -65,6 +67,7 @@ pub(super) enum HostEvent {
     CancelPendingNotice,
     /// Its sidebar toggle or ⌘\: the window's own sidebar folds or comes back.
     ToggleSidebar,
+    ChooseSidebarPreset(String),
     /// 下一个要你的 (⌘J or its chip): the next on any machine, as the window finds it.
     NextWaiting,
     /// 回到刚才 (⌘⇧J): back to where the window's last jump left from.
@@ -119,6 +122,7 @@ impl Workbench {
             HostEvent::Home => this.show_home(window, cx),
             HostEvent::CancelPendingNotice => this.cancel_pending_notice(cx),
             HostEvent::ToggleSidebar => this.toggle_sidebar(cx),
+            HostEvent::ChooseSidebarPreset(id) => this.choose_sidebar_preset(id, cx),
             HostEvent::NextWaiting => this.next_waiting(window, cx),
             HostEvent::Back => this.go_back(window, cx),
             HostEvent::Overview => this.show_overview(cx),
@@ -349,14 +353,7 @@ impl Workbench {
         self.forget_tab_marks();
         let sidebar = self.cached_sidebar(window, cx);
         let beside = sidebar.is_some().then(|| self.sidebar_width());
-        let wants = Some(self.wants());
-        view.update(cx, |w, cx| {
-            if w.hosts.beside != beside || w.hosts.window_wants != wants {
-                w.hosts.beside = beside;
-                w.hosts.window_wants = wants;
-                cx.notify();
-            }
-        });
+        self.share_window_sidebar(&view, beside, cx);
         let strips = self.hosted_strips(&view, cx);
         // A peek and outer toasts/strips float over the main area here too, as over this machine's.
         let peek = (self.peek.as_ref()).map(|peek| self.peek_view(peek, cx));

@@ -94,7 +94,7 @@ impl Workbench {
     pub(super) fn sidebar_presets(&self) -> impl Iterator<Item = &'static Preset> + use<'_> {
         all_presets()
             .iter()
-            .filter(|p| !p.only_with_machines() || !self.machines.is_empty())
+            .filter(|p| !p.only_with_machines() || self.hosts.embedded || !self.machines.is_empty())
     }
     pub(super) fn machine_layout(&self) -> Machines {
         if self.machines.is_empty() {

@@ -225,7 +225,32 @@ fn folder_name(cwd: &str) -> String {
 }
 
 impl Workbench {
+    /// Only the window owns the sidebar and the cross-machine queue. Keep the
+    /// embedded workbench's title chip and palette in sync with both.
+    pub(super) fn share_window_sidebar(
+        &self,
+        view: &Entity<Self>,
+        beside: Option<f32>,
+        cx: &mut Context<Self>,
+    ) {
+        let wants = Some(self.wants());
+        let preset = Some(self.sidebar.preset().id.as_str());
+        view.update(cx, |w, cx| {
+            let h = &mut w.hosts;
+            if (h.beside, h.window_wants, h.window_preset) != (beside, wants, preset) {
+                h.beside = beside;
+                h.window_wants = wants;
+                h.window_preset = preset;
+                cx.notify();
+            }
+        });
+    }
+
     pub(super) fn choose_sidebar_preset(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.hosts.embedded {
+            cx.emit(super::hosts::HostEvent::ChooseSidebarPreset(id.to_owned()));
+            return;
+        }
         self.sidebar.preset = id.to_owned();
         self.sidebar.toggled.clear();
         self.sidebar.motion.clear_folds();

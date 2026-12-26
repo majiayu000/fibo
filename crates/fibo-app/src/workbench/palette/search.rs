@@ -186,8 +186,9 @@ impl Workbench {
             if group.is_none() {
                 let mut actions = vec![Hit::NewSession];
                 actions.extend(worktree_hit(worktree, None));
-                if !self.needs_you().is_empty() {
-                    actions.push(Hit::NextWaiting);
+                let waiting = self.wants().0;
+                if waiting > 0 {
+                    actions.push(Hit::NextWaiting(waiting));
                 }
                 sections.push(Section {
                     title: None,
@@ -230,6 +231,10 @@ impl Workbench {
             })
             .collect();
         // 「视图」 or 「左栏」 lists every view; a view's own name finds it too.
+        let active = self
+            .hosts
+            .window_preset
+            .unwrap_or_else(|| self.sidebar.preset().id.as_str());
         let views: Vec<Hit> = self
             .sidebar_presets()
             .filter(|p| {
@@ -241,7 +246,10 @@ impl Workbench {
                     fibo_core::i18n::say(&p.name)
                 ))
             })
-            .map(|p| Hit::View(p.id.clone()))
+            .map(|p| Hit::View {
+                id: p.id.clone(),
+                active: p.id == active,
+            })
             .collect();
         let tools: Vec<Hit> = needle
             .matches(&format!(
@@ -489,14 +497,14 @@ impl Workbench {
             }
             return;
         }
-        if !matches!(&hit, Hit::Message(_)) {
+        if !matches!(&hit, Hit::Message(_) | Hit::RemoteMessage { .. }) {
             self.search.hide();
         }
         match hit {
             Hit::NewSession => self.launch(false, None, cx),
             Hit::NewWorktree => self.new_worktree(window.modifiers().shift, window, cx),
-            Hit::NextWaiting => self.next_waiting(window, cx),
-            Hit::View(id) => self.choose_sidebar_preset(&id, cx),
+            Hit::NextWaiting(_) => self.next_waiting(window, cx),
+            Hit::View { id, .. } => self.choose_sidebar_preset(&id, cx),
             Hit::Machine(index) => self.switch_machine_quiet(index, cx),
             Hit::Space(id) => self.switch_space_quiet(&id, cx),
             Hit::Diagnostics => self.show_diagnostics(window, cx),
@@ -549,11 +557,7 @@ impl Workbench {
         }
         match self.selected_hit(cx) {
             Some(hit) => self.open_hit(hit, window, cx),
-            None if self.search.branch_parent.is_none()
-                && self.search.message_search.is_none()
-                && !self.search.message_failed
-                && !self.search_query(cx).is_empty() =>
-            {
+            None if self.search.no_message_matches(&self.search_query(cx)) => {
                 self.open_hit(Hit::NewSession, window, cx)
             }
             None => {}

@@ -51,11 +51,11 @@ impl Workbench {
                     String::new(),
                     String::new(),
                 ),
-                Hit::NextWaiting => (
+                Hit::NextWaiting(len) => (
                     glyph("→"),
                     t!("跳到下一个等你的会话").into(),
                     String::new(),
-                    t!("{len} 个", len = self.needs_you().len()),
+                    t!("{len} 个", len),
                     String::new(),
                 ),
                 Hit::More { section, hidden } => {
@@ -78,14 +78,13 @@ impl Workbench {
                     String::new(),
                     String::new(),
                 ),
-                Hit::View(id) => {
+                Hit::View { id, active } => {
                     let name = fibo_core::i18n::say(&presets::find(id).name).to_owned();
-                    let on = self.sidebar.preset().id == *id;
                     (
                         glyph("▤"),
                         t!("左栏视图：{name}", name),
                         String::new(),
-                        if on {
+                        if *active {
                             t!("正在用").into()
                         } else {
                             String::new()
