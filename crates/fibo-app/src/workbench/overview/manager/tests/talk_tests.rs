@@ -116,13 +116,15 @@ fn a_new_conversation_is_asked_for_twice(cx: &mut TestAppContext) {
     click(cx, "manager-again");
     assert!(cx.debug_bounds("manager-with-claude").is_none(), "folded");
     click(cx, "manager-again");
-    view.update(cx, |w, cx| w.start_manager(Some(Agent::Claude), cx));
+    view.update(cx, |w, cx| {
+        w.start_manager(Some(Agent::Claude), Some("m".into()), cx)
+    });
     assert!(starting(&view, cx));
     // No host answers here: it says so, and the one that runs is still there.
     cx.run_until_parked();
     view.read_with(cx, |w, _| {
         let talk = &w.overview.manager.talk;
-        assert!(talk.note.is_some() && talk.starting.is_none() && !talk.again);
+        assert!(talk.note.is_some() && talk.starting.is_none() && talk.again.is_none());
         assert_eq!(w.talk_terminal(), Some("m"));
     });
 }
@@ -144,7 +146,7 @@ fn a_second_window_resumes_the_manager_started_by_the_first(cx: &mut TestAppCont
 
         w.apply_workspace(managed(ProcessState::Exited, Some(0), true), cx);
         assert!(w.overview.manager.talk.starting.is_none());
-        w.start_manager(Some(Agent::Claude), cx);
+        w.start_manager(Some(Agent::Claude), None, cx);
         let next = w.overview.manager.talk.starting.clone().unwrap();
         w.settle_manager_start("second", Some("here"), Ok(Reply::Workspace(running)), cx);
         w.settle_manager_start(
@@ -262,4 +264,27 @@ fn deleting_the_selected_space_never_selects_the_manager(cx: &mut TestAppContext
         assert!(w.nav.tab.is_none());
         assert!(!w.can_remove_space("other"));
     });
+}
+
+#[gpui::test]
+fn a_new_manager_dismisses_the_previous_terminals_confirmation(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, managed(ProcessState::Running, None, false));
+    click(cx, "manager-again");
+    assert!(cx.debug_bounds("manager-with-claude").is_some());
+    view.update(cx, |w, cx| {
+        let mut next = managed(ProcessState::Running, None, false);
+        next.terminals.last_mut().unwrap().id = "replacement".into();
+        next.tabs.last_mut().unwrap().layout = Some(Layout::Leaf("replacement".into()));
+        w.apply_workspace(next, cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |w, _| w.talk_terminal().map(str::to_owned))
+            .as_deref(),
+        Some("replacement")
+    );
+    assert!(cx.debug_bounds("manager-with-claude").is_none());
+    click(cx, "manager-again");
+    assert!(cx.debug_bounds("manager-with-claude").is_some());
 }

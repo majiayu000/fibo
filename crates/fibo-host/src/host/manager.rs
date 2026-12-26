@@ -7,22 +7,63 @@ use fibo_core::not_ui;
 /// Two windows starting it at once would each leave one running.
 static STARTING: Mutex<()> = Mutex::new(());
 
-/// `agent`: a new conversation with that one, in place of the one there is. Without it, the
-/// last conversation goes on; one that runs already is left as it is.
-pub(super) fn start(shared: &Shared, agent: Option<Agent>, terminal: String) -> io::Result<Reply> {
+/// Choosing an Agent for the first time does not authorize ending another window's chat.
+pub(super) fn start(
+    shared: &Shared,
+    agent: Option<Agent>,
+    terminal: String,
+    replace_terminal: Option<String>,
+) -> io::Result<Reply> {
+    start_with(
+        shared,
+        agent,
+        terminal,
+        replace_terminal,
+        client::launch::dispatch,
+    )
+}
+
+fn start_with(
+    shared: &Shared,
+    agent: Option<Agent>,
+    terminal: String,
+    replace_terminal: Option<String>,
+    dispatch: impl FnOnce(&Shared, Request) -> io::Result<Reply>,
+) -> io::Result<Reply> {
     let _one = STARTING.lock().unwrap_or_else(|e| e.into_inner());
     let (root, replaced) = {
         let host = lock(shared)?;
         let w = &host.workspace;
-        let resent = w.terminals.iter().any(|t| t.id == terminal);
-        if resent || (agent.is_none() && matches!(w.manager(), Manager::Up { .. })) {
+        // A successful replacement retried after losing its reply now names an old target.
+        if w.terminals.iter().any(|t| t.id == terminal) {
             return Ok(Reply::Workspace(host.snapshot()));
         }
-        let tabs: Vec<String> = (w.tabs.iter())
-            .filter(|t| t.space == MANAGER_SPACE)
-            .map(|t| t.id.clone())
-            .collect();
-        (host.store.folder()?, tabs)
+        let previous = match (w.manager(), replace_terminal.as_deref()) {
+            (Manager::Up { .. }, None) => return Ok(Reply::Workspace(host.snapshot())),
+            (Manager::Up { terminal, .. }, Some(id)) if terminal.id == id => w.terminal_tab(id),
+            (_, Some(_)) => {
+                return Err(io::Error::other(t!(
+                    "总管的对话已变化，请重新确认要结束的对话"
+                )))
+            }
+            // Remove the previous, stopped tab after a restart or resume.
+            (_, None) => w.tabs.iter().rev().find(|t| t.space == MANAGER_SPACE),
+        };
+        let close = if let Some(tab) = previous {
+            let held = w.tab_terminals(&tab.id);
+            if held.len() != 1 {
+                return Err(io::Error::other(t!(
+                    "这个标签里的画面刚变了，再确认一次要关掉哪些"
+                )));
+            }
+            Some(Edit::CloseTab {
+                id: tab.id.clone(),
+                expect: Some(held),
+            })
+        } else {
+            None
+        };
+        (host.store.folder()?, close)
     };
     let folder = crate::manager::write_folder(&root)?;
     let request = {
@@ -41,9 +82,9 @@ pub(super) fn start(shared: &Shared, agent: Option<Agent>, terminal: String) -> 
         launch(&host.workspace, agent, terminal, folder)?
     };
     // The new one first: when it cannot start, the one there was is still there.
-    client::launch::dispatch(shared, request)?;
-    for id in replaced {
-        client::edit::edit(shared, Edit::CloseTab { id, expect: None }, None)?;
+    dispatch(shared, request)?;
+    if let Some(close) = replaced {
+        client::edit::edit(shared, close, None)?;
     }
     Ok(Reply::Workspace(lock(shared)?.snapshot()))
 }

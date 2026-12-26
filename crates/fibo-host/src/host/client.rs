@@ -487,7 +487,11 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         | Request::PassOn(_)
         | Request::OpenTerminal { .. }
         | Request::LaunchTaskSplit { .. }) => launch::dispatch(shared, request),
-        Request::StartManager { agent, terminal } => super::manager::start(shared, agent, terminal),
+        Request::StartManager {
+            agent,
+            terminal,
+            replace_terminal,
+        } => super::manager::start(shared, agent, terminal, replace_terminal),
         request @ (Request::Chat { .. }
         | Request::ToolCalls { .. }
         | Request::ToolCall { .. }

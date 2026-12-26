@@ -9,9 +9,8 @@ const WORDS: f32 = 380.;
 impl Workbench {
     pub(super) fn talk_view(&self, alone: bool, cx: &Context<Self>) -> gpui::Div {
         let talk = &self.overview.manager.talk;
-        let pane = self
-            .talk_terminal()
-            .and_then(|id| self.layout.panes.get(id));
+        let terminal = self.talk_terminal();
+        let pane = terminal.and_then(|id| self.layout.panes.get(id));
         div()
             .h_full()
             .flex()
@@ -22,7 +21,10 @@ impl Workbench {
                     .border_color(T::color(T::border()))
             })
             .child(self.talk_bar(alone, cx))
-            .when(talk.again, |d| d.child(self.talk_again(cx)))
+            .when_some(
+                terminal.filter(|id| talk.again.as_deref() == Some(*id)),
+                |d, id| d.child(self.talk_again(id, cx)),
+            )
             .children(talk.note.clone().map(|note| {
                 label(t!("没能开始：{note}", note))
                     .px(px(T::S12))
@@ -47,7 +49,10 @@ impl Workbench {
         let agent = manager.agent();
         // What a list calls 等你验收 is an answer to read here, with nothing to accept.
         let said = status.filter(|s| s.blocked() || s.moving());
-        let up = matches!(manager, Manager::Up { .. });
+        let up = match manager {
+            Manager::Up { terminal, .. } => Some(terminal.id.clone()),
+            _ => None,
+        };
         let small = |id: &'static str, text: &'static str| {
             button(id, text)
                 .debug_selector(move || id.into())
@@ -84,11 +89,12 @@ impl Workbench {
                     .child(label(s.label()).text_color(s.colors().1))
             }))
             .child(div().flex_1())
-            .when(up, |d| {
+            .when_some(up, |d, terminal| {
                 d.child(small("manager-again", t!("新对话")).on_click(cx.listener(
-                    |this, _, _, cx| {
+                    move |this, _, _, cx| {
                         let talk = &mut this.overview.manager.talk;
-                        talk.again = !talk.again;
+                        talk.again =
+                            (talk.again.as_ref() != Some(&terminal)).then(|| terminal.clone());
                         cx.notify();
                     },
                 )))
@@ -123,6 +129,7 @@ impl Workbench {
     fn talk_agents(
         &self,
         offered: impl Iterator<Item = Agent>,
+        replace_terminal: Option<&str>,
         cx: &Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         offered
@@ -137,13 +144,14 @@ impl Workbench {
                     t!("{name}（没装）", name)
                 };
                 let place = format!("manager-with-{}", self.host.agent_executable(agent));
+                let replace_terminal = replace_terminal.map(str::to_owned);
                 crate::workbench::render::marked_button(place.clone(), name, Some(mark))
                     .debug_selector(move || place)
                     .px(px(T::S4))
                     .text_color(ink)
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.start_manager(Some(agent), cx)),
-                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.start_manager(Some(agent), replace_terminal.clone(), cx)
+                    }))
                     .into_any_element()
             })
             .collect()
@@ -157,7 +165,7 @@ impl Workbench {
         if here.is_empty() { missing } else { here }
     }
     /// 新对话, before it takes the place of the one there is.
-    fn talk_again(&self, cx: &Context<Self>) -> gpui::Div {
+    fn talk_again(&self, terminal: &str, cx: &Context<Self>) -> gpui::Div {
         let manager = self.workspace.manager();
         let agent = match manager {
             Manager::Up {
@@ -185,12 +193,16 @@ impl Workbench {
                     .flex_wrap()
                     .items_center()
                     .gap(px(T::S6))
-                    .children(self.talk_agents(self.talk_choices(agent).into_iter(), cx))
+                    .children(self.talk_agents(
+                        self.talk_choices(agent).into_iter(),
+                        Some(terminal),
+                        cx,
+                    ))
                     .child(
                         button("manager-again-no", t!("取消"))
                             .text_color(T::color(T::secondary()))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.overview.manager.talk.again = false;
+                                this.overview.manager.talk.again = None;
                                 cx.notify();
                             })),
                     ),
@@ -241,7 +253,9 @@ impl Workbench {
                             solid(button("manager-resume", t!("接着上次的对话")))
                                 .debug_selector(|| "manager-resume".into())
                                 .on_click(
-                                    cx.listener(|this, _, _, cx| this.start_manager(None, cx)),
+                                    cx.listener(|this, _, _, cx| {
+                                        this.start_manager(None, None, cx)
+                                    }),
                                 ),
                         )
                     })
@@ -258,7 +272,7 @@ impl Workbench {
             .flex_wrap()
             .justify_center()
             .gap(px(T::S6))
-            .children(self.talk_agents(offered, cx))
+            .children(self.talk_agents(offered, None, cx))
     }
     /// The first time: what it is for, what to say to it, and who it is to be.
     fn talk_first(&self, middle: gpui::Div, first: Agent, cx: &Context<Self>) -> gpui::Div {
@@ -318,7 +332,7 @@ impl Workbench {
                         ))
                         .debug_selector(|| "manager-start".into())
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.start_manager(Some(first), cx);
+                            this.start_manager(Some(first), None, cx);
                         })),
                     )
                     .when(others, |d| {

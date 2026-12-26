@@ -19,8 +19,8 @@ pub(in crate::workbench) struct Talk {
     pub(super) starting: Option<String>,
     /// Why it did not start.
     pub(super) note: Option<String>,
-    /// 新对话 pressed: with which Agent, or not after all.
-    pub(super) again: bool,
+    /// The conversation shown when 新对话 was pressed, until confirmed or cancelled.
+    pub(super) again: Option<String>,
     /// The page was just opened: the last conversation goes on by itself, once.
     opened: bool,
 }
@@ -89,7 +89,7 @@ impl Workbench {
         let page = &mut self.overview.manager;
         page.on = true;
         page.selected = None;
-        (page.talk.hidden, page.talk.opened, page.talk.again) = (false, true, false);
+        (page.talk.hidden, page.talk.opened, page.talk.again) = (false, true, None);
         self.open_overview(cx);
     }
     pub(in crate::workbench) fn show_board_or_manager(
@@ -152,12 +152,17 @@ impl Workbench {
             && talk.note.is_none()
             && !self.agent_missing(last.runtime)
         {
-            self.start_manager(None, cx);
+            self.start_manager(None, None, cx);
         }
         self.overview.manager.talk.opened = false;
     }
     /// `agent`: a new conversation with it; None goes on with the last one.
-    pub(super) fn start_manager(&mut self, agent: Option<Agent>, cx: &mut Context<Self>) {
+    pub(super) fn start_manager(
+        &mut self,
+        agent: Option<Agent>,
+        replace_terminal: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let last = match self.workspace.manager() {
             Manager::Down { last, .. } => last.map(|s| s.runtime),
             _ => None,
@@ -171,11 +176,12 @@ impl Workbench {
         }
         let terminal = id();
         talk.starting = Some(terminal.clone());
-        (talk.note, talk.again) = (None, false);
+        (talk.note, talk.again) = (None, None);
         let instance = self.store.instance().map(str::to_owned);
         let sent = cx.background_spawn(self.store.send(Request::StartManager {
             agent,
             terminal: terminal.clone(),
+            replace_terminal,
         }));
         cx.spawn(async move |this, cx| {
             let result = sent.await;

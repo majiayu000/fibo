@@ -2,6 +2,7 @@
 
 [manager]
 "总管" = "Manager"
+"总管的对话已变化，请重新确认要结束的对话" = "The manager's conversation changed. Confirm which one to end again."
 "总管还没有对话可以接着，先开始一个" = "The manager has no conversation to go on with yet; start one first"
 "这里只有这台电脑的待办；那台电脑上的要在那边看。" = "Only this computer's todos are here; see that computer's over there."
 "这个空间还没有分成步骤的待办。" = "No todo in this space is cut into steps yet."
