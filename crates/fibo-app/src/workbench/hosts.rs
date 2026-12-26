@@ -65,6 +65,7 @@ pub(super) enum HostEvent {
     Receipt(requests::Receipt),
     WorkBegan,
     CancelPendingNotice,
+    RevealWorkbench,
     /// Its sidebar toggle or ⌘\: the window's own sidebar folds or comes back.
     ToggleSidebar,
     ChooseSidebarPreset(String),
@@ -121,6 +122,7 @@ impl Workbench {
             HostEvent::WorkBegan => this.work_began_on_view(view, cx),
             HostEvent::Home => this.show_home(window, cx),
             HostEvent::CancelPendingNotice => this.cancel_pending_notice(cx),
+            HostEvent::RevealWorkbench => this.reveal_workbench(cx),
             HostEvent::ToggleSidebar => this.toggle_sidebar(cx),
             HostEvent::ChooseSidebarPreset(id) => this.choose_sidebar_preset(id, cx),
             HostEvent::NextWaiting => this.next_waiting(window, cx),
@@ -141,8 +143,6 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A same-host row pick can still be waiting for the next focus pass.
-        self.cancel_pending_notice(cx);
         if let Some((_, view)) = self.hosts.views.iter().find(|(h, _)| *h == host) {
             view.update(cx, |w, cx| {
                 w.hosts.go = go;
@@ -153,6 +153,7 @@ impl Workbench {
             cx.notify();
             return;
         }
+        self.cancel_pending_notice(cx);
         self.hosts.wanted = Some((host.clone(), go));
         self.reach_host(host, window, cx);
         cx.notify();
@@ -537,6 +538,7 @@ impl Workbench {
     }
     /// `host`'s workbench is the one drawn from now on; the one drawn before is put away.
     pub(super) fn draw_host(&mut self, host: String, cx: &mut Context<Self>) {
+        self.reveal_workbench(cx);
         self.hosts.behind_board = None;
         self.draw_over_board(host, cx);
     }
@@ -572,6 +574,7 @@ impl Workbench {
     }
     /// 「← 本机」: this window's own workbench again.
     pub(super) fn show_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reveal_workbench(cx);
         if self.put_away(cx) {
             self.track_seen(cx);
         }

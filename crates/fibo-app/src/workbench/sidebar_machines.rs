@@ -432,17 +432,11 @@ impl Workbench {
         self.note_jump(&key, cx);
         match next {
             Next::Here(session) => {
-                if self.peek.as_ref().is_some_and(|p| p.remote.is_some()) {
-                    self.close_peek(cx);
-                }
                 let space = self.workspace.session_space(&session).map(str::to_owned);
                 self.reveal_machine(None, space.as_deref());
                 self.enter_card(&session, window, cx);
             }
             Next::Trust(terminal) => {
-                if self.peek.as_ref().is_some_and(|p| p.remote.is_some()) {
-                    self.close_peek(cx);
-                }
                 let space = self
                     .workspace
                     .terminal_tab(&terminal)

@@ -1,14 +1,15 @@
 //! 回到刚才 (#515): ⌘J and a notification note where they left from; the shortcut goes
 //! back there, and pressed again returns to where it was pressed.
 use super::super::*;
-use super::{HostedSpot, Spot};
+use super::{HostedSpot, PeekSpot, Spot};
 
 impl Workbench {
     /// Where the user is now, to come back to.
     pub(in crate::workbench) fn spot(&self, cx: &gpui::App) -> Spot {
-        let peek = self.peek.as_ref().and_then(|peek| {
-            let route = peek.remote.as_ref()?.machine.clone();
-            Some((route, peek.terminal.clone()))
+        let peek = self.peek.as_ref().map(|peek| PeekSpot {
+            host: peek.remote.as_ref().map(|r| r.machine.clone()),
+            terminal: peek.terminal.clone(),
+            session: peek.session.clone(),
         });
         Spot {
             host: self.hosts.showing.clone(),
@@ -85,17 +86,56 @@ impl Workbench {
             return;
         }
         let from = self.spot(cx);
-        let Some(to) = self.nav.trail.back(from) else {
+        let Some(mut to) = self.nav.trail.back(from) else {
             return;
         };
         self.cancel_host_pick();
-        self.close_peek(cx);
-        if let Some((host, key)) = &to.peek
-            && let Some((index, row)) = self.remote_row_with_key(host, key)
+        self.reveal_workbench(cx);
+        // Restore what Esc should uncover before giving the peek the keyboard.
+        let peek = to.peek.take();
+        if peek.is_none() || self.spot(cx) != to {
+            self.restore_page(to, window, cx);
+        }
+        if let Some(peek) = peek {
+            self.restore_peek(peek, window, cx);
+        }
+    }
+
+    fn restore_peek(&mut self, peek: PeekSpot, window: &mut Window, cx: &mut Context<Self>) {
+        let host = peek.host.as_deref();
+        if let Some(host) = host
+            && let Some((index, row)) = self.remote_row_with_key(host, &peek.terminal)
+            && row.card.session.as_deref().unwrap_or_default() == peek.session
         {
             self.open_remote_peek(index, row.card, &row.host_name, window, cx);
             return;
         }
+        // Local and quiet-space peeks may have no card. A reused terminal
+        // must never open a different conversation on the way back.
+        let Some(owner) = self.sidebar_source(host, cx) else {
+            return;
+        };
+        let Some(session) = owner
+            .workspace
+            .agent_sessions
+            .iter()
+            .find(|s| s.id == peek.session)
+        else {
+            return;
+        };
+        let Some(terminal) = owner.row_terminal(session) else {
+            return;
+        };
+        let key = match host.and_then(|h| self.machine_of(h)) {
+            Some(m) => super::super::machines::remote_key(&crate::sync::lock(&m.view), terminal),
+            None => terminal.to_owned(),
+        };
+        if key == peek.terminal {
+            self.click_row(host, &session.clone(), None, window, cx);
+        }
+    }
+
+    fn restore_page(&mut self, to: Spot, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(host) = to
             .host
             .filter(|h| self.hosts.views.iter().any(|(v, _)| v == h))

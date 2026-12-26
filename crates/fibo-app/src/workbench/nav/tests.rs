@@ -133,7 +133,11 @@ fn retiring_the_workbench_under_a_peek_preserves_the_peeks_route() {
     let mut origin = spot("a", "t1");
     origin.host = Some("underneath".into());
     origin.hosted = Some(HostedSpot::History("original-underlying-history".into()));
-    origin.peek = Some(("peek-owner".into(), "remote:peek-owner:t1".into()));
+    origin.peek = Some(PeekSpot {
+        host: Some("peek-owner".into()),
+        terminal: "remote:peek-owner:t1".into(),
+        session: "original".into(),
+    });
     let after = spot("b", "t2");
     let mut trail = Trail::default();
 
@@ -151,7 +155,7 @@ fn retiring_the_workbench_under_a_peek_preserves_the_peeks_route() {
 
 #[cfg(feature = "visual-test")]
 mod routes {
-    use super::spot;
+    use super::{PeekSpot, spot};
     use crate::machines::{Link, Remote, Spec};
     use crate::workbench::tests::bench;
     use crate::workbench::*;
@@ -251,7 +255,11 @@ mod routes {
             w.refresh_remote_waiting();
             assert_eq!(w.hosts.remote_waiting.owner_for(1), 0);
             let mut start = spot("local", "t");
-            start.peek = Some(("relay".into(), "remote:same-machine:shared".into()));
+            start.peek = Some(PeekSpot {
+                host: Some("relay".into()),
+                terminal: "remote:same-machine:shared".into(),
+                session: "fork".into(),
+            });
             w.nav.trail.jump(start, None, "fork");
             w.go_back(window, cx);
             assert_eq!(w.hosts.showing.as_deref(), Some("relay"));

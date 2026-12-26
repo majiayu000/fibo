@@ -227,32 +227,50 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(machine) = self.machine_host(index) else {
+            return;
+        };
+        let title = RemoteTitle {
+            title: shown_title(&card),
+            host: name.to_owned(),
+            status: card.status.as_deref().and_then(Status::from_key),
+            machine,
+            terminal: card.id,
+        };
+        self.open_remote_terminal(index, title, card.session.unwrap_or_default(), window, cx);
+    }
+
+    pub(super) fn open_remote_terminal(
+        &mut self,
+        index: usize,
+        title: RemoteTitle,
+        session: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Worked in that machine's own workbench here, as a session of this one is.
-        if self.open_on_host(index, card.id.clone(), window, cx) {
+        if self.open_on_host(index, title.terminal.clone(), window, cx) {
             return;
         }
         let Some(remote) = self.machines.get(index) else {
             return;
         };
-        let host = crate::sync::lock(&remote.view).spec.host.clone();
+        let host = &title.machine;
         // Its terminal over that machine's own link here, as its workbench reaches it.
         let Some(socket) =
-            (self.machine_view_by_host(&host)).map(|v| v.read(cx).store.socket().to_owned())
+            (self.machine_view_by_host(host)).map(|v| v.read(cx).store.socket().to_owned())
         else {
-            self.error = Some(t!(
-                "没能打开 {host}：{e}",
-                host = &host,
-                e = t!("那台电脑没连上")
-            ));
+            self.error = Some(t!("没能打开 {host}：{e}", host, e = t!("那台电脑没连上")));
             cx.notify();
             return;
         };
-        let key = remote_key(&crate::sync::lock(&remote.view), &card.id);
+        let key = remote_key(&crate::sync::lock(&remote.view), &title.terminal);
         if self.peek.as_ref().is_none_or(|p| {
-            p.terminal != key || p.remote.as_ref().is_none_or(|r| r.machine != host)
+            p.terminal != key
+                || p.session != session
+                || p.remote.as_ref().is_none_or(|r| &r.machine != host)
         }) {
-            let id = card.id.clone();
-            let pane = cx.new(|cx| Pane::peek_at(&socket, &id, cx));
+            let pane = cx.new(|cx| Pane::peek_at(&socket, &title.terminal, cx));
             cx.observe(&pane, |this, _, cx| this.pane_changed(cx))
                 .detach();
             // Typing here is typing: it brings a machine put aside back, as it does a space.
@@ -263,28 +281,18 @@ impl Workbench {
                 }
             })
             .detach();
-            let title = shown_title(&card);
             self.peek = Some(Peek {
                 terminal: key,
-                session: String::new(),
+                session,
                 pane,
                 answering: false,
                 note: None,
                 confirm_end: false,
-                remote: Some(RemoteTitle {
-                    title,
-                    host: name.to_owned(),
-                    status: card.status.as_deref().and_then(Status::from_key),
-                    machine: host,
-                    terminal: card.id.clone(),
-                }),
+                remote: Some(title),
             });
         }
         self.see_remote_peek(cx);
-        if let Some(peek) = &self.peek {
-            window.focus(&peek.pane.focus_handle(cx), cx);
-        }
-        cx.notify();
+        self.focus_peek(window, cx);
     }
 }
 

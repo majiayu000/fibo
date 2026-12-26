@@ -197,6 +197,18 @@ impl Workbench {
 
     /// Apply a route once, at the input event or receipt. Rendering only projects it.
     pub(in crate::workbench) fn go(&mut self, event: Navigate, cx: &mut Context<Self>) {
+        // A tab can be picked inside an embedded view. Routed sessions are
+        // chosen by the window, before the embedded view settles its focus.
+        // Filtering the board or syncing a pane is not a navigation.
+        if matches!(event, Navigate::ChooseTab)
+            || !self.hosts.embedded
+                && matches!(
+                    event,
+                    Navigate::Session | Navigate::Terminal | Navigate::HereCard
+                )
+        {
+            self.reveal_workbench(cx);
+        }
         // An embedded queue uses its host's sessions, but the board it returns
         // to belongs to the window. Leave the embedded workbench on its tab.
         let event = if self.hosts.embedded && matches!(event, Navigate::BackToBoard) {

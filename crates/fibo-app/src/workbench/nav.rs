@@ -53,11 +53,19 @@ impl Nav {
 pub(super) struct Spot {
     pub(super) host: Option<String>,
     pub(super) hosted: Option<HostedSpot>,
-    /// The route and stable terminal key of a remote peek.
-    pub(super) peek: Option<(String, String)>,
+    pub(super) peek: Option<PeekSpot>,
     pub(super) page: SavedPage,
     pub(super) focused: Option<String>,
     pub(super) here: Option<String>,
+}
+
+/// A peek belongs to its own route, independent of the workbench underneath.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PeekSpot {
+    pub(super) host: Option<String>,
+    /// A local terminal id or a remote terminal's machine-qualified key.
+    pub(super) terminal: String,
+    pub(super) session: String,
 }
 
 /// The frontmost location inside the configured remote route saved in `Spot::host`.
@@ -108,13 +116,11 @@ impl Trail {
         let Some(spot) = self.back.as_mut() else {
             return;
         };
-        if spot
+        let owner = spot
             .peek
             .as_ref()
-            .map(|(host, _)| host.as_str())
-            .or(spot.host.as_deref())
-            == Some(host)
-        {
+            .map_or(spot.host.as_deref(), |peek| peek.host.as_deref());
+        if owner == Some(host) {
             *self = Self::default();
         } else if spot.host.as_deref() == Some(host) {
             // A healthy peek can still return. Its retired fallback cannot.

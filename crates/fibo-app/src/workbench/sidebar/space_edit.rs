@@ -2,15 +2,22 @@
 use super::*;
 
 impl Workbench {
-    /// The inline editor lives in the window's sidebar, even if another
-    /// workbench is drawn to its right.
+    /// The window owns its sidebar and the peek over the workbench on the right.
+    pub(in crate::workbench) fn window_owner<'a>(
+        &'a self,
+        window: &Window,
+        cx: &'a gpui::App,
+    ) -> &'a Self {
+        if self.hosts.embedded
+            && let Some(root) = window.root::<Self>().flatten()
+        {
+            return root.read(cx);
+        }
+        self
+    }
+
     pub(crate) fn space_input_focused(&self, window: &Window, cx: &gpui::App) -> bool {
-        let root = self
-            .hosts
-            .embedded
-            .then(|| window.root::<Self>().flatten())
-            .flatten();
-        let window_owner = root.as_ref().map_or(self, |view| view.read(cx));
+        let window_owner = self.window_owner(window, cx);
         let focused = |f: &Entity<Field>| f.focus_handle(cx).is_focused(window);
         window_owner
             .layout
@@ -37,6 +44,13 @@ impl Workbench {
         let belongs = |t: &SpaceFilter| t.host.as_deref() == Some(host);
         if self.session_menu_host() == Some(host) {
             self.layout.session_menu = None;
+        }
+        // The row is in this window, but its editor and blur subscription
+        // belong to the now unavailable workbench. Drop both before refocusing.
+        if let Some(owner) = self.machine_view_by_host(host)
+            && owner.update(cx, |w, _| w.layout.renaming_session.take().is_some())
+        {
+            self.restore_shown_focus(cx);
         }
         if self
             .layout

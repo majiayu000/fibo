@@ -19,6 +19,51 @@ fn audit_active() -> Workspace {
 }
 
 #[gpui::test]
+fn audit_parity_disconnection_drops_only_its_session_editor(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    let local = bench(cx, "here", audit_active());
+    let ssh = bench(cx, "same-instance", audit_active());
+    let relay = bench(cx, "same-instance", audit_active());
+    relay.update(cx, |r, _| {
+        r.store.begin_busy(None);
+    });
+    local.update_in(cx, |w, window, cx| {
+        w.machines = vec![alias("ssh"), alias("relay")];
+        w.hosts.views = vec![("ssh".into(), ssh), ("relay".into(), relay.clone())];
+        w.dispatch_session_action(
+            Some("relay"),
+            "history",
+            &sidebar_list::SessionAction::Rename,
+            window,
+            cx,
+        );
+        w.forget_sidebar_controls("ssh", cx);
+        let (_, field, _) = relay.read(cx).layout.renaming_session.as_ref().unwrap();
+        assert!(field.focus_handle(cx).is_focused(window));
+    });
+    let old_field = relay.read_with(cx, |r, _| {
+        r.layout.renaming_session.as_ref().unwrap().1.clone()
+    });
+    old_field.update(cx, |f, _| f.set_text("unsaved"));
+    local.update_in(cx, |w, window, cx| {
+        w.machines[1].view.lock().unwrap().link = Link::Offline("lost".into());
+        assert!(w.sidebar_owner(1).is_none());
+        w.forget_sidebar_controls("relay", cx);
+        assert!(relay.read(cx).layout.renaming_session.is_none());
+        assert!(w.nav.pending_focus);
+        window.focus(&w.overview.focus, cx);
+    });
+    // A cached row may still hold its old field until the next paint.
+    old_field.update(cx, |_, cx| cx.emit(crate::ui::field::FieldEvent::Submit));
+    old_field.update(cx, |_, cx| cx.emit(crate::ui::field::FieldEvent::ClickOut));
+    cx.run_until_parked();
+    relay.update(cx, |r, _| {
+        r.store.end_busy();
+        assert!(r.store.next_queued().is_none());
+    });
+}
+
+#[gpui::test]
 fn audit_parity_history_cutoff_after_space_selection(cx: &mut TestAppContext) {
     let cx = cx.add_empty_window();
     for count in [49, 50] {
@@ -115,8 +160,17 @@ fn audit_parity_local_peek_supersedes_pending_remote_notice(cx: &mut TestAppCont
         w.refresh_remote_waiting();
         w.open_notice("fibo-host:same-instance:fork", window, cx);
         assert!(w.pending_route.is_some());
+        let from = w.spot(cx);
         let chosen = w.workspace.agent_sessions[0].clone();
         w.click_row(None, &chosen, None, window, cx);
+        assert_ne!(w.spot(cx), from);
+        assert!(w.pending_route.is_none() && w.error.is_none());
+        // Clicking the same preview again must also cancel a newer wait,
+        // even though the position is identical before and after the click.
+        w.open_notice("fibo-host:same-instance:fork", window, cx);
+        assert!(w.pending_route.is_some());
+        w.click_row(None, &chosen, None, window, cx);
+        assert!(w.pending_route.is_none() && w.error.is_none());
         assert_eq!(w.in_front(cx).as_deref(), Some("history"));
         far.update(cx, |r, _| r.workspace = question());
         w.open_pending_route(window, cx);
@@ -126,13 +180,52 @@ fn audit_parity_local_peek_supersedes_pending_remote_notice(cx: &mut TestAppCont
             "after delayed reply, shown host = {:?}",
             w.hosts.showing
         );
+        assert_eq!(w.visual_lit_rows(cx), ["history"]);
+        assert!(w.visual_peek_focused(window, cx));
+    });
+}
+
+#[gpui::test]
+fn audit_parity_back_restores_the_local_peek_over_its_original_alias(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    let local = bench(cx, "here", audit_active());
+    let ssh = bench(cx, "same-instance", audit_active());
+    let relay = bench(cx, "same-instance", audit_active());
+    for view in [&local, &ssh, &relay] {
+        view.update(cx, |w, cx| {
+            w.store.begin_busy(None);
+            w.open_space_tab("space", cx);
+        });
+    }
+    local.update_in(cx, |w, window, cx| {
+        cx.set_global(crate::ui::peek::PeekChoice(true));
+        w.machines = vec![alias("ssh"), alias("relay")];
+        w.hosts.views = vec![("ssh".into(), ssh), ("relay".into(), relay.clone())];
+        w.refresh_remote_waiting();
+        w.draw_host("relay".into(), cx);
+        let row = w.workspace.agent_sessions[0].clone();
+        w.click_row(None, &row, None, window, cx);
+        let from = w.spot(cx);
+        assert!(w.visual_peek_focused(window, cx));
+        w.open_notice("fibo-host:same-instance:history", window, cx);
+        assert!(w.shows_host(Some("ssh")));
+        assert!(w.peek.is_none());
+        w.go_back(window, cx);
+        assert!(w.shows_host(Some("relay")));
+        w.sync_panes(cx);
+        assert_eq!(w.spot(cx), from);
+        assert!(relay.read(cx).hosts.go.is_none());
+        assert!(w.visual_peek_focused(window, cx));
+        assert_eq!(w.visual_lit_rows(cx), ["history"]);
+        w.show_home(window, cx);
+        assert!(w.shows_host(None) && w.peek.is_none());
     });
 }
 
 #[gpui::test]
 fn audit_parity_quiet_remote_row_opens_when_peek_enabled(cx: &mut TestAppContext) {
     let cx = cx.add_empty_window();
-    let local = bench(cx, "here", Workspace::default());
+    let local = bench(cx, "here", audit_active());
     let mut ws = audit_active();
     ws.spaces.push(Space {
         id: "second".into(),
@@ -151,16 +244,35 @@ fn audit_parity_quiet_remote_row_opens_when_peek_enabled(cx: &mut TestAppContext
     let remote = bench(cx, "same-instance", ws);
     local.update_in(cx, |w, window, cx| {
         cx.set_global(crate::ui::peek::PeekChoice(true));
+        w.store.begin_busy(None);
+        w.open_space_tab("space", cx);
         let route = alias("far");
         route.view.lock().unwrap().terminals = cards;
         w.machines.push(route);
-        w.hosts.views.push(("far".into(), remote));
+        w.hosts.views.push(("far".into(), remote.clone()));
         assert!(w.sidebar_owner(0).is_some());
         w.click_row(Some("far"), &chosen, None, window, cx);
         assert!(
             w.peek.is_some() || w.hosts.showing.is_some() || w.error.is_some(),
             "online quiet row produced no peek, no navigation and no error"
         );
+        let peek = w.peek.as_ref().unwrap();
+        let target = peek.remote.as_ref().unwrap();
+        assert_eq!(target.machine, "far");
+        assert_eq!(target.terminal, "t0");
+        assert_eq!(peek.session, "history");
+        assert_eq!(w.in_front(cx).as_deref(), Some("remote:same-machine:t0"));
+        assert!(w.visual_peek_focused(window, cx));
+        // A notice for the identical local ids goes home. Back reopens
+        // the quiet conversation without making it a listed card.
+        w.open_notice("history", window, cx);
+        assert_eq!(w.visual_lit_rows(cx), ["history"]);
+        w.go_back(window, cx);
+        assert_eq!(w.in_front(cx).as_deref(), Some("remote:same-machine:t0"));
+        assert!(w.visual_peek_focused(window, cx));
+        assert!(remote.read(cx).workspace.terminal_quiet("t0"));
+        assert!(w.session_rows_of(0, cx).is_empty());
+        assert_eq!(w.remote_needs(0), 0);
     });
 }
 
@@ -245,6 +357,8 @@ fn audit_parity_switch_space_clears_incompatible_peek(cx: &mut TestAppContext) {
         assert_eq!(w.nav.space, "b");
         assert_eq!(w.nav.focused.as_deref(), Some("t2"));
         assert!(w.layout.panes.contains_key("t2"));
+        assert!(w.nav.pending_focus);
+        assert_eq!(w.in_front(cx).as_deref(), Some("t2"));
         assert!(
             w.peek.is_none(),
             "focus requested = {}, selected = {:?}, front = {:?}",
@@ -252,6 +366,61 @@ fn audit_parity_switch_space_clears_incompatible_peek(cx: &mut TestAppContext) {
             w.nav.focused,
             w.in_front(cx)
         );
+    });
+}
+
+#[gpui::test]
+fn audit_parity_filtering_keeps_the_peek_but_opening_a_remote_space_replaces_it(
+    cx: &mut TestAppContext,
+) {
+    let cx = cx.add_empty_window();
+    let local = bench(cx, "here", audit_active());
+    let far = bench(cx, "same-instance", audit_active());
+    far.update(cx, |r, _| {
+        r.store.begin_busy(None);
+    });
+    local.update_in(cx, |w, window, cx| {
+        cx.set_global(crate::ui::peek::PeekChoice(true));
+        w.store.begin_busy(None);
+        w.open_space_tab("space", cx);
+        w.machines.push(alias("far"));
+        w.hosts.views.push(("far".into(), far.clone()));
+        w.show_overview(cx);
+        let row = w.workspace.agent_sessions[0].clone();
+        w.click_row(None, &row, None, window, cx);
+        let start = w.spot(cx);
+        assert!(start.peek.is_some());
+        let target = SpaceFilter::new(Some("far"), "space");
+        for filtered in [true, false] {
+            w.click_space_chip(target.clone(), cx);
+            assert_eq!(w.overview.filter_space.is_some(), filtered);
+            assert_eq!(w.spot(cx), start);
+            assert!(w.visual_peek_focused(window, cx));
+            assert!(far.read(cx).nav.tab.is_none());
+        }
+        w.dismiss_peek(cx);
+        w.leave_overview(cx);
+        w.click_row(Some("far"), &row, None, window, cx);
+        assert!(w.peek.is_some());
+        w.click_space_chip(target, cx);
+        assert!(w.peek.is_none());
+        assert!(w.shows_host(Some("far")));
+        assert_eq!(far.read(cx).nav.tab.as_deref(), Some("tab"));
+        assert!(far.read(cx).nav.pending_focus);
+        assert_eq!(w.visual_lit_rows(cx), ["remote:same-machine:t0"]);
+        w.subscribe_host(&far, window, cx);
+        w.click_row(None, &row, None, window, cx);
+        assert!(w.visual_peek_focused(window, cx));
+    });
+    // A tab picked inside the hosted workbench dismisses the window's layer.
+    far.update_in(cx, |r, window, cx| {
+        r.hosts.embedded = true;
+        r.show_tab("tab", window, cx);
+        assert!(r.layout.panes["t0"].focus_handle(cx).is_focused(window));
+    });
+    local.update(cx, |w, cx| {
+        assert!(w.peek.is_none());
+        assert_eq!(w.visual_lit_rows(cx), ["remote:same-machine:t0"]);
     });
 }
 
@@ -304,6 +473,14 @@ fn audit_parity_jump_to_local_waiting_session_owns_foreground(cx: &mut TestAppCo
             "target pane got keyboard focus = {has_focus}, front = {:?}",
             w.in_front(cx)
         );
+        assert_eq!(w.visual_lit_rows(cx), ["ask"]);
+        assert!(w.peek.is_none());
+        w.go_back(window, cx);
+        assert_eq!(w.visual_lit_rows(cx), ["history"]);
+        assert!(w.visual_peek_focused(window, cx));
+        w.go_back(window, cx);
+        assert_eq!(w.visual_lit_rows(cx), ["ask"]);
+        assert!(w.layout.panes["t2"].focus_handle(cx).is_focused(window));
     });
 }
 
