@@ -42,7 +42,7 @@ impl Workbench {
             .layout
             .folder_field
             .as_ref()
-            .is_some_and(|f| belongs(&f.target))
+            .is_some_and(|f| f.sidebar_host() == Some(host))
         {
             self.layout.folder_field = None;
             self.restore_shown_focus(cx);
@@ -142,6 +142,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Drop the field, its focus and the outstanding lookup together on navigation.
+        self.layout
+            .folder_field
+            .take_if(|f| f.left_detail(self.nav.task_detail.as_ref()));
         let Some(target) = self.layout.name_after_add.take() else {
             return;
         };
