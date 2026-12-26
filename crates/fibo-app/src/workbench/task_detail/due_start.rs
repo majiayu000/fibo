@@ -330,7 +330,7 @@ mod tests {
                 w.store.begin_busy(None);
                 w.nav.task_detail = Some("first".into());
                 w.due_pick("first").agent = Some(Agent::Codex);
-                let at = gpui::point(px(50.), px(50.));
+                let at = gpui::Point::default();
                 w.pick_due_folder("first", at, window, cx);
                 assert!(w.folder_popup(cx).is_some());
                 w.folder_chosen("/there/project", cx);

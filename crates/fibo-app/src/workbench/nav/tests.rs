@@ -652,6 +652,6 @@ mod routes {
         w
     }
 
-    mod parity;
-    mod sidebar_parity;
+    mod navigation_tests;
+    mod sidebar_tests;
 }
