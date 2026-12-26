@@ -35,6 +35,8 @@ pub enum Action {
     ToggleSidebar,
     /// 鸟瞰: into the board and back, as the title row's button.
     Overview,
+    /// 总管: to its conversation, and from there back.
+    Manager,
     /// The new-todo form, as 待办's ＋.
     NewTodo,
     Find,
@@ -66,7 +68,7 @@ impl Section {
     }
 }
 impl Action {
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 40] = [
         Self::NewTab,
         Self::Close,
         Self::SplitRight,
@@ -105,6 +107,7 @@ impl Action {
         Self::Complete,
         Self::ToggleSidebar,
         Self::Overview,
+        Self::Manager,
         Self::NewTodo,
     ];
     pub fn name(self) -> String {
@@ -130,6 +133,7 @@ impl Action {
             Self::Complete => "complete".into(),
             Self::ToggleSidebar => "toggle_sidebar".into(),
             Self::Overview => "overview".into(),
+            Self::Manager => "manager".into(),
             Self::NewTodo => "new_todo".into(),
             Self::Find => "find".into(),
             Self::Clear => "clear".into(),
@@ -166,6 +170,7 @@ impl Action {
             Self::Complete => t!("标记完成").into(),
             Self::ToggleSidebar => t!("收起 / 展开左栏").into(),
             Self::Overview => t!("鸟瞰全部").into(),
+            Self::Manager => t!("总管：派活、问进度").into(),
             Self::NewTodo => t!("新建待办").into(),
             Self::Find => t!("在终端里查找").into(),
             Self::Clear => t!("清屏").into(),
@@ -193,6 +198,7 @@ impl Action {
             | Self::Complete
             | Self::ToggleSidebar
             | Self::Overview
+            | Self::Manager
             | Self::NewTodo => Section::Workbench,
             _ => Section::Tabs,
         }
@@ -235,6 +241,7 @@ impl Action {
             Self::Complete => &["cmd-shift-enter"],
             Self::ToggleSidebar => &["cmd-b"],
             Self::Overview => &["cmd-shift-o"],
+            Self::Manager => &["cmd-l"],
             Self::NewTodo => &["cmd-shift-n"],
             Self::Find => &["cmd-f"],
             Self::Clear => &["cmd-k"],

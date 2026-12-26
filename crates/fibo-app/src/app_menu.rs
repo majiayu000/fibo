@@ -123,6 +123,7 @@ fn bar(looks: Vec<MenuItem>) -> Vec<Menu> {
             key(Key::Back),
             key(Key::Complete),
             key(Key::Overview),
+            key(Key::Manager),
             MenuItem::separator(),
             key(Key::PrevTab),
             key(Key::NextTab),

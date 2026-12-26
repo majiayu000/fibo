@@ -9,8 +9,10 @@ pub(super) fn zoom_kept(zoomed: Option<String>, target: &str) -> Option<String> 
 
 impl Workbench {
     pub(super) fn sync_panes(&mut self, cx: &mut Context<Self>) {
+        self.keep_manager(cx);
         let ids = if self.overview_active() {
-            Vec::new()
+            // 总管's terminal is in no tab strip: its page shows it.
+            (self.talk_terminal().map(str::to_owned).into_iter()).collect()
         } else {
             self.workspace
                 .tabs

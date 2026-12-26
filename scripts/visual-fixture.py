@@ -46,6 +46,10 @@ Use =matrix with MOORING_FIXTURE_BOARD to put the three Needs cards on different
 or =off to install the same recorder with the setting off. =fix puts an asking and a finished
 session on the project whose checks failed: CiFixBlocked, CiFixDrawer, CiFixPreview and CiFixSend
 show 让它修 there, and Main after them what the finished one's terminal got.
+MOORING_FIXTURE_STEPS=1 (with MOORING_FIXTURE_BOARD, for its running turn) cuts todos into
+steps with `fibo step`, for Manager and ManagerStep; =many adds enough to fold some.
+MOORING_FIXTURE_MANAGER=1 with it has 总管 started, by a `claude` that prints a recorded
+conversation; without it Manager shows how one is started. =ended has that `claude` exit.
 MOORING_FIXTURE_WORKTREES=1 gives the first two sessions long, nearly identical branches
 in linked worktrees. The third stays on the space's own branch.
 """
@@ -346,6 +350,9 @@ if sys.argv[1] == 'prepare':
                          else visual_child_fixture.prepare(root, home, BIN, now))
     env = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': str(home), 'CODEX_HOME': str(home / '.codex'), 'CLAUDE_CONFIG_DIR': str(home / '.claude'), 'LANG': 'en_US.UTF-8'}
     if os.environ.get('MOORING_FIXTURE_PR'): env['PATH'] = fake_gh(root, home, names) + ':' + env['PATH']
+    if os.environ.get('MOORING_FIXTURE_MANAGER'):
+        import visual_steps_fixture
+        visual_steps_fixture.fake_claude(root, home)
     host = subprocess.Popen([str(BIN / 'fibo'), 'serve', '--runtime', str(root / 'runtime')], env=env, stdout=subprocess.DEVNULL, stderr=open(root / 'host.log', 'w'), start_new_session=True)
     STATE.write_text(json.dumps({'root': str(root), 'home': str(home), 'host': host.pid}))
     deadline = time.monotonic() + 30
@@ -525,6 +532,12 @@ if sys.argv[1] == 'prepare':
         for s in rpc(root, 'Workspace')['Workspace']['agent_sessions']:
             if s['cli_session_id'] in ('visual-9', 'visual-17', 'visual-25'):
                 edit(root, {'SetOutcome': {'id': s['id'], 'outcome': 'Completed', 'seen': None}})
+    if os.environ.get('MOORING_FIXTURE_STEPS'):
+        import visual_steps_fixture
+        visual_steps_fixture.prepare(BIN / 'fibo', root, edit)
+        if os.environ.get('MOORING_FIXTURE_MANAGER'):
+            r = rpc(root, {'StartManager': {'agent': 'Claude', 'terminal': 'manager'}})
+            assert 'Error' not in r, r
     state = {'root': str(root), 'home': str(home), 'host': host.pid}; STATE.write_text(json.dumps(state)); print(state)
 else:
     s = json.loads(STATE.read_text()); root = pathlib.Path(s['root']); home = pathlib.Path(s['home'])

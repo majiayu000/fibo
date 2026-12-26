@@ -29,6 +29,7 @@ Fibo 以前叫 Mooring：旧的 `mooring` 命令还能用。新写的命令一�
 
 | 命令 | 做什么 |
 |---|---|
+| `fibo spaces [--json]` | 有哪些空间、各自的目录和编号；`--space` 写名字或编号都行 |
 | `fibo list [--json]` | 正在运行的终端：编号、Agent、状态、标签、目录。`--json` 每项有 `id` `cwd` `tab` `agent` `phase` `status` `status_label` `title` `session`：`status` / `status_label` 和窗口上的状态同词（waiting / error / running / background / review…），`title` 是侧栏上的会话名，`cwd` 是会话自己的目录 |
 | `fibo read <终端> [--lines N]` | 画面最后 N 行，默认 50；画面下方的空行不算 |
 | `fibo send <终端> <文字\|-> [--enter]` | 把文字作为粘贴放进终端；`--enter` 再按回车。`-` 从标准输入读，长文字不用转义；超过 64 KiB 报错、一个字也不发，拆开再发 |
@@ -57,6 +58,16 @@ Fibo 以前叫 Mooring：旧的 `mooring` 命令还能用。新写的命令一�
 `fibo todo show --json` 和 `fibo todo list --json` 的每条待办都有 `acceptance`，按原顺序列出验收标准的文字；没有标准时为 `[]`。旧版命令可能没有这个字段。
 
 `<待办>` 可以是编号的前几位或完整标题。要用当前终端关联的待办，请省略 `--task`，不要传空值。记之前先 `list`，已经有同一件事就写进展，不要再加一条。
+
+### 把一件待办分成几步
+
+派活、盯进度有专门的「总管」：窗口标题行的「总管」按钮（⌘L）打开它，它用 `fibo step` 把每件事分成哪几步、交给谁、谁等谁记下来，用户在同一页看。你不是总管，不用替别的会话记这几条；给你的任务是其中一步时，做完可以自己写 `--done`。用户明确要你在这个会话里替他派一串活时，先读 `fibo --skill manager`，照那里的写法记。
+
+| 命令 | 做什么 |
+|---|---|
+| `fibo step list [--task <待办>] [--json]` | 每件事分成哪几步、谁在做、卡在哪；不写 `--task` 就是全部没收尾的 |
+| `fibo step set <步骤> [--task <待办>] [--session <会话>\|none] [--after <步骤,步骤>\|none] [--wait <等谁做什么> \| --ask <要用户定什么> \| --done <结果> [--left <没做到的>] \| --open] [--json]` | 加一步，或改同名的那一步，只改写了的那几项。`--open` 去掉 `--wait` `--ask` `--done`。写了 `--done` 会打印轮到谁。只记录，不启动也不催任何会话 |
+| `fibo step remove <步骤> [--task <待办>]` | 去掉一步，等它的步骤不再等它 |
 
 ### 其他命令
 

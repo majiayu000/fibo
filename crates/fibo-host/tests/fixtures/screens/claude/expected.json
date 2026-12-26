@@ -224,6 +224,14 @@
     "state": "idle",
     "note": "真实 Claude Code 2.1.337：没信任过的仓库里的 worktree，选项是「Yes, I trust this folder and its repository」，screen_ask::trust_screen 认它（12-08 RC1 桌面验收）"
   },
+  "trust-short-real.txt": {
+    "state": "idle",
+    "note": "真实 Claude Code 2.1.358：信任提示改短了，不再有 Quick safety check，screen_ask::trust_screen 认它（12-25 总管派活到没打开过的目录）。路径换成假的"
+  },
+  "trust-short-worktree-real.txt": {
+    "state": "idle",
+    "note": "同一版本，在没信任过的仓库的 worktree 里：问的是仓库，下面多一行 Opened from。路径换成假的"
+  },
   "trust-real.txt": {
     "state": "idle",
     "note": "真实画面：新文件夹的信任提示，不是审批也不是选择题，screen_ask::trust_screen 认它"

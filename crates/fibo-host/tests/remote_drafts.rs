@@ -10,6 +10,7 @@ use fibo_core::{
 };
 use serde_json::{json, Value};
 use std::fs;
+use std::io::Write;
 use std::time::{Duration, Instant};
 
 fn open(h: &Host, kind: &str, typed: &str) {
@@ -105,6 +106,73 @@ fn an_empty_box_and_a_phone_that_never_asks_send_as_before() {
         let all = format!("{both}{}{}\r", pasted("typed"), pasted("old"));
         assert_eq!(got(&h, kind), all);
     }
+}
+
+/// 总管 is somebody's to talk to: a report that came while they were typing would go out joined
+/// to their words. It waits, and goes in once the box is empty, with nothing else to wake it.
+#[test]
+fn a_report_waits_for_the_words_its_starter_is_being_typed() {
+    let h = Host::start();
+    let script = h.root.join("input_box.py");
+    fs::write(&script, include_str!("fixtures/input_box.py")).unwrap();
+    let box_with = |typed: &str| {
+        format!(
+            "python3 {} claude {}",
+            shell_quote(&script.to_string_lossy()),
+            shell_quote(typed)
+        )
+    };
+    let row = |id: &str, text: &str, done: bool| {
+        let message = match done {
+            false => json!({"content":text}),
+            true => json!({"id":"m","role":"assistant","stop_reason":"end_turn",
+                "content":[{"type":"text","text":text}]}),
+        };
+        json!({"type":if done {"assistant"} else {"user"},"uuid":format!("{id}-{done}"),
+            "cwd":h.root,"entrypoint":"cli","userType":"external","message":message})
+    };
+    let talked = [row("p", "派个活", false), row("p", "派出去了", true)];
+    h.claude("parent", &h.root, &talked, &box_with("再加一"));
+    h.wait_screen("parent", "READY");
+    let log = h.claude("child", &h.root, &[row("c", "审一下", false)], "cat");
+    let parent_session = h.workspace().current_agent("parent").unwrap().id.clone();
+    h.call(Request::ReportToSession {
+        child: "child".into(),
+        parent: "parent".into(),
+        parent_session,
+    })
+    .unwrap();
+    let mut answer = row("c", "审完了，没发现问题", true);
+    answer["sessionId"] = json!(log.file_stem().unwrap().to_str().unwrap());
+    answer["timestamp"] = json!(fibo_core::content::now());
+    let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
+    writeln!(file, "{answer}").unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    while !h
+        .workspace()
+        .content
+        .values()
+        .any(|c| c.last_reply.contains("审完了"))
+    {
+        assert!(Instant::now() < until, "the child's answer was never read");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Longer than it takes to look again.
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(got(&h, "claude"), "", "nothing joins a half-typed sentence");
+    // They send it: the box is empty.
+    h.call(Request::SendKeys {
+        id: "parent".into(),
+        keys: vec!["enter".into()],
+    })
+    .unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    while !got(&h, "claude").ends_with("\x1b[201~\r") {
+        assert!(Instant::now() < until, "{:?}", got(&h, "claude"));
+    }
+    let typed = got(&h, "claude");
+    assert!(typed.starts_with("\r\x1b[200~<fibo from="), "{typed:?}");
+    assert_eq!(typed.matches("审完了，没发现问题").count(), 1, "{typed:?}");
 }
 
 fn question(phone: &mut Remote) -> Value {

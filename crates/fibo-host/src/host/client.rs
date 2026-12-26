@@ -3,7 +3,7 @@
 use super::*;
 use fibo_platform::local;
 pub(super) mod agent_control;
-mod edit;
+pub(super) mod edit;
 mod hook;
 mod last_dir;
 pub(super) mod launch;
@@ -487,6 +487,11 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         | Request::PassOn(_)
         | Request::OpenTerminal { .. }
         | Request::LaunchTaskSplit { .. }) => launch::dispatch(shared, request),
+        Request::StartManager {
+            agent,
+            terminal,
+            replace_terminal,
+        } => super::manager::start(shared, agent, terminal, replace_terminal),
         request @ (Request::Chat { .. }
         | Request::ToolCalls { .. }
         | Request::ToolCall { .. }

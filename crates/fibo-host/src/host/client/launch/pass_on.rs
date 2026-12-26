@@ -226,7 +226,7 @@ fn request(
         return Err(io::Error::other(t!("原来的目录不在了，没有交接")));
     }
     let space = (w.session_space(s).map(str::to_owned))
-        .or_else(|| w.spaces.first().map(|s| s.id.clone()))
+        .or_else(|| w.shown_spaces().next().map(|s| s.id.clone()))
         .ok_or_else(|| io::Error::other(t!("还没有空间")))?;
     AgentTab {
         agent,

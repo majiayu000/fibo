@@ -1,7 +1,7 @@
 //! Text, named keys and raw input typed into a terminal from outside its pane.
 use super::*;
 
-pub(super) mod draft;
+pub(in crate::host) mod draft;
 pub(super) mod say;
 pub(in crate::host) use say::{prompt_shown, send_scheduled};
 
@@ -162,6 +162,9 @@ pub(super) fn send_message(
     let (scope, unless_draft) = match scope {
         MessageTarget::UnlessDraft(session) => (MessageTarget::Session(session), true),
         MessageTarget::Pictures(target) => (scope, target.unless_draft),
+        // Its starter may be somebody's to talk to (总管): what they are typing there would go
+        // out joined to the report. It stays queued until the box is empty.
+        MessageTarget::Report(_) => (scope, true),
         _ => (scope, false),
     };
     let _message = input.begin_message().map_err(not_typed)?;
@@ -308,6 +311,9 @@ fn write_report(
 ) -> io::Result<()> {
     let target = target.clone();
     write_message_checked(shared, terminal, id, bytes, pasting, move |host, id| {
+        if pasting {
+            draft::none_left(host, id)?;
+        }
         report_allowed(host, id, &target)
     })
 }
