@@ -309,7 +309,14 @@ mod tests {
         assert!(!direct("startup log: command not found: codex", "codex"));
     }
 
-    #[cfg(unix)]
+    fn assert_absent(result: &io::Result<Handoff>) {
+        let error = result.as_ref().err().expect("no host at the socket");
+        assert!(fibo_core::delivery::host_absent(error), "{error}");
+        if cfg!(unix) {
+            assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        }
+    }
+
     #[test]
     fn a_socket_lost_while_sending_keeps_the_terminal() {
         use super::super::prompt::tests::with_host;
@@ -334,15 +341,14 @@ mod tests {
                     "work",
                     Duration::from_secs(5),
                 );
-                assert!(matches!(&result, Err(e) if e.kind() == io::ErrorKind::NotFound));
                 std::fs::rename(path.with_extension("unavailable"), path).unwrap();
+                assert_absent(&result);
                 let error = finish_handoff(path, &opened, result).unwrap_err();
                 assert!(error.to_string().contains(&opened.id));
             },
         );
     }
 
-    #[cfg(unix)]
     fn child() -> Opened {
         Opened {
             id: "child".into(),
@@ -354,7 +360,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_returning_host_only_gets_a_close_for_the_missing_agent_without_a_worktree() {
         use super::super::prompt::tests::with_host;
@@ -392,7 +397,12 @@ mod tests {
                     let result =
                         hand_over(read_at, Agent::Codex, &opened.id, "work", Duration::ZERO);
                     if screen.is_none() {
-                        assert!(matches!(&result, Err(e) if e.kind() == io::ErrorKind::NotFound));
+                        assert_absent(&result);
+                        // A missing socket can also report ConnectionRefused. Exercise
+                        // NotFound on every platform, including where the socket did not.
+                        let missing = Err(io::ErrorKind::NotFound.into());
+                        let error = finish_handoff(&socket, &opened, missing).unwrap_err();
+                        assert!(error.to_string().contains(&opened.id));
                     }
                     finish_handoff(&socket, &opened, result).unwrap_err()
                 },

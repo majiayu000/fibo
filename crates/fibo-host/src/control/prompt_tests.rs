@@ -1,8 +1,6 @@
-#![cfg(unix)]
-
 use super::*;
 use fibo_core::content::Turn;
-use std::os::unix::net::UnixListener;
+use fibo_platform::local;
 
 const ID: &str = "pty-review";
 
@@ -10,28 +8,30 @@ pub(in crate::control) fn with_host<T>(
     mut respond: impl FnMut(Request) -> Reply + Send,
     run: impl FnOnce(&Path) -> T,
 ) -> T {
-    let dir = Path::new("/tmp").join(format!("fibo-prompt-{}", uuid::Uuid::new_v4().simple()));
+    // Wake the blocking accept even when a client assertion panics.
+    struct Stop<'a>(&'a Path, std::sync::mpsc::Sender<()>);
+    impl Drop for Stop<'_> {
+        fn drop(&mut self) {
+            let _ = self.1.send(());
+            let _ = local::Stream::connect(self.0);
+        }
+    }
+    // Leave room for the socket name even under the system temporary directory.
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let dir = std::env::temp_dir().join(format!("kl-{}", &id[..12]));
     std::fs::create_dir(&dir).unwrap();
     let socket = dir.join("workbench.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    listener.set_nonblocking(true).unwrap();
+    let listener = local::Listener::bind(&socket).unwrap();
     let output = std::thread::scope(|scope| {
         let (stop, finished) = std::sync::mpsc::channel();
         scope.spawn(move || loop {
-            let mut stream = match listener.accept() {
-                Ok((stream, _)) => stream,
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    match finished.recv_timeout(Duration::from_millis(5)) {
-                        Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                    }
-                }
-                Err(error) => panic!("test host accept: {error}"),
-            };
+            let mut stream = listener.accept().unwrap();
+            if finished.try_recv().is_ok() {
+                break;
+            }
             stream
                 .set_read_timeout(Some(Duration::from_secs(3)))
                 .unwrap();
-            stream.set_nonblocking(false).unwrap();
             receive::<Request>(&mut stream).unwrap();
             fibo_core::protocol::send(
                 &mut stream,
@@ -46,9 +46,8 @@ pub(in crate::control) fn with_host<T>(
             let reply = respond(receive(&mut stream).unwrap());
             fibo_core::protocol::send(&mut stream, CONTROL, &reply).unwrap();
         });
-        let output = run(&dir);
-        let _ = stop.send(());
-        output
+        let _stop = Stop(&socket, stop);
+        run(&dir)
     });
     std::fs::remove_dir_all(&dir).unwrap();
     output

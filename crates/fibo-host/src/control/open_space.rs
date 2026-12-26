@@ -204,13 +204,13 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_launch_receipt_must_put_the_new_terminal_in_the_requested_directory() {
         use super::super::prompt::tests::with_host;
         let project = fibo_platform::fs::canonical(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
         let project = project.to_str().unwrap();
-        let tree = format!("{project}/src");
+        let tree = Path::new(project).join("src");
+        let tree = tree.to_str().unwrap().to_owned();
         for worktree in [None, Some("topic")] {
             let expected = if worktree.is_some() { &tree } else { project };
             for actual in [Some(expected), Some("/"), None] {
@@ -241,7 +241,16 @@ mod tests {
                     },
                     |dir| {
                         let alias = dir.join("alias");
-                        fibo_platform::fs::link_dir(Path::new(project), &alias).unwrap();
+                        let alias = match fibo_platform::fs::link_dir(project, &alias) {
+                            Ok(()) => alias,
+                            // Windows accounts can lack the right to create directory links.
+                            // Still exercise canonicalization and every launch receipt.
+                            Err(e) if cfg!(windows) => {
+                                eprintln!("directory link refused: {e}");
+                                Path::new(project).join("src").join("..")
+                            }
+                            Err(e) => panic!("{e}"),
+                        };
                         let mut a = args(&[
                             "codex",
                             "work",
