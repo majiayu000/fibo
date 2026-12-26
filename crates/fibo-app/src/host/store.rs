@@ -203,6 +203,7 @@ impl Store {
     }
     pub(super) fn lost_at(&mut self, error: String, at: Instant) {
         if self.cut_off_at.is_none() {
+            crate::attach::prepare_launch(&self.socket, None);
             self.cut_off_at = Some((at, error));
         }
     }
@@ -468,7 +469,7 @@ impl Store {
                         None,
                     );
                 };
-                let link = fibo_core::delivery::LaunchLink::new(&socket);
+                let link = crate::attach::launch_link(&socket);
                 let open = Request::OpenTerminal {
                     launch: Box::new(request),
                     cwd_source,

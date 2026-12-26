@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod kept;
+mod launch;
 mod paths;
 mod quota;
 mod restart;
@@ -25,6 +26,7 @@ mod supervisor;
 #[cfg(test)]
 pub use kept::as_far;
 pub use kept::{ask, deliver};
+pub use launch::{launch_link, prepare_launch};
 pub use paths::{EmbeddedPath, root};
 use restart::prepare;
 pub use restart::restart;
@@ -61,6 +63,7 @@ struct Forward {
     quotas: Mutex<quota::Asked>,
     /// Kept open between this window's reads of that host.
     links: fibo_core::delivery::Links,
+    launch: Mutex<Option<launch::Spare>>,
     /// Each way's `ssh -L` or `fibo remote dial`, by [`slot`].
     children: [Mutex<Option<Child>>; 2],
     stopped: AtomicBool,
@@ -79,6 +82,7 @@ impl Forward {
             preferred_relay: Mutex::new(None),
             ssh_problem: Mutex::new(None),
             links: fibo_core::delivery::Links::new(&local),
+            launch: Mutex::default(),
             local,
             quotas: Mutex::default(),
             children: [Mutex::new(None), Mutex::new(None)],
@@ -563,6 +567,7 @@ pub fn open_window(host: &str) -> io::Result<()> {
 /// Ends only the local forward; the other machine's host keeps running.
 fn stop_forward(forward: &Forward) {
     forward.stopped.store(true, Ordering::Release);
+    crate::sync::lock(&forward.launch).take();
     if let Some(ways) = &forward.ways {
         ways.stop();
     }

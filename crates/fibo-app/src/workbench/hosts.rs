@@ -1,9 +1,7 @@
-//! Other machines in this window (docs/decisions/2026-11-14-one-window-many-hosts.md, step
-//! 2): a machine's own host, worked by a workbench of its own, the same code as this one's,
-//! drawn beside this window's own sidebar while one of its spaces or sessions is picked
-//! (docs/decisions/2026-11-15-one-ui-many-hosts.md, step 1): the sidebar is the window's and
-//! stays as it is, only the main area is that machine's. One of this machine's spaces or
-//! sessions in the sidebar, or 「← 本机」, comes back; each keeps its tabs, splits and focus.
+//! Other machines in this window (docs/decisions/2026-11-14-one-window-many-hosts.md and
+//! docs/decisions/2026-11-15-one-ui-many-hosts.md). The sidebar belongs to this window.
+//! Picking a machine's space or session draws its own workbench in the main area.
+//! Each machine keeps its tabs, splits and focus while another is drawn.
 use super::*;
 use crate::machines::Link;
 use std::sync::Arc;
@@ -20,8 +18,7 @@ pub(super) struct Hosts {
     pub(super) behind_board: Option<String>,
     /// Being reached: their forwards and first workspaces come in the background.
     opening: Vec<(String, Arc<crate::attach::Attempt>)>,
-    /// The machine last picked before it was reached, and where to go there: drawn once
-    /// it is.
+    /// The last pick still waiting for its machine, and where to go there.
     wanted: Option<(String, Option<String>)>,
     /// This workbench is another machine's, drawn in a window of this one.
     pub(super) embedded: bool,
@@ -179,8 +176,7 @@ impl Workbench {
         self.machines = fresh
             .into_iter()
             .map(|remote| {
-                // A machine whose way changed (路线 in settings, `fibo remote join`) is
-                // reached again from scratch.
+                // Reach machines with a changed route from scratch.
                 match old.iter().position(|m| m.same_way(&remote)) {
                     Some(i) => {
                         let kept = old.remove(i);
@@ -561,14 +557,16 @@ impl Workbench {
         }
         self.hosts.showing = Some(host);
     }
-    /// The machine drawn here is no longer drawn; false when none was.
     fn put_away(&mut self, cx: &mut Context<Self>) -> bool {
         self.cancel_host_pick();
         let Some(host) = self.hosts.showing.take() else {
             return false;
         };
         if let Some((_, view)) = self.hosts.views.iter().find(|(h, _)| *h == host) {
-            view.update(cx, |w, _| w.hosts.shown = false);
+            view.update(cx, |w, _| {
+                w.hosts.shown = false;
+                crate::attach::prepare_launch(w.store.socket(), None);
+            });
         }
         true
     }
@@ -592,10 +590,12 @@ impl Workbench {
     }
     /// Each frame: goes where it was asked to while it was not drawn.
     pub(super) fn settle_hosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Drawn for the first time, or again after another was: the shown tab's panes are
-        // made now, and its machine's hooks read as a window coming to the front reads them.
+        // Draw its panes and read its hooks as a window coming to the front does.
         if self.undrawn() {
             self.hosts.shown = true;
+            if !self.store.link_down() {
+                crate::attach::prepare_launch(self.store.socket(), self.store.instance());
+            }
             self.probe_agents(cx);
             self.sync_panes(cx);
             self.read_hooks(cx);

@@ -106,11 +106,27 @@ impl Links {
 
 /// A private connection for one new pane, never returned to the shared read pool.
 /// After placement the same stream switches to the terminal protocol.
-pub struct LaunchLink(Links);
+pub struct LaunchLink {
+    links: Links,
+    prewarmed: std::sync::atomic::AtomicBool,
+}
 
 impl LaunchLink {
     pub fn new(socket: &Path) -> Self {
-        Self(Links::new(socket))
+        Self {
+            links: Links::new(socket),
+            prewarmed: false.into(),
+        }
+    }
+
+    /// A private spare whose Hello has already completed, possibly before a sleep.
+    pub fn greeted(socket: &Path, stream: Stream, instance: String) -> Self {
+        let links = Links::new(socket);
+        links.keep(Link { stream, instance });
+        Self {
+            links,
+            prewarmed: true.into(),
+        }
     }
 
     pub fn deliver<'a>(
@@ -119,23 +135,36 @@ impl LaunchLink {
         patience: Duration,
         mut envelope: impl FnMut(String) -> &'a Request,
     ) -> Settled {
-        // The directory read goes alongside Hello. Only named, replayable writes
-        // may follow it. A broken stream must never be reused for a later frame.
+        // An idle stream can break silently. Only the directory read and writes
+        // already safe to replay may try it. Discard it before any other request.
         let mut attempted = false;
-        if super::resendable(request)
-            && let Some(mut link) = self.0.take()
+        let was_idle = self
+            .prewarmed
+            .swap(false, std::sync::atomic::Ordering::Relaxed);
+        if let Some(mut link) = self.links.take()
+            && (matches!(request, Request::TerminalCwd { .. }) || super::resendable(request))
         {
-            match link.ask(envelope(link.instance.clone()), super::ATTEMPT_TIMEOUT) {
+            let timeout = if was_idle {
+                SILENT
+            } else {
+                super::ATTEMPT_TIMEOUT
+            };
+            match link.ask(envelope(link.instance.clone()), timeout) {
                 Ok(Reply::Error(message)) => return Settled::Refused(message),
                 Ok(reply) => {
-                    self.0.keep(link);
+                    self.links.keep(link);
                     return Settled::Confirmed(reply);
                 }
                 Err(_) => attempted = true,
             }
         }
-        let mut result =
-            deliver_keeping(&self.0.socket, request, patience, envelope, Some(&self.0));
+        let mut result = deliver_keeping(
+            &self.links.socket,
+            request,
+            patience,
+            envelope,
+            Some(&self.links),
+        );
         if attempted && let Settled::Unknown { sent, .. } = &mut result {
             *sent = true;
         }
@@ -143,7 +172,7 @@ impl LaunchLink {
     }
 
     pub fn into_stream(self) -> Option<(Stream, String)> {
-        let link = self.0.take()?;
+        let link = self.links.take()?;
         // An attached, idle shell can stay silent indefinitely.
         link.stream.set_read_timeout(None).ok()?;
         Some((link.stream, link.instance))
@@ -228,6 +257,37 @@ mod tests {
     }
     fn cwd() -> Request {
         Request::TerminalCwd { id: "t".into() }
+    }
+
+    #[test]
+    fn a_prepared_launch_reads_the_directory_and_attaches_without_another_hello() {
+        let far = far(usize::MAX, false);
+        far.read(&cwd());
+        let Link { stream, instance } = far.links.take().unwrap();
+        let link = LaunchLink::greeted(&far.links.socket, stream, instance);
+        let request = cwd();
+        assert!(matches!(
+            link.deliver(&request, Duration::ZERO, |_| &request),
+            Settled::Confirmed(Reply::Cwd(_))
+        ));
+        assert_eq!(link.into_stream().unwrap().1, "instance-1");
+        assert_eq!(far.opened.load(SeqCst), 1);
+        assert_eq!(far.asked.load(SeqCst), 2);
+    }
+
+    #[test]
+    fn a_prepared_launch_does_not_try_an_unnamed_write_twice() {
+        let far = far(usize::MAX, false);
+        far.read(&cwd());
+        let Link { stream, instance } = far.links.take().unwrap();
+        let link = LaunchLink::greeted(&far.links.socket, stream, instance);
+        let request = Request::Stop { id: "t".into() };
+        assert!(matches!(
+            link.deliver(&request, Duration::ZERO, |_| &request),
+            Settled::Confirmed(_)
+        ));
+        assert_eq!(link.into_stream().unwrap().1, "instance-2");
+        assert_eq!(far.asked.load(SeqCst), 2);
     }
 
     #[test]
