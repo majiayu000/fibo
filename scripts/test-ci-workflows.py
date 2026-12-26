@@ -207,12 +207,18 @@ esac
             self.assertIn("outside the catalog", result.stderr)
 
     def test_prose_filter_keeps_product_markdown_and_failed_diffs_in_checks(self):
-        source = inline_python("ci.yml", "Skip native builds only for prose-only pull requests")
+        source = inline_python("ci.yml", "Select native builds for pull requests")
         # Substitute just the git transport: execute the unmodified selection/output logic.
         for event, paths, expected_native, expected_perf in [
             ("pull_request", ["docs/decisions/note.md", "README.md", "README_CN.md"], "false", "false"),
-            ("pull_request", ["mobile/src/screens/Home.tsx"], "true", "false"),
-            ("pull_request", ["mobile/src/screens/Home.tsx", "README_CN.md"], "true", "false"),
+            ("pull_request", ["mobile/src/screens/Home.tsx"], "false", "false"),
+            ("pull_request", ["mobile/src/screens/Home.tsx", "README_CN.md"], "false", "false"),
+            ("pull_request", ["mobile/test/native/kept-words.ts", "docs/note.md"], "false", "false"),
+            ("pull_request", ["mobile/src/ui/App.tsx", "crates/fibo-host/src/lib.rs"], "true", "true"),
+            ("pull_request", ["mobile/tools/build-ios-device.sh"], "true", "false"),
+            ("pull_request", ["mobile/src/unknown.swift"], "true", "false"),
+            ("pull_request", ["mobile/package.json"], "true", "false"),
+            ("push", ["mobile/src/ui/App.tsx"], "true", "true"),
             ("pull_request", ["crates/fibo-host/src/todo_skill.md"], "true", "true"),
             ("pull_request", ["docs/site/extra.js"], "true", "true"),
             ("pull_request", [], "true", "true"),
