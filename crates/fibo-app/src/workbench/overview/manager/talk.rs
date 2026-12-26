@@ -15,7 +15,7 @@ const BOTH: f32 = 900.;
 pub(in crate::workbench) struct Talk {
     /// 收起: only the progress is shown.
     pub(super) hidden: bool,
-    /// The terminal asked for and not yet in the workspace.
+    /// The terminal asked for, until it appears or the host answers.
     pub(super) starting: Option<String>,
     /// Why it did not start.
     pub(super) note: Option<String>,
@@ -172,6 +172,7 @@ impl Workbench {
         let terminal = id();
         talk.starting = Some(terminal.clone());
         (talk.note, talk.again) = (None, false);
+        let instance = self.store.instance().map(str::to_owned);
         let sent = cx.background_spawn(self.store.send(Request::StartManager {
             agent,
             terminal: terminal.clone(),
@@ -179,19 +180,34 @@ impl Workbench {
         cx.spawn(async move |this, cx| {
             let result = sent.await;
             this.update(cx, |this, cx| {
-                let talk = &mut this.overview.manager.talk;
-                if let Err(error) = result
-                    && talk.starting.as_ref() == Some(&terminal)
-                {
-                    talk.starting = None;
-                    talk.note = Some(error.to_string());
-                }
+                this.settle_manager_start(&terminal, instance.as_deref(), result, cx);
                 this.request(Request::Workspace, cx);
                 cx.notify();
             })
         })
         .detach();
         cx.notify();
+    }
+
+    /// Another window may have resumed it first. The host then returns that window's
+    /// terminal and the one we asked for will never appear.
+    pub(super) fn settle_manager_start(
+        &mut self,
+        terminal: &str,
+        instance: Option<&str>,
+        result: std::io::Result<Reply>,
+        cx: &mut Context<Self>,
+    ) {
+        let talk = &mut self.overview.manager.talk;
+        if talk.starting.as_deref() != Some(terminal) {
+            return;
+        }
+        (talk.starting, talk.opened) = (None, false);
+        match result {
+            Ok(Reply::Workspace(w)) => self.apply_host_workspace(instance, w, cx),
+            Ok(_) => {}
+            Err(error) => talk.note = Some(error.to_string()),
+        }
     }
 
     /// Where its conversation stands. An Agent that asks something before it has one (to
