@@ -624,4 +624,6 @@ mod routes {
             assert!(w.overview.here.is_none());
         });
     }
+
+    include!("parity_tests.rs");
 }

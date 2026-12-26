@@ -696,3 +696,38 @@ mod tests {
         });
     }
 }
+#[cfg(all(test, feature = "visual-test"))]
+#[gpui::test]
+fn audit_parity_no_default_new_session_while_remote_is_pending(cx: &mut gpui::TestAppContext) {
+    use crate::workbench::tests::bench;
+    let cx = cx.add_empty_window();
+    let local = bench(cx, "here", Workspace::default());
+    let far = bench(cx, "other", Workspace::default());
+    local.update_in(cx, |w, window, cx| {
+        w.hosts.views.push(("far".into(), far));
+        w.open_palette(window, cx);
+        let query = "samplefindtext967803test";
+        w.search.observed_query = query.to_owned();
+        w.set_query(query, cx);
+        w.search.message_result = Some(MessagePage {
+            query: query.to_owned(),
+            hits: vec![],
+            trail: vec![],
+            next: None,
+        });
+        w.search_remote_messages(query, cx);
+        assert_eq!(w.search.remote_searches.len(), 1);
+        assert!(w.search.message_search.is_none() && !w.search.message_failed);
+        assert!(w.selected_hit(cx).is_none());
+        w.store.begin_busy(None);
+        w.open_selected_hit(window, cx);
+        w.end_busy();
+        let queued = w.store.next_launch().is_some();
+        assert!(
+            w.search.is_open() && !queued,
+            "search open={}, remaining remote tasks={}, local launch queued={queued}",
+            w.search.is_open(),
+            w.search.remote_searches.len()
+        );
+    });
+}

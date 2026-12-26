@@ -622,3 +622,53 @@ mod tests {
         assert_eq!(session_branch_label("/code/plain", None, branch_at), None);
     }
 }
+#[cfg(all(test, feature = "visual-test"))]
+#[gpui::test]
+fn audit_parity_remembered_worktree_choice_survives_failed_lookup(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let fixture = crate::workbench::tests::fixture();
+    let owner = crate::workbench::tests::bench(cx, "far", fixture);
+    owner.update(cx, |w, cx| {
+        w.nav.space = "space".into();
+        w.hosts.embedded = true;
+        w.tasks.in_worktree = true;
+        let path = w.workspace.space_start_dir("space").to_owned();
+        assert!(!path.is_empty());
+        let mut entry = Entry {
+            at: Some(std::time::Instant::now()),
+            ..Default::default()
+        };
+        entry.value.name = Some("main".into());
+        w.layout
+            .branches
+            .borrow_mut()
+            .known
+            .insert(path.clone(), entry);
+        w.store.begin_busy(None);
+        w.start_from_empty_tab(None, cx);
+        w.end_busy();
+        assert!(w.store.next_launch().unwrap().worktree.is_some());
+        w.layout
+            .branches
+            .borrow_mut()
+            .known
+            .get_mut(&path)
+            .unwrap()
+            .at = None;
+        assert_eq!(w.git_branch(&path, cx).as_deref(), Some("main"));
+    });
+    cx.run_until_parked();
+    owner.update(cx, |w, cx| {
+        let path = w.workspace.space_start_dir("space");
+        assert!(!w.layout.branches.borrow().known[path].loading);
+        assert!(w.git_branch(path, cx).is_none());
+        assert!(w.tasks.in_worktree);
+        w.store.begin_busy(None);
+        w.start_from_empty_tab(None, cx);
+        w.end_busy();
+        assert!(
+            w.store.next_launch().is_none_or(|l| l.worktree.is_some()),
+            "same directory after failed branch lookup: a regular launch was queued"
+        );
+    });
+}
