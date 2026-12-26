@@ -3,7 +3,17 @@ use super::*;
 
 impl Host {
     pub(super) fn snapshot(&self) -> Workspace {
-        let mut w = self.retained();
+        // Clients see the sessions in a terminal, and recent ones.
+        self.overlaid(|s| s.terminal.is_some() || self.index.recent(s.updated))
+    }
+    /// `snapshot` with only the sessions current in a terminal: what the log of states reads
+    /// after every commit. The others are thousands, and copying them for it cost 2 M of the
+    /// 28 M instructions a refresh took (12-25).
+    pub(super) fn current_snapshot(&self) -> Workspace {
+        self.overlaid(|s| s.current && s.terminal.is_some())
+    }
+    fn overlaid(&self, keep: impl Fn(&AgentSession) -> bool) -> Workspace {
+        let mut w = self.retained(keep);
         self.overlay(&mut w);
         w
     }
@@ -242,13 +252,12 @@ impl Host {
         })
     }
 
-    /// The workspace with only the sessions clients see (in a terminal, or recent) and
-    /// their content. Sessions are filtered before they are copied: the store keeps every
-    /// session it ever bound, and a long-used install had 5068 of them for 1540 sent, all
-    /// copied on each reply to be thrown away. Content is shared, not copied. Every field
-    /// is named, so one added to the workspace fails to build here rather than going
-    /// missing from the reply.
-    fn retained(&self) -> Workspace {
+    /// The workspace with only the sessions to `keep` and their content. Sessions are
+    /// filtered before they are copied: the store keeps every session it ever bound, and a
+    /// long-used install had 5068 of them for 1540 sent, all copied on each reply to be
+    /// thrown away. Content is shared, not copied. Every field is named, so one added to the
+    /// workspace fails to build here rather than going missing from the reply.
+    fn retained(&self, keep: impl Fn(&AgentSession) -> bool) -> Workspace {
         let Workspace {
             revision,
             last_left,
@@ -277,7 +286,7 @@ impl Host {
             content,
         } = &self.workspace;
         let agent_sessions: Vec<_> = (agent_sessions.iter())
-            .filter(|s| s.terminal.is_some() || self.index.recent(s.updated))
+            .filter(|s| keep(s))
             .cloned()
             .collect();
         let content = content.for_sessions(&agent_sessions);

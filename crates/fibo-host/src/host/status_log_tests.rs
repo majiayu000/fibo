@@ -111,3 +111,27 @@ fn a_terminal_switching_or_ending_is_said() {
         ["terminal t1 ended: Exited, exit code Some(1)"]
     );
 }
+
+/// The log reads `current_snapshot`, a few rows of the thousands clients are sent. It has to
+/// say what it said reading them all, with what is only on a screen laid over it.
+#[test]
+fn the_sessions_current_in_a_terminal_say_all_there_is_to_log() {
+    let (mut host, root) = crate::host::tests::fixture();
+    host.workspace = fibo_core::sample::every_state();
+    let now = fibo_core::content::now();
+    let elsewhere = crate::host::tests::session("elsewhere", now, None, false);
+    host.workspace.agent_sessions.push(elsewhere.into());
+    let id = "pty-review";
+    host.bind_process(std::process::id(), id, "review");
+    let text = include_str!("../../tests/fixtures/screens/claude/approval-bash.txt");
+    let asks = crate::screen_rules::explain(crate::screen_rules::bundled(Agent::Claude), text);
+    host.set_screen_wait(id, Some(asks)).unwrap();
+    let (all, current) = (host.snapshot(), host.current_snapshot());
+    assert!(current.agent_sessions.len() < all.agent_sessions.len());
+    let lines = StatusLog::default().changes(&all, now);
+    let asked = format!("in {id}: - -> Waiting; rule: live: turn waits; turn set by 画面");
+    assert!(lines.iter().any(|l| l.contains(&asked)), "{lines:#?}");
+    assert_eq!(StatusLog::default().changes(&current, now), lines);
+    drop(host);
+    std::fs::remove_dir_all(root).unwrap();
+}

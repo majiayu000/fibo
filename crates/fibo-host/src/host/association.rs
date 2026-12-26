@@ -198,8 +198,9 @@ impl Association {
                 else {
                     continue;
                 };
-                let card = match cache.cards.get(&idx) {
-                    Some(card) => card.clone(),
+                // Taken, not copied: nothing below goes round again.
+                let card = match cache.cards.remove(&idx) {
+                    Some(card) => card,
                     None => index.card_for(t.runtime, &t.cli_id, &t.path)?,
                 };
                 if let Some(card) = card {
