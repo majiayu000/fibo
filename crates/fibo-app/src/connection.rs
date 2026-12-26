@@ -29,7 +29,7 @@ pub struct State {
     /// The cursor shape `vt` was last given; a fresh screen from the host has none.
     pub cursor_shape: Option<crate::ui::terminal_text::CursorDefault>,
 }
-/// A remote launch has already exchanged Hello on this stream.
+/// OpenTerminal already exchanged Hello and the launch receipt. Attached is next.
 pub(crate) type Launched = (local::Stream, String);
 
 pub struct Connection {
@@ -136,20 +136,18 @@ impl Connection {
                 }
                 if greeted.is_none() {
                     send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
+                    // A successful OpenTerminal already subscribed to its own screen.
+                    send(
+                        &mut stream,
+                        CONTROL,
+                        &Request::Attach {
+                            id,
+                            takeover,
+                            watch,
+                            clipboard: elsewhere,
+                        },
+                    )?;
                 }
-                // The host checks the major before dispatching Attach. Send both
-                // frames together, but do not start the writer until both replies.
-                send(
-                    &mut stream,
-                    CONTROL,
-                    &Request::Attach {
-                        id,
-                        takeover,
-                        watch,
-                        // What programs there copy lands on that machine's clipboard.
-                        clipboard: elsewhere,
-                    },
-                )?;
                 let instance = if let Some(instance) = greeted {
                     instance
                 } else {

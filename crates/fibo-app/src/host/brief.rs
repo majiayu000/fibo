@@ -68,6 +68,7 @@ impl Held {
                 | Request::Edit { .. }
                 | Request::Launch { .. }
                 | Request::LaunchTab { .. }
+                | Request::OpenTerminal { .. }
         );
         let send = |request: &Request, since| {
             let mut observed = None;
@@ -85,7 +86,9 @@ impl Held {
                 observed = Some(instance);
                 if brief { &wrapped } else { request }
             };
-            let reply = match launch {
+            // Once an OpenTerminal succeeds its link carries the terminal stream,
+            // including when a missing delta base forces a full workspace read.
+            let reply = match launch.filter(|_| !refresh) {
                 Some(link) => link.deliver(first, PATIENCE, envelope),
                 None => crate::attach::deliver(socket, first, PATIENCE, envelope),
             };

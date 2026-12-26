@@ -459,18 +459,29 @@ impl Store {
         let socket = self.socket.clone();
         let (feed, brief) = (self.feed.clone(), Understood::of(&self.recognition));
         async move {
-            let link = direct.then(|| fibo_core::delivery::LaunchLink::new(&socket));
-            let deliver = |request| match &link {
-                Some(link) => feed.launch(request, brief, link),
-                None => feed.deliver(request, brief),
-            };
-            let read_dir = |id| {
-                let cwd = Request::TerminalCwd { id };
-                match &link {
-                    Some(link) => link.deliver(&cwd, Duration::ZERO, |_| &cwd).into_result(),
-                    None => rpc(&socket, &cwd),
-                }
-            };
+            if direct {
+                let Some(tab) = start_in else {
+                    return (
+                        None,
+                        Err(io::Error::other("missing destination tab")),
+                        None,
+                        None,
+                    );
+                };
+                let link = fibo_core::delivery::LaunchLink::new(&socket);
+                let open = Request::OpenTerminal {
+                    launch: Box::new(request),
+                    cwd_source,
+                    place: Box::new(place),
+                    tab,
+                };
+                // The host switches the same stream to the new terminal immediately
+                // after a successful receipt. No other request may use it after that.
+                let (instance, result, error) = feed.launch(open, brief, &link);
+                return (instance, result.into_result(), error, link.into_stream());
+            }
+            let deliver = |request| feed.deliver(request, brief);
+            let read_dir = |id| rpc(&socket, &Request::TerminalCwd { id });
             // A shell that ended or moved somewhere unreadable keeps the recorded directory.
             if let Some(id) = cwd_source
                 && let Ok(Reply::Cwd(current)) = read_dir(id)
@@ -508,19 +519,6 @@ impl Store {
             {
                 space.clone_from(&narrower.id);
                 tab.space.clone_from(&narrower.id);
-            }
-            if direct && let Edit::CreateTab { tab } = place {
-                let (instance, result, sync_error) = deliver(Request::LaunchTab {
-                    launch: Box::new(request),
-                    tab,
-                    task_to_start: None,
-                });
-                return (
-                    instance,
-                    result.into_result(),
-                    sync_error,
-                    link.and_then(|l| l.into_stream()),
-                );
             }
             if let (Some(tab_id), Some(task)) = (start_in, &task) {
                 let atomic = match place {
@@ -587,12 +585,7 @@ impl Store {
             {
                 stop_unplaced(&socket, terminal);
             }
-            (
-                instance,
-                placed,
-                sync_error,
-                link.and_then(|l| l.into_stream()),
-            )
+            (instance, placed, sync_error, None)
         }
     }
 }

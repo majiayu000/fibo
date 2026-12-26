@@ -330,7 +330,7 @@ fn remote_tab_and_splits_attach_on_the_launch_stream() {
         let listener = UnixListener::bind(&socket).unwrap();
         let server = std::thread::spawn(move || {
             let mut watchers = vec![];
-            let mut s = loop {
+            let (mut s, open) = loop {
                 let (mut s, _) = listener.accept().unwrap();
                 s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 let _: Request = receive(&mut s).unwrap();
@@ -346,42 +346,63 @@ fn remote_tab_and_splits_attach_on_the_launch_stream() {
                 .unwrap();
                 match receive::<Request>(&mut s).unwrap() {
                     Request::WatchRecognition => watchers.push(s),
-                    Request::TerminalCwd { id } if id == "source" => break s,
+                    Request::BriefAll(_, inner) => break (s, *inner),
                     other => panic!("unexpected first request: {other:?}"),
                 }
             };
-            send(&mut s, CONTROL, &Reply::Cwd("/".into())).unwrap();
-            let next = |s: &mut std::os::unix::net::UnixStream| {
-                let Request::BriefAll(_, inner) = receive::<Request>(s).unwrap() else {
-                    panic!("launch should request a delta")
-                };
-                *inner
+            let Request::OpenTerminal {
+                launch,
+                cwd_source,
+                place,
+                tab,
+            } = open
+            else {
+                panic!("expected one open request");
             };
-            let launch = match (axis, next(&mut s)) {
+            assert_eq!(cwd_source.as_deref(), Some("source"));
+            assert_eq!(tab, "tab");
+            assert!(
+                matches!(*launch, Request::Launch { id, cwd, .. } if id == "new" && cwd == "/old")
+            );
+            match (axis, *place) {
+                (None, Edit::CreateTab { tab }) => assert_eq!(tab.id, "tab"),
                 (
-                    None,
-                    Request::LaunchTab {
-                        launch,
-                        task_to_start: None,
-                        tab,
+                    Some(direction),
+                    Edit::SplitPane {
+                        axis,
+                        target,
+                        terminal,
+                        ..
                     },
                 ) => {
-                    assert_eq!(tab.id, "tab");
-                    *launch
+                    assert_eq!(axis, direction);
+                    assert_eq!(target, "source");
+                    assert_eq!(terminal, "new");
                 }
-                (Some(_), launch) => launch,
-                (_, other) => panic!("expected atomic tab, got {other:?}"),
-            };
-            assert!(matches!(launch, Request::Launch { id, cwd, .. } if id == "new" && cwd == "/"));
-            send(&mut s, CONTROL, &Reply::Workspace(placed(true))).unwrap();
-            if let Some(direction) = axis {
-                assert!(matches!(next(&mut s), Request::Edit { request: Some(_),
-                    edit: Edit::SplitPane { axis, target, terminal, .. } }
-                    if axis == direction && target == "source" && terminal == "new"));
-                send(&mut s, CONTROL, &Reply::Workspace(placed(true))).unwrap();
+                other => panic!("wrong placement: {other:?}"),
             }
-            assert!(matches!(receive::<Request>(&mut s).unwrap(),
-                Request::Attach { id, takeover:true, watch:false, .. } if id == "new"));
+            send(&mut s, CONTROL, &Reply::Workspace(placed(true))).unwrap();
+            // The host can start the terminal stream without an Attach round trip.
+            send(
+                &mut s,
+                CONTROL,
+                &Reply::Attached {
+                    writable: true,
+                    cols: 80,
+                    rows: 24,
+                },
+            )
+            .unwrap();
+            use fibo_core::protocol::{READY, SNAPSHOT, write_frame};
+            let vt = fibo_core::terminal::Vt::new(80, 24)
+                .unwrap()
+                .snapshot()
+                .unwrap();
+            write_frame(&mut s, SNAPSHOT, &vt).unwrap();
+            write_frame(&mut s, READY, &[]).unwrap();
+            assert!(
+                matches!(receive::<Request>(&mut s).unwrap(), Request::Input{bytes,..} if bytes==b"x")
+            );
         });
         let (tx, _rx) = futures::channel::mpsc::unbounded();
         let mut store = Store::new(socket.clone(), tx);
@@ -423,7 +444,7 @@ fn remote_tab_and_splits_attach_on_the_launch_stream() {
             request,
             place,
             None,
-            None,
+            Some("tab".into()),
             true,
         ));
         assert_eq!(instance.as_deref(), Some("far"));
@@ -431,8 +452,20 @@ fn remote_tab_and_splits_attach_on_the_launch_stream() {
         let stream = stream.unwrap();
         assert_eq!(stream.1, "far");
         let (wake, _rx) = futures::channel::mpsc::unbounded();
-        let _connection =
+        let connection =
             crate::connection::Connection::on_stream(&socket, "new", true, wake, Some(stream));
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while connection.state.lock().unwrap().vt.is_none() {
+            assert!(std::time::Instant::now() < end, "screen never arrived");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(connection.state.lock().unwrap().writable);
+        connection
+            .send(Request::Input {
+                bytes: b"x".to_vec(),
+                lossy: false,
+            })
+            .unwrap();
         server.join().unwrap();
         std::fs::remove_file(socket).unwrap();
     }

@@ -128,48 +128,50 @@ pub(super) fn serve_client_with_role(
         if matches!(request, Request::Handoff) {
             return hand_over(stream, &host);
         }
-        if let Request::Attach {
-            id,
-            takeover,
-            watch,
-            clipboard,
-        } = request
-        {
-            let host_state = launch_gate::ready(&host, Some(&id))?;
-            if let Some(terminal) = host_state.terminals.get(&id).cloned() {
-                drop(host_state);
-                if clipboard && !watch {
-                    clipboard_asked(connection);
-                }
-                return attach(
-                    stream,
-                    terminal,
-                    connection,
-                    takeover && !watch,
-                    watch,
-                    host,
-                    id,
-                );
+        let (id, takeover, watch, clipboard) = match request {
+            Request::Attach {
+                id,
+                takeover,
+                watch,
+                clipboard,
+            } => (id, takeover, watch, clipboard),
+            request => {
+                let Some(id) = super::brief::respond(&host, &mut stream, request, split_workspace)?
+                else {
+                    continue;
+                };
+                // A replay must not take control from another writer.
+                (id, false, false, true)
             }
-            let reason = if host_state
-                .workspace
-                .terminals
-                .iter()
-                .any(|t| t.id == id && t.state == ProcessState::Exited)
-            {
-                tk!("进程已退出")
-            } else {
-                tk!("终端不存在")
-            };
+        };
+        let host_state = launch_gate::ready(&host, Some(&id))?;
+        if let Some(terminal) = host_state.terminals.get(&id).cloned() {
             drop(host_state);
-            send(&mut stream, CONTROL, &Reply::Error(reason.into()))?;
-            continue;
+            if clipboard && !watch {
+                clipboard_asked(connection);
+            }
+            return attach(
+                stream,
+                terminal,
+                connection,
+                takeover && !watch,
+                watch,
+                host,
+                id,
+            );
         }
-        let (name, started) = (super::slow::name(&request), Instant::now());
-        let result = super::brief::dispatch(&host, request);
-        super::slow::request(&name, started);
-        let reply = result.unwrap_or_else(|e| Reply::Error(e.to_string()));
-        send_reply(&mut stream, &reply, split_workspace)?;
+        let reason = if host_state
+            .workspace
+            .terminals
+            .iter()
+            .any(|t| t.id == id && t.state == ProcessState::Exited)
+        {
+            tk!("进程已退出")
+        } else {
+            tk!("终端不存在")
+        };
+        drop(host_state);
+        send(&mut stream, CONTROL, &Reply::Error(reason.into()))?;
     }
 }
 

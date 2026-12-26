@@ -441,7 +441,8 @@ impl Workbench {
             self.nav.pending_focus = true;
         }
         self.begin_busy(None, cx);
-        let spaces = (new_tab && branch.is_none()).then(|| self.workspace.spaces.clone());
+        let spaces =
+            (!direct && new_tab && branch.is_none()).then(|| self.workspace.spaces.clone());
         let sent = self.store.instance().map(str::to_owned);
         let job = cx.background_spawn(self.store.launch(
             cwd_source,
@@ -450,7 +451,7 @@ impl Workbench {
             request,
             place,
             task_id.clone(),
-            guarded_agent.map(|_| tab_id.clone()),
+            (direct || guarded_agent.is_some()).then(|| tab_id.clone()),
             direct,
         ));
         cx.spawn(async move |this, cx| {
