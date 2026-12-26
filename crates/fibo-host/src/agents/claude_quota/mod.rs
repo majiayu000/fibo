@@ -5,6 +5,7 @@
 //! this replaces kept, so an install of either version can take over from the other.
 mod heard;
 mod limits;
+mod request;
 mod settings;
 mod status;
 mod usage;

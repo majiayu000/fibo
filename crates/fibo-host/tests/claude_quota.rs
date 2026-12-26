@@ -100,8 +100,8 @@ impl Sandbox {
         String::from_utf8(out.stdout).unwrap()
     }
     fn status(&self, payload: &str) -> String {
-        let mut child = Command::new(BIN)
-            .args(["claude-quota", "status"])
+        let mut child = self
+            .command("status")
             .arg(&self.data)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -203,6 +203,100 @@ fn an_idle_conversations_old_limits_do_not_pull_the_reading_back() {
     assert_eq!(say(22, 1000), Some(22));
     assert_eq!(say(2, 19_000), Some(2));
     assert_eq!(say(22, 1000), Some(2));
+}
+
+/// A midweek reset can leave the next reset date alone. A redraw from a different
+/// conversation must not bring back the old high, even if it arrives last.
+#[test]
+fn a_newer_week_reading_can_drop_without_moving_the_reset() {
+    let s = Sandbox::new("midweek");
+    let file = s.data.join("statusline.json");
+    let t = now() - 600;
+    let week = |used: u64| json!({"used_percentage": used, "resets_at": t + 86400});
+    let say = |id: &str, used, at: Option<u64>| {
+        let payload = json!({
+            "session_id": id,
+            "rate_limits": {"seven_day": week(used)},
+            "prompt_cache": {"expires_at": at.map(|a| a + 300), "ttl": "5m"},
+        });
+        s.status(&payload.to_string());
+        let saved = read_kept(&file);
+        (
+            saved["rate_limits"]["seven_day"]["used_percentage"]
+                .as_u64()
+                .unwrap(),
+            saved["fibo_heard_at"].as_u64().unwrap(),
+        )
+    };
+    // The installed build saved the high with a recent timestamp.
+    std::fs::write(
+        &file,
+        json!({"rate_limits": {"seven_day": week(96)}, "fibo_heard_at": t}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(say("idle", 80, Some(t - 60)), (96, t));
+    assert_eq!(say("busy", 73, Some(t)), (73, t));
+    assert_eq!(say("idle", 96, Some(t)), (73, t));
+    assert_eq!(say("busy", 74, Some(t + 10)), (74, t + 10));
+    assert_eq!(say("idle", 96, Some(t)), (74, t + 10));
+    assert_eq!(say("idle", 96, None), (74, t + 10));
+    assert_eq!(say("busy", 75, Some(t + 20)), (75, t + 20));
+    assert_eq!(say("busy", 0, Some(t + 30)), (0, t + 30));
+}
+
+/// Two real main-thread requests 191 ms apart both advertised 16:22:34.
+#[test]
+fn request_order_survives_same_second_readings_and_background_cache_refreshes() {
+    let s = Sandbox::new("request-order");
+    let saved = s.data.join("statusline.json");
+    let counts = json!({"input_tokens":2, "cache_creation_input_tokens":7135,
+        "cache_read_input_tokens":324153, "output_tokens":2055});
+    let reset = now() + 86400;
+    let payload = |id: &str, ms: i64, used: u64, estimate: u64| {
+        let log = s.root.join(format!("home/.claude/projects/p/{id}.jsonl"));
+        let request = json!({"type":"api-request","sessionId":id,"id":"req",
+            "querySource":"repl_main_thread",
+            "timestamp":jiff::Timestamp::from_millisecond(ms).unwrap().to_string()});
+        let reply = json!({"type":"assistant","sessionId":id,"requestRef":"req",
+            "message":{"usage":counts}});
+        std::fs::write(&log, format!("{request}\n{reply}\n")).unwrap();
+        json!({"session_id":id,"transcript_path":log,"context_window":{"current_usage":counts},
+               "rate_limits":{"seven_day":{"used_percentage":used,"resets_at":reset}},
+               "prompt_cache":{"ttl":"1h","expires_at":estimate+3600}})
+    };
+    let t = now() - 600;
+    let at = (t * 1000) as i64;
+    let mut a = payload("a", at + 635, 75, t + 1);
+    let b = payload("b", at + 826, 76, t + 1);
+    let c = payload("c", at + 930, 2, t + 1);
+    let say = |v: &Value| {
+        s.status(&v.to_string());
+        read_kept(&saved)["rate_limits"]["seven_day"]["used_percentage"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(say(&a), 75);
+    assert_eq!(say(&b), 76);
+    a["prompt_cache"]["expires_at"] = (t + 3600 + 190).into();
+    assert_eq!(say(&a), 76);
+    assert_eq!(say(&c), 2);
+    assert_eq!(say(&b), 2);
+    a["context_window"]["current_usage"]["output_tokens"] = 9.into();
+    assert_eq!(say(&a), 2);
+    // A newer request whose pair doesn't fit in the bounded tail must
+    // neither overwrite the confirmed low nor advance its age.
+    let missing = payload("missing", at + 60_000, 96, t + 60);
+    let mut log = std::fs::OpenOptions::new()
+        .append(true)
+        .open(missing["transcript_path"].as_str().unwrap())
+        .unwrap();
+    log.write_all(&vec![b' '; 65_536]).unwrap();
+    assert_eq!(say(&missing), 2);
+    let mut zero = payload("zero", at + 90_000, 97, t + 90);
+    zero["context_window"]["current_usage"] = json!({"input_tokens":0,
+        "output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0});
+    assert_eq!(say(&zero), 2);
+    assert_eq!(read_kept(&saved)["fibo_heard_at"], t);
 }
 
 fn read_kept(file: &Path) -> Value {

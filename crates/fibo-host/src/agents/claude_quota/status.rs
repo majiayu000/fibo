@@ -29,29 +29,41 @@ pub(super) fn run(data: std::path::PathBuf) -> io::Result<()> {
 fn save(data: &Path, payload: &[u8], doc: &Value) -> io::Result<()> {
     let limits = &doc["rate_limits"];
     if WINDOWS.iter().any(|w| limits.get(w).is_some()) {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        // Do the bounded transcript read outside the shared snapshot lock.
+        let request_ms = super::request::millis(doc, now);
+        let asked = request_ms
+            .map(|ms| ms / 1000)
+            .or_else(|| heard::asked_at(doc, now));
+        // Atomic replacement alone cannot prevent two callbacks merging against
+        // the same old snapshot and the older reading finishing last.
+        let lock = fibo_platform::fs::lock_file(&data.join("statusline.lock"))?;
+        lock.lock()?;
         let file = data.join("statusline.json");
         let old = std::fs::read(&file)
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-        let old_limits = old.as_ref().map(|o| &o["rate_limits"]);
-        let merged = super::limits::merge(old_limits, limits);
-        let changed = WINDOWS
-            .iter()
-            .any(|w| old_limits.and_then(|o| o.get(w)) != merged.get(w));
+        let old_limits = old.as_ref().and_then(|o| o.get("rate_limits"));
         // Written by a build that kept no time: when it was written is what it said.
-        let before = old.as_ref().and_then(|o| {
+        let before = old.as_ref().filter(|_| old_limits.is_some()).and_then(|o| {
             o[heard::KEY].as_u64().or_else(|| {
                 let at = std::fs::metadata(&file).and_then(|m| m.modified()).ok()?;
                 Some(at.duration_since(UNIX_EPOCH).ok()?.as_secs())
             })
         });
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        let mut kept = doc.clone();
-        kept["rate_limits"] = merged;
-        kept[heard::KEY] = heard::heard_at(before, heard::asked_at(doc, now), changed, now).into();
-        write_private(&file, &serde_json::to_vec(&kept)?)?;
+        let merged = super::limits::merge(old_limits, limits, before, asked, request_ms);
+        let changed = WINDOWS
+            .iter()
+            .any(|w| old_limits.and_then(|o| o.get(w)) != merged.get(w));
+        if changed || old.as_ref().is_some_and(|o| o[heard::KEY].is_null()) {
+            let mut kept = doc.clone();
+            kept["rate_limits"] = merged;
+            kept[heard::KEY] =
+                heard::heard_at(before, asked.filter(|_| changed), changed, now).into();
+            write_private(&file, &serde_json::to_vec(&kept)?)?;
+        }
     }
     if let (Some(id), true) = (
         doc["session_id"].as_str().filter(|id| plain_id(id)),

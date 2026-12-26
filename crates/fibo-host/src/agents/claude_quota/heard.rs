@@ -8,9 +8,8 @@ use serde_json::Value;
 /// Where it is kept in `statusline.json`, the pointer the plugin's `quota.json` reads.
 pub(super) const KEY: &str = "fibo_heard_at";
 
-/// When the conversation behind `doc` last asked the server, Unix seconds: its prompt cache
-/// expires `ttl` after its latest request. None when the payload doesn't say (an older
-/// Claude Code), or says a time still to come.
+/// Approximate time in Unix seconds when no request could be matched. A
+/// background summary can refresh this cache without a new main-thread turn.
 pub(super) fn asked_at(doc: &Value, now: u64) -> Option<u64> {
     let cache = &doc["prompt_cache"];
     let expires = cache["expires_at"].as_f64().filter(|t| *t > 0.)? as u64;
