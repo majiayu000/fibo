@@ -184,6 +184,19 @@ fn resizing_an_opencode_read_keeps_the_same_prompt_but_not_a_different_file() {
     let seen = explain(rules.clone(), &narrow);
     assert!(seen.blocks_chat_input());
     assert_eq!(seen, explain(rules.clone(), &wide));
+    // OpenCode 1.19.5 clips the last shortcut at 80–83 columns and again
+    // when the sidebar appears at 121–125. At 79 it has its own row.
+    for end in ["co", "con", "conf", "confi", "confir"] {
+        for pane in [&narrow, &wide] {
+            assert_eq!(seen, explain(rules.clone(), &pane.replace("confirm", end)));
+        }
+    }
+    let stacked = format!("{read}\n{buttons}\n  ┃\n  ┃  {hints}\n  ┃");
+    assert_eq!(seen, explain(rules.clone(), &stacked));
+    assert_ne!(
+        seen,
+        explain(rules.clone(), &narrow.replace("confirm", "continue"))
+    );
     assert_ne!(
         seen,
         explain(rules, &wide.replace("Path: notes.txt", "Path: other.txt"))
