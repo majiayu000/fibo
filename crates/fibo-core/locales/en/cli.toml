@@ -157,6 +157,7 @@
 "用 --space <空间> 说记到哪：{spaces}" = "say where it goes with `--space <space>` ({spaces})"
 "fibo spaces [--json]                       有哪些空间，各自的目录和编号；说哪个空间时写名字或编号都行" = "fibo spaces [--json]                       The spaces, with each one's folder and id; name a space by either its name or its id"
 "有哪些空间，各自的目录" = "The spaces and their folders"
+"无法在空间「{space}」启动，请用 --cwd 指定有效的项目目录" = "Cannot start in space \"{space}\". Use --cwd to specify a valid project directory."
 "--space 和 --split 只能选一个" = "use --space or --split, not both"
 "总管派活要说开在哪个空间：--space <空间>；有：{spaces}" = "the manager has to say which space to open it in: --space <space> ({spaces})"
 "开在空间「{space}」的新标签（不切换用户的画面）" = "opened in a new tab of the space \"{space}\" (the user's view did not switch)"

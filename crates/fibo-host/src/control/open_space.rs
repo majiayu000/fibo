@@ -22,6 +22,26 @@ pub(super) fn asked(w: &Workspace, a: &Args, from: &str) -> io::Result<Option<St
     Ok(None)
 }
 
+fn start_dir(w: &Workspace, space: &str, cwd: Option<&str>) -> io::Result<String> {
+    let dir = match cwd {
+        Some(dir) => fibo_platform::fs::canonical(Path::new(dir))
+            .map_err(|e| io::Error::other(t!("--cwd {dir}：{e}", dir, e)))?
+            .to_string_lossy()
+            .into_owned(),
+        // Interactive terminals can suggest another project's recent folder. A delegated
+        // task would start working there before anyone could correct that choice.
+        None => w.space_start_dir(space).to_owned(),
+    };
+    let path = Path::new(&dir);
+    if !path.is_absolute() || !path.is_dir() {
+        return Err(io::Error::other(t!(
+            "无法在空间「{space}」启动，请用 --cwd 指定有效的项目目录",
+            space = super::todo::space_name(w, space)
+        )));
+    }
+    Ok(dir)
+}
+
 pub(super) fn open(
     a: &Args,
     w: &Workspace,
@@ -29,19 +49,7 @@ pub(super) fn open(
     agent: Agent,
     worktree: Option<&str>,
 ) -> io::Result<Opened> {
-    let mut cwd = match a.value("cwd") {
-        Some(dir) => fibo_platform::fs::canonical(Path::new(dir))
-            .map_err(|e| io::Error::other(t!("--cwd {dir}：{e}", dir, e)))?
-            .to_string_lossy()
-            .into_owned(),
-        None => {
-            let home = fibo_platform::dirs::home_str();
-            match w.space_start(space, home.as_deref()) {
-                dir if Path::new(&dir).is_dir() => dir,
-                _ => home.unwrap_or_default(),
-            }
-        }
-    };
+    let mut cwd = start_dir(w, space, a.value("cwd"))?;
     let worktree = match worktree {
         Some(name) => {
             let request = Request::NewWorktree {
@@ -109,6 +117,77 @@ mod tests {
     fn args(words: &[&str]) -> Args {
         let run = COMMANDS.iter().find(|c| c.name == "run").unwrap();
         Args::parse(words.iter().map(|s| s.to_string()), run).unwrap()
+    }
+
+    #[test]
+    fn a_run_never_borrows_another_spaces_folder_or_falls_back_home() {
+        let project = env!("CARGO_MANIFEST_DIR");
+        let mut w = Workspace::default();
+        w.spaces.push(Space {
+            id: "other".into(),
+            name: "project".into(),
+            cwd: project.into(),
+        });
+        w.spaces.push(Space {
+            id: "target".into(),
+            name: "project".into(),
+            cwd: String::new(),
+        });
+        let ambiguous = args(&["codex", "work", "--space", "project"]);
+        assert!(asked(&w, &ambiguous, "caller").is_err());
+        let mut named = args(&["codex", "work", "--space", "target"]);
+        let id = asked(&w, &named, "caller").unwrap().unwrap();
+        // An interactive terminal would use the other project's directory here.
+        assert_eq!(w.space_start(&id, None), project);
+        let file = Path::new(project).join("Cargo.toml");
+        let missing = file.join("missing");
+        // A bad directory must be rejected before LaunchTab or NewWorktree sees it.
+        named.socket = file.clone();
+        for dir in ["", ".", missing.to_str().unwrap(), file.to_str().unwrap()] {
+            w.spaces[1].cwd = dir.into();
+            for worktree in [None, Some("topic")] {
+                let error = open(&named, &w, &id, Agent::Codex, worktree)
+                    .err()
+                    .unwrap()
+                    .to_string();
+                assert!(error.contains("--cwd"), "{error}");
+            }
+        }
+        for dir in ["", missing.to_str().unwrap(), file.to_str().unwrap()] {
+            let error = start_dir(&w, &id, Some(dir)).unwrap_err().to_string();
+            assert!(error.contains("--cwd"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_run_uses_the_selected_spaces_folder_or_its_own_last_directory() {
+        let project = env!("CARGO_MANIFEST_DIR");
+        let last = Path::new(project).join("src");
+        let mut w = Workspace::default();
+        w.spaces.push(Space {
+            id: "target".into(),
+            name: "project".into(),
+            cwd: project.into(),
+        });
+        w.space_last_cwd
+            .insert("target".into(), last.to_str().unwrap().into());
+        assert_eq!(start_dir(&w, "target", None).unwrap(), project);
+        w.spaces[0].cwd.clear();
+        assert_eq!(
+            start_dir(&w, "target", None).unwrap(),
+            last.to_str().unwrap()
+        );
+        w.spaces[0].cwd = Path::new(project)
+            .join("Cargo.toml")
+            .to_str()
+            .unwrap()
+            .into();
+        assert!(start_dir(&w, "target", None).is_err());
+        let explicit = fibo_platform::fs::canonical(Path::new(project)).unwrap();
+        assert_eq!(
+            start_dir(&w, "target", Some(project)).unwrap(),
+            explicit.to_str().unwrap()
+        );
     }
 
     #[test]
