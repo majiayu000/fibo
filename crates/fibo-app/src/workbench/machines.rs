@@ -116,10 +116,7 @@ impl Workbench {
                             log::warn!("reaching {host} the new way: {e}");
                         }
                         if this
-                            .update(cx, |w, cx| {
-                                w.host = attached;
-                                cx.notify();
-                            })
+                            .update(cx, |w, cx| w.follow_forward(attached, cx))
                             .is_err()
                         {
                             return;
@@ -136,6 +133,23 @@ impl Workbench {
             }
         })
         .detach();
+    }
+
+    /// The new route may have delivered the workspace before restart returned.
+    /// A refused change leaves the original route and its in-flight probe alone.
+    pub(super) fn follow_forward(&mut self, attached: crate::attach::Host, cx: &mut Context<Self>) {
+        if self.host.same_forward(&attached) {
+            return;
+        }
+        self.host = attached;
+        self.refresh_agent_choices(cx);
+        if let Some(view) = &self.settings {
+            view.update(cx, |view, cx| {
+                view.agent_host = self.host.clone();
+                cx.notify();
+            });
+        }
+        cx.notify();
     }
 
     /// The round trip shown beside a machine's name, timed every `PING_EVERY` in the

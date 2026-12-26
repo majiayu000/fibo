@@ -21,6 +21,10 @@ pub(super) fn prepare(
 }
 
 impl Host {
+    pub fn same_forward(&self, other: &Self) -> bool {
+        matches!((&self.0, &other.0), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
+    }
+
     /// A standalone window follows a change of route or pairing for its machine.
     pub fn restart(&mut self) -> io::Result<()> {
         let current = self

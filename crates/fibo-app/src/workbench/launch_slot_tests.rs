@@ -427,6 +427,34 @@ fn a_late_agent_answer_cannot_outlive_a_reload_or_the_chosen_host(cx: &mut gpui:
 }
 
 #[gpui::test]
+fn a_route_change_refreshes_the_open_picker_even_on_the_same_instance(
+    cx: &mut gpui::TestAppContext,
+) {
+    with_launch(cx, |this, _, window, cx| {
+        let path = std::env::temp_dir().join("agent-route/workbench.sock");
+        let route = || crate::attach::as_far(&path, || crate::attach::Host::of(&path));
+        this.host = route();
+        this.store.observe_instance("same");
+        this.host.forget_agents();
+        let old = this.host.agent_revision();
+        this.tasks.found = Some(HashSet::from(["first-cli".into()]));
+        this.open_settings(window, cx);
+        this.follow_forward(this.host.clone(), cx);
+        assert_eq!(old, this.host.agent_revision());
+        assert!(this.tasks.found.is_some());
+        this.follow_forward(route(), cx);
+        assert!(this.tasks.found.is_none());
+        assert!(this.tasks.probing);
+        let panel = this.settings.as_ref().unwrap().read(cx);
+        assert!(panel.agent_host.same_forward(&this.host));
+        assert!(
+            this.agent_answer(Some("same"), old, Ok(("first-cli".into(), vec![])))
+                .is_err()
+        );
+    });
+}
+
+#[gpui::test]
 fn remote_only_agent_is_offered_and_a_queued_shell_keeps_no_agent(cx: &mut gpui::TestAppContext) {
     with_launch(cx, |this, _, _, cx| {
         let path = std::env::temp_dir().join("agent-picker/workbench.sock");

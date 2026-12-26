@@ -3,7 +3,7 @@ use super::Host;
 use fibo_core::agent::{Agent, AgentChoice};
 use fibo_core::protocol::{Reply, Request};
 use std::io;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 impl Host {
     pub fn machine_info(&self) -> Option<fibo_remote::protocol::Machine> {
@@ -30,8 +30,12 @@ impl Host {
 
     pub fn forget_agents(&self) {
         if let Some(f) = &self.0 {
+            // A replacement route can reach the very same host instance. Its
+            // first probe must not accept the old route's first answer.
+            static NEXT: AtomicU64 = AtomicU64::new(1);
             crate::sync::lock(&f.agents).clear();
-            f.agent_revision.fetch_add(1, Ordering::Release);
+            f.agent_revision
+                .store(NEXT.fetch_add(1, Ordering::Relaxed), Ordering::Release);
         }
     }
 

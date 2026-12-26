@@ -78,7 +78,7 @@ impl Workbench {
         self.refresh_agent_choices(cx);
         cx.refresh_windows();
     }
-    fn refresh_agent_choices(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_agent_choices(&mut self, cx: &mut Context<Self>) {
         self.host.forget_agents();
         self.tasks.found = None;
         self.probe_agents(cx);
