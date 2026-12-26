@@ -326,7 +326,8 @@ impl Workbench {
     }
 }
 
-#[cfg(all(test, feature = "visual-test"))]
+#[cfg(feature = "visual-test")]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::machines::{Remote, Spec};
@@ -541,7 +542,8 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "visual-test"))]
+#[cfg(feature = "visual-test")]
+#[cfg(test)]
 mod window_tests {
     use super::*;
     use crate::machines::{Link, Remote, Spec};

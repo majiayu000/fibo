@@ -137,7 +137,13 @@ impl Workbench {
         if key == peek.terminal {
             let session = session.clone();
             self.nav.pending_focus = false;
-            self.click_row(host, &session, None, window, cx);
+            if host.is_none() {
+                // Restore the recorded overlay even if a new click would select the tab.
+                // The page beneath it (possibly a remote alias) stays in place for Esc.
+                self.open_peek(&session, peek.terminal, window, cx);
+            } else {
+                self.click_row(host, &session, None, window, cx);
+            }
         }
     }
 
