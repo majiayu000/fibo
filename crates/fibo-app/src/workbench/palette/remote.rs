@@ -129,15 +129,8 @@ impl Workbench {
                     .timer(Duration::from_millis(160))
                     .await;
                 let asked = this.update(cx, |this, cx| {
-                    let view = this.remote_search_view(&route, cx)?;
-                    let w = view.read(cx);
-                    let sessions = w.searchable().into_iter().map(|s| s.id.clone()).collect();
-                    Some(w.store.send(Request::SearchMessages {
-                        query: query.clone(),
-                        sessions,
-                        before: None,
-                        redacted: false,
-                    }))
+                    let (view, request) = this.remote_message_request(&route, &query, cx)?;
+                    Some(view.read(cx).store.send(request))
                 });
                 let reply = match asked {
                     Ok(Some(asked)) => cx.background_executor().spawn(asked).await.ok(),
@@ -158,7 +151,7 @@ impl Workbench {
     }
 
     /// A connection name can be reused for a different host while the palette is open.
-    fn remote_search_view(&self, host: &str, cx: &gpui::App) -> Option<Entity<Self>> {
+    pub(super) fn remote_search_view(&self, host: &str, cx: &gpui::App) -> Option<Entity<Self>> {
         let search = self.search.remote_searches.get(host)?;
         let view = self.machine_view_by_host(host)?;
         let store = &view.read(cx).store;
@@ -339,6 +332,8 @@ mod tests {
     use crate::machines::{Remote, Spec};
     use crate::workbench::tests::bench;
     use gpui::TestAppContext;
+
+    mod instances;
 
     const QUERY: &str = "samplefindtext967803test";
 

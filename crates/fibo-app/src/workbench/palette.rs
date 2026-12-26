@@ -239,6 +239,14 @@ impl Search {
     pub(super) fn is_open(&self) -> bool {
         self.open
     }
+    pub(super) fn retire_messages(&mut self) {
+        if self.message_search.is_some() || self.message_result.is_some() {
+            self.message_search = None;
+            self.message_result = None;
+            self.opened_message = None;
+            self.message_failed = true;
+        }
+    }
     /// Hides the palette without the refocus that closing it from its own keys does.
     pub(super) fn hide(&mut self) {
         self.open = false;
@@ -266,6 +274,11 @@ const MORE_STEP: usize = 20;
 const EXCERPT: usize = 90;
 /// The status counts above an empty query, as the top bar and 鸟瞰 name them.
 impl Workbench {
+    // A replacement may have announced itself before its first workspace arrives.
+    fn can_launch_from_empty(&self, query: &str) -> bool {
+        self.store.workspace_instance().is_some() && self.search.no_message_matches(query)
+    }
+
     pub(super) fn search_palette(&self, _cx: &Context<Self>) -> gpui::AnyElement {
         // Deferred so it paints after the workbench's text, which the scrim must dim too.
         // Cached over the full viewport so background terminal frames skip re-sorting and
@@ -386,7 +399,7 @@ impl Workbench {
                 )
             })
             .child(kbd("esc"));
-        let nothing = total == 0 && self.search.no_message_matches(&query);
+        let nothing = total == 0 && self.can_launch_from_empty(&query);
         let body = if let Some(message) = self.search.opened_message.as_ref() {
             self.search_message_body(message, cx).into_any_element()
         } else if linking && total == 0 {
@@ -639,7 +652,7 @@ impl Workbench {
                     .child(kbd("↵").text_color(T::color(T::on_accent())))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if this.search_query(cx) == empty_query
-                            && this.search.no_message_matches(&empty_query)
+                            && this.can_launch_from_empty(&empty_query)
                         {
                             this.open_hit(Hit::NewSession, window, cx);
                         }

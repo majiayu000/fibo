@@ -652,10 +652,14 @@ impl Workbench {
         w: Workspace,
         cx: &mut Context<Self>,
     ) {
+        let first_snapshot = self.store.workspace_instance().is_none();
         if self
             .store
             .accept_workspace(instance, w.revision, self.workspace.revision)
         {
+            if first_snapshot {
+                self.search.retire_messages();
+            }
             self.replace_workspace(w, cx);
         }
     }

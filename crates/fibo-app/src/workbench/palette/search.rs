@@ -314,6 +314,42 @@ impl Workbench {
         sections
     }
 
+    pub(super) fn remote_message_request(
+        &self,
+        route: &str,
+        query: &str,
+        cx: &gpui::App,
+    ) -> Option<(Entity<Self>, Request)> {
+        let view = self.remote_search_view(route, cx)?;
+        // The selected alias owns the request and the jump, but another online
+        // alias of this same instance may already know about newer sessions.
+        let instance = view.read(cx).store.workspace_instance()?;
+        let latest = self
+            .hosts
+            .views
+            .iter()
+            .map(|(_, view)| view.read(cx))
+            .filter(|w| {
+                w.store.workspace_instance() == Some(instance)
+                    && hosts::embedded_link(&w.store) == crate::machines::Link::Online
+            })
+            .max_by_key(|w| w.workspace.revision)?;
+        let sessions = latest
+            .searchable()
+            .into_iter()
+            .map(|s| s.id.clone())
+            .collect();
+        Some((
+            view,
+            Request::SearchMessages {
+                query: query.to_owned(),
+                sessions,
+                before: None,
+                redacted: false,
+            },
+        ))
+    }
+
     pub(super) fn search_messages(&mut self, query: &str, cx: &mut Context<Self>) {
         self.search.message_search = None;
         self.search.message_result = None;
@@ -561,7 +597,7 @@ impl Workbench {
         }
         match self.selected_hit(cx) {
             Some(hit) => self.open_hit(hit, window, cx),
-            None if self.search.no_message_matches(&self.search_query(cx)) => {
+            None if self.can_launch_from_empty(&self.search_query(cx)) => {
                 self.open_hit(Hit::NewSession, window, cx)
             }
             None => {}
