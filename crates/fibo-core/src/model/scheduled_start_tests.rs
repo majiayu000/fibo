@@ -55,6 +55,72 @@ fn it_needs_a_day_ahead_a_folder_and_a_todo_nobody_is_on() {
 }
 
 #[test]
+fn the_offer_expires_at_the_hosts_nine_in_either_direction() {
+    let mut w = workspace(Some("2030-06-03"));
+    let here = task_due::moment("2030-06-03", START_HOUR).unwrap();
+    // An older host can have a due day and a schedule without sending an offer.
+    let mut old = serde_json::to_value(&w).unwrap();
+    old.as_object_mut().unwrap().remove("due_start_times");
+    w = serde_json::from_value(old).unwrap();
+    assert_eq!(w.shown_start_offer(TODO, here - 1), None);
+
+    // Feed the window the same date with two other machines' Unix deadlines.
+    let earlier = here - 12 * 3600;
+    let later = here + 12 * 3600;
+    for there in [earlier, later] {
+        w.due_start_times.insert("2030-06-03".into(), there);
+        assert_eq!(w.shown_start_offer(TODO, there - 1), Some(there));
+        assert_eq!(w.shown_start_offer(TODO, there), None);
+        assert_eq!(
+            w.shown_start_offer(TODO, here),
+            (there > here).then_some(there)
+        );
+    }
+    // The host recomputes on save. Even an offer still shown cannot overrule it.
+    let folder = std::env::temp_dir();
+    assert!(
+        w.start_when_due(TODO.into(), with(&folder.to_string_lossy()), here)
+            .is_err()
+    );
+    assert!(w.scheduled_for(TODO).is_none());
+    w.start_when_due(TODO.into(), with(&folder.to_string_lossy()), here - 1)
+        .unwrap();
+    assert_eq!(w.scheduled_for(TODO).unwrap().due, here);
+}
+
+#[test]
+fn waiting_and_missed_starts_show_the_hosts_calendar_across_midnight() {
+    let mut w = workspace(Some("2030-06-03"));
+    let when = w.remote_start_time(TODO, "far").unwrap();
+    assert_eq!(when, "2030-06-03 09:00（far 时间）");
+    let here = task_due::moment("2030-06-03", START_HOUR).unwrap();
+    w.start_when_due(
+        TODO.into(),
+        with(&std::env::temp_dir().to_string_lossy()),
+        here - 1,
+    )
+    .unwrap();
+    let entry = w.scheduled.as_mut().unwrap().get_mut(TODO).unwrap();
+    entry.due = here - 12 * 3600;
+    assert_eq!(
+        entry
+            .start_words(entry.due - 60, Some(when.clone()))
+            .unwrap(),
+        format!("{when} 用 Codex 开工")
+    );
+    entry.step = Step::Waiting {
+        hold: Some(Hold::Missed),
+        again: 0,
+        tried: None,
+    };
+    let missed = entry.start_words(here, Some(when.clone())).unwrap();
+    assert!(
+        missed.starts_with(&format!("错过了 {when} 的开工")),
+        "{missed}"
+    );
+}
+
+#[test]
 fn it_says_what_will_run_and_a_missed_one_reads_as_a_question() {
     let mut w = workspace(Some("2030-06-03"));
     let at = task_due::moment("2030-06-03", START_HOUR).unwrap();

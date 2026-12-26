@@ -20,11 +20,18 @@ impl Workbench {
         let at = now();
         let entry = self.workspace.scheduled_for(&task.id);
         let waiting = entry.is_some_and(|e| e.waiting());
-        let offer = self.workspace.start_offer(&task.id, at);
+        let offer = self.workspace.shown_start_offer(&task.id, at);
         if entry.is_none() && offer.is_none() {
             return None;
         }
-        let due = (self.workspace.task_due(&task.id)).map_or(String::new(), |d| due_label(d, at));
+        let due = match (self.host.attached(), waiting) {
+            (false, _) => self.workspace.task_due(&task.id).map(|d| due_label(d, at)),
+            (true, false) => self
+                .workspace
+                .remote_start_time(&task.id, &self.host.name()),
+            // The scheduled line already gives the date, time and host.
+            (true, true) => None,
+        };
         let body = div()
             .px(px(T::S16))
             .py(px(T::S12))
@@ -50,7 +57,7 @@ impl Workbench {
         };
         Some(
             panel()
-                .child(panel_head(t!("到期自动开工"), due))
+                .child(panel_head(t!("到期自动开工"), due.unwrap_or_default()))
                 .child(body),
         )
     }
@@ -129,12 +136,17 @@ impl Workbench {
         cx: &Context<Self>,
     ) -> Option<gpui::Div> {
         let entry = self.workspace.scheduled_for(task)?;
+        let host_time = if self.host.attached() && entry.waiting() {
+            self.workspace.remote_start_time(task, &self.host.name())
+        } else {
+            None
+        };
         let line = div()
             .min_w_0()
             .flex()
             .flex_col()
             .gap(px(T::S6))
-            .child(muted(entry.words(now())));
+            .child(muted(entry.start_words(now(), host_time)?));
         if !entry.missed() {
             return Some(line);
         }
@@ -235,6 +247,7 @@ impl Workbench {
             due: Some(due),
         })
         .unwrap();
+        w.project_due_start_times();
         self.due_pick(&task).agent = Some(agent);
         if scene != "TodoDue" {
             w.edit(Edit::StartTaskWhenDue {
@@ -259,6 +272,35 @@ impl Workbench {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "visual-test")]
+    #[gpui::test]
+    fn the_attached_due_panel_follows_the_hosts_deadline(cx: &mut gpui::TestAppContext) {
+        use super::*;
+        use crate::attach::{Host, as_far};
+        use crate::workbench::tests::{bench, fixture};
+
+        let cx = cx.add_empty_window();
+        let mut workspace = fixture();
+        workspace.scheduled = Some(Default::default());
+        let task = fibo_core::sample::every_state().tasks.remove(0);
+        workspace.tasks.push(task.clone());
+        let today = fibo_platform::clock::local(now());
+        let day = format!("{:04}-{:02}-{:02}", today.year, today.month, today.day);
+        workspace.task_logs.entry(task.id.clone()).or_default().due = Some(day.clone());
+        let view = bench(cx, "far", workspace);
+        view.update(cx, |w, cx| {
+            let socket = w.store.socket().join("workbench.sock");
+            w.host = as_far(&socket, || Host::of(&socket));
+            assert!(w.due_panel(&task, cx).is_none(), "no host time yet");
+            w.workspace
+                .due_start_times
+                .insert(day.clone(), now() + 3600);
+            assert!(w.due_panel(&task, cx).is_some());
+            w.workspace.due_start_times.insert(day, now() - 3600);
+            assert!(w.due_panel(&task, cx).is_none());
+        });
+    }
+
     #[cfg(feature = "visual-test")]
     #[gpui::test]
     fn a_remote_due_folder_only_changes_the_open_todo(cx: &mut gpui::TestAppContext) {

@@ -4,7 +4,9 @@ use super::*;
 impl Host {
     pub(super) fn snapshot(&self) -> Workspace {
         // Clients see the sessions in a terminal, and recent ones.
-        self.overlaid(|s| s.terminal.is_some() || self.index.recent(s.updated))
+        let mut w = self.overlaid(|s| s.terminal.is_some() || self.index.recent(s.updated));
+        w.project_due_start_times();
+        w
     }
     /// `snapshot` with only the sessions current in a terminal: what the log of states reads
     /// after every commit. The others are thousands, and copying them for it cost 2 M of the
@@ -277,6 +279,7 @@ impl Host {
             pinned_terminals,
             seen_turns,
             scheduled,
+            due_start_times: _,
             review_branches,
             spaces,
             tasks,
@@ -309,6 +312,7 @@ impl Host {
             pinned_terminals: pinned_terminals.clone(),
             seen_turns: seen_turns.clone(),
             scheduled: scheduled.clone(),
+            due_start_times: Default::default(),
             review_branches: review_branches.clone(),
             spaces: spaces.clone(),
             tasks: tasks.clone(),
