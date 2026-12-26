@@ -49,7 +49,10 @@ jobs:
             crates/fibo-relay/**
             crates/fibo-plugin-host/**
             mobile/src/remote/**
-            mobile/test/phone-e2e.ts
+            mobile/src/**/*.ts
+            mobile/src/**/*.tsx
+            mobile/test/**/*.ts
+            mobile/test/**/*.tsx
             mobile/package.json
             mobile/bun.lock
             Cargo.lock

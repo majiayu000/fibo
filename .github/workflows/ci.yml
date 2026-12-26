@@ -32,13 +32,28 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 2
+      # 2026-11-08 history was rewritten from d32157e on (docs/decisions/2026-11-08-scrub-relay-address.md).
+      # A branch still built on the old history would bring the old commits back. The compare API
+      # says "ahead"/"identical" when d32157e is an ancestor; once GitHub purges it, a 404 passes.
+      - name: Old history before the 2026-11-08 rewrite stays out
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=$(gh api "repos/${{ github.repository }}/compare/d32157efe3f5acda9f5ede4b3a6c8b0df1753201...${{ github.sha }}" --jq .status 2>/dev/null || echo gone)
+          echo "d32157e vs ${{ github.sha }}: $status"
+          case "$status" in
+            ahead|identical)
+              echo "::error::This branch is built on the history from before 2026-11-08. Rebase it: git rebase --onto origin/main <old base> (see docs/decisions/2026-11-08-scrub-relay-address.md)."
+              exit 1 ;;
+          esac
+
       - name: Workflow program regressions
         run: python3 -I scripts/test-ci-workflows.py
       - name: Phone walk script regressions
         run: python3 -I scripts/test_phone_walk.py
       - name: Website build
         run: python3 -I scripts/test_build_site.py
-      - name: Skip native builds only for prose-only pull requests
+      - name: Select native builds for pull requests
         id: scope
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -53,9 +68,9 @@ jobs:
               paths = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", "HEAD^", "HEAD"]).split(b"\0")
               paths = [p.decode() for p in paths if p]
               prose = lambda p: p in {"README.md", "README_CN.md", "CLAUDE.md", "AGENTS.md"} or (p.startswith("docs/") and p.endswith(".md"))
-              # workbench also runs fibo-core's guard and file_size checks across mobile/,
-              # so only prose-only PRs skip it; window-perf only tests the macOS desktop app.
-              native = not paths or not all(map(prose, paths))
+              # Shared crates on Linux runs guard and file_size on these phone sources.
+              phone = lambda p: p.startswith(("mobile/src/", "mobile/test/")) and p.endswith((".ts", ".tsx"))
+              native = not paths or not all(prose(p) or phone(p) for p in paths)
               window_perf = not paths or not all(prose(p) or p.startswith("mobile/") for p in paths)
           with pathlib.Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
               output.write(f"native={str(native).lower()}\n")
@@ -85,21 +100,6 @@ jobs:
           exit 1
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      # 2026-11-08 history was rewritten from d32157e on (docs/decisions/2026-11-08-scrub-relay-address.md).
-      # A branch still built on the old history would bring the old commits back. The compare API
-      # says "ahead"/"identical" when d32157e is an ancestor; once GitHub purges it, a 404 passes.
-      - name: Old history before the 2026-11-08 rewrite stays out
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          status=$(gh api "repos/${{ github.repository }}/compare/d32157efe3f5acda9f5ede4b3a6c8b0df1753201...${{ github.sha }}" --jq .status 2>/dev/null || echo gone)
-          echo "d32157e vs ${{ github.sha }}: $status"
-          case "$status" in
-            ahead|identical)
-              echo "::error::This branch is built on the history from before 2026-11-08. Rebase it: git rebase --onto origin/main <old base> (see docs/decisions/2026-11-08-scrub-relay-address.md)."
-              exit 1 ;;
-          esac
 
       - name: Protocol probe disconnect regression
         run: python3 -I eval/protocol-contract/test_check.py
