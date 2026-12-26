@@ -167,7 +167,12 @@ fn finish_handoff(socket: &Path, opened: &Opened, result: io::Result<Handoff>) -
 
 /// Unlike a handoff warning, closing a pane needs a shell diagnostic naming this exact
 /// command. A login script can complain about an unrelated program on the same screen.
-fn missing_command(tail: &str, executable: &str) -> bool {
+fn missing_command(tail: &str, spec: &fibo_core::agent::AgentSpec) -> bool {
+    // A launch template can recover from a failed first command and still start the CLI.
+    if spec.start != spec.executable {
+        return false;
+    }
+    let executable = spec.executable.as_str();
     tail.lines()
         .rev()
         .map(str::trim)
@@ -219,7 +224,10 @@ fn hand_over(
             Reply::Text(text) => text.trim_end().to_owned(),
             other => return Err(io::Error::other(format!("unexpected reply: {other:?}"))),
         };
-        if missing_command(&tail, agent.executable()) {
+        if agent
+            .spec()
+            .is_some_and(|spec| missing_command(&tail, spec))
+        {
             return Ok(Handoff::MissingCommand);
         }
         if tail == last {
@@ -268,9 +276,24 @@ fn hand_over(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fibo_core::agent::Agent;
+
+    #[test]
+    fn a_missing_first_command_cannot_close_a_fallback_that_started() {
+        let mut spec = Agent::Codex.spec().unwrap().clone();
+        spec.executable = "alpha".into();
+        spec.start = "alpha || /opt/bin/alpha".into();
+        assert!(!missing_command("zsh: command not found: alpha\n› ", &spec));
+    }
 
     #[test]
     fn the_shell_must_name_the_exact_executable_near_the_prompt() {
+        let direct = |line: &str, name: &str| {
+            let mut spec = Agent::Codex.spec().unwrap().clone();
+            spec.executable = name.to_owned();
+            spec.start = name.to_owned();
+            missing_command(line, &spec)
+        };
         for line in [
             "zsh: command not found: codex",
             "zsh:1: command not found: codex",
@@ -278,22 +301,18 @@ mod tests {
             "bash: line 1: codex: command not found",
             "fish: Unknown command: codex",
         ] {
-            assert!(missing_command(line, "codex"), "{line}");
-            assert!(!missing_command(line, "code"), "{line}");
-            assert!(!missing_command(line, "codex-helper"), "{line}");
-            assert!(!missing_command(&format!("{line}\na\nb\nc\nd"), "codex"));
+            assert!(direct(line, "codex"), "{line}");
+            assert!(!direct(line, "code"), "{line}");
+            assert!(!direct(line, "codex-helper"), "{line}");
+            assert!(!direct(&format!("{line}\na\nb\nc\nd"), "codex"));
         }
-        assert!(!missing_command(
-            "startup log: command not found: codex",
-            "codex"
-        ));
+        assert!(!direct("startup log: command not found: codex", "codex"));
     }
 
     #[cfg(unix)]
     #[test]
     fn a_socket_lost_while_sending_keeps_the_terminal() {
         use super::super::prompt::tests::with_host;
-        use fibo_core::agent::Agent;
         let socket = std::sync::OnceLock::<PathBuf>::new();
         with_host(
             |request| match request {
@@ -339,7 +358,6 @@ mod tests {
     #[test]
     fn a_returning_host_only_gets_a_close_for_the_missing_agent_without_a_worktree() {
         use super::super::prompt::tests::with_host;
-        use fibo_core::agent::Agent;
         let mut opened = child();
         for (screen, worktree, should_close) in [
             (None, false, false),
