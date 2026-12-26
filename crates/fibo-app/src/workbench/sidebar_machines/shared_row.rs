@@ -26,10 +26,26 @@ pub(in crate::workbench) struct MachineRow<'a> {
     pub(in crate::workbench) shown: bool,
     /// Its machine is 先不管: gray, and links coming and going do not show.
     quiet: bool,
-    /// Where it is in its machine's 置顶, when it is there.
-    pub(in crate::workbench) pin: Option<usize>,
-    pub(in crate::workbench) space: String,
     pub(in crate::workbench) needs_you: bool,
+}
+
+/// Keep history out of the live groups, just as in the local list. A mixed
+/// list can have one link to further closed sessions for each machine.
+#[derive(Default)]
+pub(in crate::workbench) struct MachineRows<'a> {
+    pub pinned: Vec<MachineRow<'a>>,
+    pub open: Vec<MachineRow<'a>>,
+    pub closed: Vec<MachineRow<'a>>,
+    pub closed_links: Vec<(String, usize)>,
+}
+
+impl MachineRows<'_> {
+    pub fn len(&self) -> usize {
+        self.pinned.len() + self.open.len() + self.closed.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 impl MachineRow<'_> {
@@ -55,18 +71,40 @@ impl Workbench {
             .or_else(|| resume_terminal(&self.workspace, &self.resuming.resumed, session))
             .map(|t| t.id.as_str())
     }
-    /// Machine `index`'s sessions this column lists: open ones and the newest ended ones,
-    /// left out where this machine's list leaves them out (automation, 先不管).
+    /// The unfiltered rows, for a machine put aside and for the selection probes.
     pub(in crate::workbench) fn session_rows_of<'a>(
         &'a self,
         index: usize,
         cx: &'a gpui::App,
     ) -> Vec<MachineRow<'a>> {
+        let mut rows = MachineRows::default();
+        self.add_machine_rows(index, None, false, &mut rows, cx);
+        rows.pinned.append(&mut rows.open);
+        rows.pinned.append(&mut rows.closed);
+        rows.pinned
+    }
+
+    pub(in crate::workbench) fn add_machine_rows<'a>(
+        &'a self,
+        index: usize,
+        only: Option<&str>,
+        directory: bool,
+        rows: &mut MachineRows<'a>,
+        cx: &'a gpui::App,
+    ) {
         let (Some(remote), Some(view)) = (self.machines.get(index), self.machine_view(index))
         else {
-            return Vec::new();
+            return;
         };
         let w: &'a Workbench = view.read(cx);
+        let mut selected = w.sidebar_sessions(only);
+        let (closed, more) = if directory {
+            (Vec::new(), selected.closed_count(w))
+        } else {
+            let history = selected.recent_closed(w);
+            let more = history.total - history.rows.len();
+            (history.rows, more)
+        };
         // Before the lock: with a machine drawn here, what is in front is read under it.
         let here = self.in_front(cx);
         let front_route = self.front_listed_route();
@@ -77,10 +115,8 @@ impl Workbench {
             _ => None,
         };
         let now = crate::model::time::now();
-        let row = |s: &'a AgentSession, terminal: Option<&str>| {
-            let (g, attention) =
-                crate::model::session_state::session_status(&w.workspace, &w.attention.unseen, s);
-            let l = (s, g, attention);
+        let row = |l: Listed<'a>, terminal: Option<&str>| {
+            let s = l.0;
             let bucket = w.row_bucket(&l);
             let key = remote_key(&v, terminal.unwrap_or(&s.id));
             let when = match bucket {
@@ -102,25 +138,19 @@ impl Workbench {
                     &key,
                 ),
                 key,
-                pin: terminal.and_then(|t| v.pins.iter().flatten().position(|p| p == t)),
                 bucket,
                 when,
                 quiet: v.spec.quiet,
-                space: w.workspace.session_space(s).unwrap_or_default().to_owned(),
                 needs_you: w.workspace.needs_you(s, now),
             }
         };
-        let listed = (w.workspace.agent_sessions.iter()).filter(|s| w.session_hidden(s).is_none());
-        let mut ended: Vec<_> = listed.clone().filter(|s| w.session_closed(s)).collect();
-        ended.sort_by_key(|s| std::cmp::Reverse(w.session_updated(s)));
-        ended.truncate(crate::workbench::sidebar_wasm::CLOSED_SHOWN);
-        let open: Vec<_> = listed
-            .filter(|s| w.session_open(s))
-            .map(|s| row(s, w.row_terminal(s)))
-            .collect();
-        open.into_iter()
-            .chain(ended.into_iter().map(|s| row(s, None)))
-            .collect()
+        let live = |l: Listed<'a>| row(l, w.row_terminal(l.0));
+        rows.pinned.extend(selected.pinned.into_iter().map(live));
+        rows.open.extend(selected.open.into_iter().map(live));
+        rows.closed.extend(closed.into_iter().map(|l| row(l, None)));
+        if more > 0 {
+            rows.closed_links.push((v.spec.host.clone(), more));
+        }
     }
     /// `r` drawn by `flat_row` from its machine's workbench, with `detail` its second line.
     pub(in crate::workbench) fn machine_row(
@@ -141,19 +171,6 @@ impl Workbench {
     pub(in crate::workbench) fn there_mark(&self, r: &MachineRow) -> Option<gpui::Div> {
         (!r.quiet && self.machine_layout() == Machines::Mixed && self.machine_scope().is_none())
             .then(|| machine_mark(machine_letter(machine_label(&r.host)), !r.online))
-    }
-    /// Its space's tag, gray on a machine put aside.
-    pub(in crate::workbench) fn there_tag(
-        &self,
-        r: &MachineRow,
-        id: &str,
-        name: &str,
-    ) -> gpui::Div {
-        if r.quiet {
-            quiet::quiet_tag(name)
-        } else {
-            self.space_tag(id, name)
-        }
     }
     /// The hover card while its machine is not connected.
     pub(in crate::workbench) fn there_tip(&self, r: &MachineRow) -> Option<Vec<TipLine>> {

@@ -257,7 +257,7 @@ impl Workbench {
                 })),
                 also_seats: Vec::new(),
                 kind: LineKind::Space {
-                    dots: vec![space.id.clone()],
+                    dots: vec![owner.space_dot(&space.id, F::CHIP_DOT)],
                     first,
                 },
             },
@@ -388,7 +388,11 @@ impl Workbench {
                     .map(|s| seat_key(&SpaceFilter::new(host, &s.id).key()))
                     .collect(),
                 kind: LineKind::Space {
-                    dots: spaces.iter().take(3).map(|s| s.id.clone()).collect(),
+                    dots: spaces
+                        .iter()
+                        .take(3)
+                        .map(|s| owner.space_dot(&s.id, F::CHIP_DOT))
+                        .collect(),
                     first: true,
                 },
             },

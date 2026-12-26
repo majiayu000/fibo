@@ -716,7 +716,7 @@ impl Workbench {
             Some("closed") => row
                 .cursor_pointer()
                 .hover(|s| s.bg(T::color(T::raised())))
-                .on_click(cx.listener(|this, _, _, cx| this.show_closed(cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.show_closed(None, window, cx)))
                 .into_any_element(),
             _ => row.into_any_element(),
         }

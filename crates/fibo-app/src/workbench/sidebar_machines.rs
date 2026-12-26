@@ -16,7 +16,7 @@ pub(super) mod quiet;
 mod quiet_space;
 mod remote_menu;
 mod shared_row;
-pub(in crate::workbench) use shared_row::MachineRow;
+pub(in crate::workbench) use shared_row::{MachineRow, MachineRows};
 
 /// A running terminal of another machine, as its host listed it: what ⌘J and the
 /// right-click menu go by. The column's rows are its sessions (`MachineRow`).
@@ -183,7 +183,8 @@ impl Workbench {
         Some(view.spec.host.clone())
     }
     pub(super) fn machine_section_key(host: &str) -> String {
-        format!("machine:{host}")
+        // A host can be named "local", or even contain a section's suffix.
+        format!("machine:remote:{}:{host}", host.len())
     }
 
     /// A second connection to this machine shares the same terminal keys.
@@ -210,20 +211,27 @@ impl Workbench {
         ))
     }
     /// The other machines' rows that go in 会话优先's own list.
-    pub(super) fn listed_remote_rows<'a>(&'a self, cx: &'a gpui::App) -> Vec<MachineRow<'a>> {
+    pub(super) fn listed_remote_rows<'a>(&'a self, cx: &'a gpui::App) -> MachineRows<'a> {
+        let mut rows = MachineRows::default();
         match (self.machine_scope(), self.machine_layout()) {
             (Some(index), _) => {
                 let only = self.machine_space_of(index);
-                let mut rows = self.session_rows_of(index, cx);
-                rows.retain(|r| only.as_ref().is_none_or(|space| r.space == space.id));
-                rows
+                self.add_machine_rows(
+                    index,
+                    only.as_ref().map(|s| s.id.as_str()),
+                    false,
+                    &mut rows,
+                    cx,
+                );
             }
-            (None, Machines::Mixed) if self.space_filter().is_none() => (0..self.machines.len())
-                .filter(|i| self.listed_machine(*i))
-                .flat_map(|i| self.session_rows_of(i, cx))
-                .collect(),
-            _ => Vec::new(),
+            (None, Machines::Mixed) if self.space_filter().is_none() => {
+                for i in (0..self.machines.len()).filter(|i| self.listed_machine(*i)) {
+                    self.add_machine_rows(i, None, false, &mut rows, cx);
+                }
+            }
+            _ => (),
         }
+        rows
     }
     /// Ask the remote workbench for the same count its own status bar shows.
     /// The sidebar can be filtered and includes only a limited slice of history.

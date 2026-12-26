@@ -2,7 +2,7 @@
 //! configured their rows sort into the same sections by the same rule; each machine's own
 //! host said what state they are in.
 use super::sidebar_list::{End, Listed, RecentOrder, RowDetail, recent_order, split_today};
-use super::sidebar_machines::MachineRow;
+use super::sidebar_machines::{MachineRow, MachineRows};
 use super::sidebar_wasm::Closed;
 use super::*;
 use fibo_core::sidebar::Bucket;
@@ -60,7 +60,7 @@ impl Workbench {
         &self,
         host: Option<&str>,
         sessions: Vec<Listed>,
-        remote: &[MachineRow],
+        remote: &MachineRows,
         closed: Option<&Closed>,
         current: Option<&str>,
         out: &mut Vec<gpui::AnyElement>,
@@ -90,8 +90,8 @@ impl Workbench {
             .map(|l| (Item::Here(*l), self.row_bucket(l), l.1, when(l)))
             .chain(
                 remote
+                    .open
                     .iter()
-                    .filter(|r| r.pin.is_none())
                     .map(|r| (Item::There(r), r.bucket, r.l.1, r.when)),
             )
             .collect();
@@ -188,10 +188,11 @@ impl Workbench {
                     .into_iter()
                     .flat_map(|c| c.rows.iter().copied().map(Item::Here)),
             )
+            .chain(remote.closed.iter().map(Item::There))
             .map(|item| {
                 let at = match item {
                     Item::Here(l) => self.session_updated(l.0),
-                    Item::There(r) => r.when,
+                    Item::There(r) => r.from.session_updated(r.l.0),
                 };
                 (item, at)
             })
@@ -202,8 +203,10 @@ impl Workbench {
             out.push(self.flat_fold(&today_key, t!("最近 24 小时"), today.len(), true, cx));
             self.history_rows(&today_key, true, today, current, out, cx);
         }
-        // Older ones a module was not handed are still counted, and open in 鸟瞰.
-        let unlisted = closed.map_or(0, |c| c.total.saturating_sub(c.rows.len()));
+        // The heading includes every machine's overflow. Each link opens the
+        // workbench whose history it counted, including in the mixed list.
+        let here = closed.map_or(0, |c| c.total - c.rows.len());
+        let unlisted = here + remote.closed_links.iter().map(|(_, n)| n).sum::<usize>();
         if !older.is_empty() || unlisted > 0 {
             // A heading beside 今天, not a line under it: as a quiet line it hung under a
             // folded 今天 as if it were one of its rows. Narrowed to one space the list is
@@ -219,8 +222,13 @@ impl Workbench {
             let count = older.len() + unlisted;
             out.push(self.flat_fold(&older_key, t!("历史会话"), count, default, cx));
             self.history_rows(&older_key, default, older, current, out, cx);
-            if open && unlisted > 0 {
-                out.push(self.flat_closed_more(unlisted, cx));
+            if open {
+                if here > 0 {
+                    out.push(self.flat_closed_more(None, here, cx));
+                }
+                for (host, count) in &remote.closed_links {
+                    out.push(self.flat_closed_more(Some(host.clone()), *count, cx));
+                }
             }
         }
     }

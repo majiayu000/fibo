@@ -35,7 +35,7 @@ pub(in crate::workbench) enum LineKind {
     Machine,
     /// The spaces whose dots it shows; `first` draws the line above the group.
     Space {
-        dots: Vec<String>,
+        dots: Vec<gpui::Div>,
         first: bool,
     },
 }
@@ -345,7 +345,6 @@ impl Workbench {
             ),
             LineKind::Space { dots, first } => {
                 // A square's room around the dots, so a flight lands the same way on both.
-                let stack = dots.iter().map(|id| self.space_dot(id, F::CHIP_DOT));
                 (
                     div()
                         .relative()
@@ -361,7 +360,7 @@ impl Workbench {
                                 .size_full(),
                         )
                         .children(seats)
-                        .children(stack)
+                        .children(dots)
                         .into_any_element(),
                     first,
                 )

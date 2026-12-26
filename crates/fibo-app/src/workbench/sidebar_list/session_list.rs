@@ -76,45 +76,29 @@ impl Workbench {
             .into_any_element()
     }
     /// The session rows for the current space, arranged by the chosen preset; returns the
-    /// rows, how many sessions were left for 鸟瞰, and whether the closed ones were placed
-    /// by the preset (a WASM one) rather than left to the summary under the list.
+    /// rows, how many sessions were left for 鸟瞰, and the closed count for the
+    /// summary when the preset does not place the closed rows itself.
     pub(in crate::workbench) fn session_list(
         &self,
-        sessions: Vec<Listed>,
-        closed: &super::super::sidebar_wasm::Closed,
+        mut selected: super::super::sidebar::SidebarSessions,
         current: Option<&str>,
         cx: &Context<Self>,
-    ) -> (Vec<gpui::AnyElement>, usize, bool) {
+    ) -> (Vec<gpui::AnyElement>, usize, usize) {
         let preset = self.sidebar.preset();
         let detail = |l: &Listed| self.listed_detail(self, l, current == Some(l.0.id.as_str()));
         let mut out = vec![];
         // 置顶 comes first in every preset; its rows leave their usual group.
-        let pinned_terminal = |l: &Listed| {
-            l.0.terminal
-                .as_ref()
-                .filter(|t| {
-                    self.pins().contains(t) && live_terminal(&self.workspace, l.0).is_some()
-                })
-                .cloned()
-        };
-        let (mut top, sessions): (Vec<Listed>, Vec<Listed>) = sessions
-            .into_iter()
-            .partition(|l| pinned_terminal(l).is_some());
-        let all_pinned = !top.is_empty() && sessions.is_empty();
+        let sessions = std::mem::take(&mut selected.open);
+        let all_pinned = !selected.pinned.is_empty() && sessions.is_empty();
         let recent = preset.group == Grouping::Recent;
-        // Where other machines' rows list with these, their pinned ones join 置顶, after
-        // this machine's: each machine's host keeps its own pins.
+        // Each host's pins retain its own order, after this machine's pins.
         let remote = if recent {
             self.listed_remote_rows(cx)
         } else {
-            Vec::new()
+            Default::default()
         };
-        let mut there: Vec<_> = remote.iter().filter(|r| r.pin.is_some()).collect();
-        there.sort_by_key(|r| (r.index, r.pin));
-        if !top.is_empty() || !there.is_empty() {
-            // By the time each row shows, newest first, not the order pinned.
-            top.sort_by_key(|(s, g, _)| std::cmp::Reverse(self.row_time(s, *g)));
-            let count = top.len() + there.len();
+        let count = selected.pinned.len() + remote.pinned.len();
+        if count != 0 {
             out.push(if recent {
                 self.flat_fold("recent:pinned", t!("置顶"), count, true, cx)
             } else {
@@ -123,7 +107,7 @@ impl Workbench {
                     .into_any_element()
             });
             let open = !recent || self.sidebar.open("recent:pinned", true);
-            for l in top {
+            for &l in &selected.pinned {
                 // The session you are in stays in sight while its group is folded.
                 if open || current == Some(l.0.id.as_str()) {
                     let d = detail(&l);
@@ -131,7 +115,7 @@ impl Workbench {
                     out.push(self.session_row(l, current, d, End::State, cx));
                 }
             }
-            for r in there.iter().filter(|r| open || r.shown) {
+            for r in remote.pinned.iter().filter(|r| open || r.shown) {
                 out.push(self.machine_row(r, self.machine_detail(r), cx));
             }
         }
@@ -207,12 +191,22 @@ impl Workbench {
                 }
             }
             Grouping::Recent => {
-                self.recent_rows(None, sessions, &remote, Some(closed), current, &mut out, cx);
+                let closed = selected.recent_closed(self);
+                self.recent_rows(
+                    None,
+                    sessions,
+                    &remote,
+                    Some(&closed),
+                    current,
+                    &mut out,
+                    cx,
+                );
                 owns_closed = true;
             }
             Grouping::Wasm => {
+                let closed = selected.recent_closed(self);
                 owns_closed =
-                    self.wasm_rows(preset, sessions, closed, current, &mut push, &mut out, cx);
+                    self.wasm_rows(preset, sessions, &closed, current, &mut push, &mut out, cx);
             }
             Grouping::Directory => self.directory_rows(
                 "",
@@ -230,7 +224,12 @@ impl Workbench {
                 cx,
             ),
         }
-        (out, more, owns_closed)
+        let closed = if owns_closed {
+            0
+        } else {
+            selected.closed_count(self)
+        };
+        (out, more, closed)
     }
 
     /// Folders are local to their owner even when two machines use the same path.

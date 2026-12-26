@@ -3,18 +3,22 @@ use super::*;
 
 impl Workbench {
     /// The space's todos as the column lists them: in front by rank, and the folded
-    /// ones (搁着, closed) apart. What the header counts is the front.
-    pub(in crate::workbench) fn space_todos(&self) -> (Vec<&Task>, Vec<&Task>) {
+    /// ones (搁着, closed) apart. None hides both the rows and the toggle;
+    /// a visible space with no tasks still offers a way to add the first one.
+    pub(in crate::workbench) fn space_todos(&self) -> Option<(Vec<&Task>, Vec<&Task>)> {
+        if self.local_hidden() {
+            return None;
+        }
         let mut rows: Vec<(&Task, fibo_core::status::TaskState)> = (self.workspace.tasks.iter())
             .filter(|t| t.space == self.nav.space)
             .map(|t| (t, super::task_detail::task_status(&self.workspace, t)))
             .collect();
         rows.sort_by_key(|(_, s)| s.rank());
         let (folded, front): (Vec<_>, Vec<_>) = rows.into_iter().partition(|(_, s)| s.folded());
-        (
+        Some((
             front.into_iter().map(|(t, _)| t).collect(),
             folded.into_iter().map(|(t, _)| t).collect(),
-        )
+        ))
     }
     /// The folded column: a way back, and how many sessions in this space need you.
     /// The space's todos: what is still to be handed to an Agent, above what is running.
@@ -24,10 +28,11 @@ impl Workbench {
         &self,
         space_name: &str,
         dense: bool,
+        front: &[&Task],
+        folded: &[&Task],
         cx: &Context<Self>,
     ) -> gpui::Div {
         let mut sidebar = div().flex().flex_col();
-        let (front, folded) = self.space_todos();
         let todo_count = front.len();
         let open = self.tasks.todos_open;
         if dense {
@@ -77,13 +82,7 @@ impl Workbench {
             return sidebar;
         }
         // First open: say what the empty pane is for before asking for a task.
-        if self.tasks.quick_task.is_none()
-            && !self
-                .workspace
-                .tasks
-                .iter()
-                .any(|t| t.space == self.nav.space)
-        {
+        if self.tasks.quick_task.is_none() && front.is_empty() && folded.is_empty() {
             sidebar = sidebar.child(
                 div()
                     .px(px(T::S8))
@@ -110,7 +109,7 @@ impl Workbench {
         let shown = front.len() + if folded_open { folded.len() } else { 0 };
         for (i, task) in front.iter().chain(folded.iter()).take(shown).enumerate() {
             if i == front.len() {
-                sidebar = sidebar.child(self.folded_todos_toggle(&folded, cx));
+                sidebar = sidebar.child(self.folded_todos_toggle(folded, cx));
             }
             let tid = task.id.clone();
             let start = tid.clone();
@@ -195,7 +194,7 @@ impl Workbench {
             }
         }
         if !folded.is_empty() && !folded_open {
-            sidebar = sidebar.child(self.folded_todos_toggle(&folded, cx));
+            sidebar = sidebar.child(self.folded_todos_toggle(folded, cx));
         }
         sidebar
     }

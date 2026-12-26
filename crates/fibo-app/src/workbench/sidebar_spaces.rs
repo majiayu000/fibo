@@ -175,7 +175,12 @@ impl Workbench {
     /// The dense presets' top line: the space shown, `▾` opening the space menu (switch,
     /// add, rename, folder, remove), a badge when another space needs you, and the
     /// space's todos as a small `待办 3` that unfolds them below.
-    pub(super) fn space_line(&self, all_spaces: bool, cx: &Context<Self>) -> gpui::Div {
+    pub(super) fn space_line(
+        &self,
+        all_spaces: bool,
+        todos: usize,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
         let shown = if self.board_in_front() {
             self.overview.local_space().map(str::to_owned)
         } else {
@@ -219,7 +224,6 @@ impl Workbench {
             .map(|c| c.waiting + c.errors)
             .sum::<usize>();
         let name = space.map_or_else(|| t!("全部空间").to_owned(), |s| s.name.clone());
-        let todos = self.space_todos().0.len();
         let open = self.tasks.todos_open;
         line.when(!all_spaces, |line| {
             line.child(

@@ -1,7 +1,7 @@
 //! The three layouts around other machines' rows, as the preset says: machine chips over
 //! one mixed list, a rail that picks one machine, or a folding section per machine. The
 //! column keeps its width in all three, so nothing right of it moves.
-use super::sidebar_machines::{machine_label, machine_letter, quiet};
+use super::sidebar_machines::{MachineRows, machine_label, machine_letter, quiet};
 use super::*;
 use crate::machines::Link;
 use crate::ui::theme::Flat as F;
@@ -182,9 +182,9 @@ impl Workbench {
         } = h;
         let toggle = key.clone();
         let key_for_mark = key.clone();
-        let shown = key
-            .strip_prefix("machine:")
-            .map_or(1., |host| self.sidebar.motion.source_shown(host));
+        let shown = machine
+            .as_ref()
+            .map_or(1., |(_, host)| self.sidebar.motion.source_shown(host));
         let heading = div()
             .id(gpui::SharedString::from(format!("section-{key}")))
             .opacity(shown)
@@ -323,14 +323,14 @@ impl Workbench {
         if !self.sidebar.showing(&key, online) {
             return out;
         }
-        let mut rows = self.session_rows_of(index, cx);
+        let directory = self.sidebar.preset().group == Grouping::Directory;
         let only = self.machine_space_of(index).map(|s| s.id);
-        if let Some(space) = &only {
-            rows.retain(|r| &r.space == space);
-        }
+        let mut rows = MachineRows::default();
+        self.add_machine_rows(index, only.as_deref(), directory, &mut rows, cx);
         let unlinked = self.remote_unlinked(index, only.as_deref(), cx);
         out.extend(self.space_tiles(Some(index), cx));
         if rows.is_empty()
+            && rows.closed_links.is_empty()
             && unlinked.is_empty()
             && let Some(id) = &only
         {
@@ -339,29 +339,18 @@ impl Workbench {
                     .into_any_element(),
             );
         }
-        let mut pinned: Vec<_> = rows.iter().filter(|r| r.pin.is_some()).collect();
-        if !pinned.is_empty() {
+        if !rows.pinned.is_empty() {
             let part = format!("{key}:pinned");
-            pinned.sort_by_key(|r| r.pin);
-            out.push(self.flat_fold(&part, t!("置顶"), pinned.len(), true, cx));
+            out.push(self.flat_fold(&part, t!("置顶"), rows.pinned.len(), true, cx));
             let open = self.sidebar.open(&part, true);
-            for r in pinned.into_iter().filter(|r| open || r.shown) {
+            for r in rows.pinned.iter().filter(|r| open || r.shown) {
                 out.push(self.machine_row(r, self.machine_detail(r), cx));
             }
         }
-        let directory = self.sidebar.preset().group == Grouping::Directory;
         if directory {
-            rows.retain(|r| r.pin.is_none());
-            rows.reverse();
-            rows.sort_by_key(|r| {
-                (
-                    super::sidebar::sidebar_rank(r.l.1, r.l.2),
-                    std::cmp::Reverse(r.when),
-                )
-            });
             self.directory_rows(
                 &format!("{key}:"),
-                rows.iter().map(|r| (r, r.l.0.cwd.as_str(), r.bucket)),
+                rows.open.iter().map(|r| (r, r.l.0.cwd.as_str(), r.bucket)),
                 |out, r, folder| {
                     let detail = self.machine_detail(r).map(|d| match folder {
                         Some(name) => d.prefix(name),
@@ -372,6 +361,9 @@ impl Workbench {
                 &mut out,
                 cx,
             );
+            for (host, closed) in rows.closed_links {
+                out.push(self.closed_sessions_button(Some(host), closed, cx));
+            }
         } else {
             self.recent_rows(Some(&host), Vec::new(), &rows, None, None, &mut out, cx);
         }
@@ -603,6 +595,7 @@ impl Workbench {
     pub(super) fn flat_column(
         &self,
         list: gpui::Stateful<gpui::Div>,
+        todo_count: Option<usize>,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let column = div()
@@ -616,7 +609,7 @@ impl Workbench {
             .child(list)
             .children(self.quiet_lines(cx))
             .child(self.flat_keys(cx))
-            .child(self.flat_foot(cx));
+            .child(self.flat_foot(todo_count, cx));
         // The rail lies over the left of the column rather than beside it: in a row, taffy
         // measures the whole list's content to size it (117 M instructions a redraw).
         let body = match (self.machine_layout() == Machines::Rail).then(|| self.machine_rail(cx)) {
