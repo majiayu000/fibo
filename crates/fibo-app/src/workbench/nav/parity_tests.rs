@@ -340,27 +340,36 @@ fn audit_parity_embedded_activity_restores_quiet_machine(cx: &mut TestAppContext
     let local = bench(cx, "here", Workspace::default());
     let far = bench(cx, "same-instance", audit_active());
     local.update_in(cx, |w, window, cx| {
-        let route = alias("far");
+        let target = format!("workbench-{}.invalid", crate::workbench::id());
+        let route = alias(&target);
         route.view.lock().unwrap().spec.quiet = true;
         w.machines.push(route);
-        w.hosts.views.push(("far".into(), far.clone()));
+        let other = alias("other");
+        other.view.lock().unwrap().spec.quiet = true;
+        w.machines.push(other);
+        w.hosts.views.push((target.clone(), far.clone()));
         w.subscribe_host(&far, window, cx);
-        w.draw_host("far".into(), cx);
+        w.draw_host(target, cx);
         w.refresh_remote_waiting();
         assert!(w.machine_quiet(0));
     });
-    far.update(cx, |w, cx| {
+    let pane = far.update(cx, |w, cx| {
         w.hosts.embedded = true;
         let p = cx.new(|cx| Pane::new(w.store.socket(), "t0", false, cx));
         Workbench::adopt_pane(&p, cx);
         w.layout.panes.insert("t0".into(), p.clone());
-        p.update(cx, |_, cx| cx.emit(crate::terminal::pane::PaneEvent::Typed));
+        p.update(cx, |_, cx| cx.emit(crate::terminal::pane::PaneEvent::Focused));
+        p
     });
+    cx.run_until_parked();
+    local.update(cx, |w, _| assert!(w.machine_quiet(0)));
+    pane.update(cx, |_, cx| cx.emit(crate::terminal::pane::PaneEvent::Typed));
     cx.run_until_parked();
     local.update(cx, |w, _| {
         assert!(
             !w.machine_quiet(0),
             "typed event in embedded pane left its machine quiet"
         );
+        assert!(w.machine_quiet(1), "other alias changed with the source");
     });
 }

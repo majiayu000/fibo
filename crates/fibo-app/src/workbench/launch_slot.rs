@@ -466,6 +466,9 @@ impl Workbench {
                     {
                         let run = origin.as_ref().and_then(|_| w.agent_run(&terminal));
                         this.apply_host_workspace(instance.as_deref(), w, cx);
+                        if new_work && this.hosts.embedded {
+                            cx.emit(super::hosts::HostEvent::WorkBegan);
+                        }
                         if direct {
                             let opening = this.layout.opening.take().filter(|o| {
                                 o.terminal == terminal && o.pane.read(cx).terminal_id() == terminal

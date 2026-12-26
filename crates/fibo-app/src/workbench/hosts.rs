@@ -61,6 +61,7 @@ pub(super) enum HostEvent {
     /// 「← 本机」.
     Home,
     Receipt(requests::Receipt),
+    WorkBegan,
     CancelPendingNotice,
     /// Its sidebar toggle or ⌘\: the window's own sidebar folds or comes back.
     ToggleSidebar,
@@ -78,10 +79,7 @@ impl gpui::EventEmitter<HostEvent> for Workbench {}
 impl Workbench {
     /// The machine's workbench drawn in this one's place, if one is picked.
     pub(super) fn hosted_view(&self) -> Option<Entity<Workbench>> {
-        let host = self.hosts.showing.as_ref()?;
-        (self.hosts.views.iter())
-            .find(|(h, _)| h == host)
-            .map(|(_, v)| v.clone())
+        self.machine_view_by_host(self.hosts.showing.as_deref()?)
     }
     pub(super) fn shows_host(&self, host: Option<&str>) -> bool {
         self.hosts.showing.as_deref() == host
@@ -115,8 +113,9 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        cx.subscribe_in(view, window, |this, _, event, window, cx| match event {
+        cx.subscribe_in(view, window, |this, view, event, window, cx| match event {
             HostEvent::Receipt(receipt) => this.remote_receipt(receipt, cx),
+            HostEvent::WorkBegan => this.work_began_on_view(view, cx),
             HostEvent::Home => this.show_home(window, cx),
             HostEvent::CancelPendingNotice => this.cancel_pending_notice(cx),
             HostEvent::ToggleSidebar => this.toggle_sidebar(cx),
@@ -697,9 +696,7 @@ impl Workbench {
         );
     }
     pub fn visual_host_view(&self, host: &str) -> Option<Entity<Workbench>> {
-        (self.hosts.views.iter())
-            .find(|(h, _)| h == host)
-            .map(|(_, v)| v.clone())
+        self.machine_view_by_host(host)
     }
     /// Embedded: whether it is the one drawn, the panes it holds, and the terminals its
     /// machine has.

@@ -136,6 +136,17 @@ impl Workbench {
         }
         cx.notify();
     }
+    /// The user may already have switched hosts when the event is delivered.
+    pub(in crate::workbench) fn work_began_on_view(
+        &mut self,
+        source: &Entity<Workbench>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((host, _)) = self.hosts.views.iter().find(|(_, view)| view == source) else {
+            return;
+        };
+        self.work_began_on_machine(&host.clone(), cx);
+    }
     /// You began work there, so it is back: an answer you gave it can lead to a question
     /// you would not hear of otherwise. One press too many costs less, as for a space.
     pub(in crate::workbench) fn work_began_on_machine(
@@ -143,8 +154,10 @@ impl Workbench {
         host: &str,
         cx: &mut Context<Self>,
     ) {
-        let index = (0..self.machines.len())
-            .find(|i| self.machine_quiet(*i) && self.machine_host(*i).as_deref() == Some(host));
+        let index = self.machines.iter().position(|remote| {
+            let view = crate::sync::lock(&remote.view);
+            view.spec.quiet && view.spec.host == host
+        });
         if let Some(index) = index {
             self.set_machine_quiet(index, false, cx);
         }

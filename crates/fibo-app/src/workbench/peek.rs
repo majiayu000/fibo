@@ -160,11 +160,8 @@ impl Workbench {
                 .detach();
             // Typing in the peek is typing: it brings a space put aside back too.
             cx.subscribe(&pane, |this, pane, event, cx| {
-                if matches!(event, crate::terminal::pane::PaneEvent::Typed)
-                    && !this.workspace.quiet_spaces.is_empty()
-                {
-                    let terminal = pane.read(cx).terminal_id().to_owned();
-                    this.work_began_on_terminal(&terminal, cx);
+                if matches!(event, crate::terminal::pane::PaneEvent::Typed) {
+                    this.typed_in_pane(&pane, cx);
                 }
             })
             .detach();

@@ -464,12 +464,7 @@ impl Workbench {
                     cx.notify();
                 }
             }
-            crate::terminal::pane::PaneEvent::Typed => {
-                if !this.workspace.quiet_spaces.is_empty() {
-                    let terminal = pane.read(cx).terminal_id().to_owned();
-                    this.work_began_on_terminal(&terminal, cx);
-                }
-            }
+            crate::terminal::pane::PaneEvent::Typed => this.typed_in_pane(&pane, cx),
             crate::terminal::pane::PaneEvent::Run { command, cwd } => {
                 this.layout.pending_command = Some((command.clone(), cwd.clone()));
                 this.launch(false, None, cx);

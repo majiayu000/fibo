@@ -2,7 +2,7 @@
 //! or stopped, and none of it asks for you: it counts nowhere, ⌘J skips it, and it leaves
 //! the chips, the lists and the board for a gray line. The host keeps the state
 //! (`Workspace::quiet_spaces`) and core decides what it means; this is how it looks. Looking
-//! at or typing in its sessions never ends it: only 接着管 does.
+//! at a session leaves it quiet. Typing there brings it back.
 use super::quiet::{LineFacts, LineKind, quiet_ring, quiet_words};
 use super::*;
 use crate::workbench::palette::Hit;
@@ -150,11 +150,27 @@ impl Workbench {
         self.workspace.quiet_spaces.remove(id);
         self.facts.forget();
     }
+    pub(in crate::workbench) fn typed_in_pane(
+        &mut self,
+        pane: &Entity<Pane>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.hosts.embedded || !self.workspace.quiet_spaces.is_empty() {
+            let terminal = pane.read(cx).terminal_id().to_owned();
+            self.work_began_on_terminal(&terminal, cx);
+        }
+    }
     pub(in crate::workbench) fn work_began_on_terminal(
         &mut self,
         terminal: &str,
         cx: &mut Context<Self>,
     ) {
+        if self.hosts.embedded {
+            cx.emit(crate::workbench::hosts::HostEvent::WorkBegan);
+        }
+        if self.workspace.quiet_spaces.is_empty() {
+            return;
+        }
         let Some(space) = self.workspace.terminal_home(terminal).map(str::to_owned) else {
             return;
         };
