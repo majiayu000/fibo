@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted (same-window ordering superseded by 2026-12-26-claude-quota-order)
 date: 2026-11-27
 decision-makers: majiayu000
 ---
@@ -43,3 +43,7 @@ decision-makers: majiayu000
 
 - 重开条件：多个账号同时用成了常态，或者同周期往下修正成了常见现象。
 - 来源提交：`5f9c0cf8`（11-07）、`beedd4da`（11-16，被本决定取代来源和调度部分）。
+
+## 2026-12-26 修订
+
+同周期取最大值和不加写锁两项由[按 Claude Code 本地请求时间合并窗口](2026-12-26-claude-quota-order.md)取代。状态栏被动采集、可选 /usage 和不读凭据的约束保留。
