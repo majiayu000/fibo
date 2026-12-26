@@ -206,6 +206,16 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         task_to_start: Option<String>,
     },
+    /// Opens a plain shell in a new tab or split. The host resolves the current
+    /// directory and places the terminal atomically. Following a successful workspace
+    /// receipt, the same stream carries Attached, the screen snapshot and READY.
+    OpenTerminal {
+        launch: Box<Request>,
+        cwd_source: Option<String>,
+        place: Box<Edit>,
+        /// The new tab ID or the observed tab containing the split target.
+        tab: String,
+    },
     /// A named phone open. With no launch, returns its receipt or the workspace from
     /// which to plan a first launch. The host rechecks the same receipt at the write.
     RemoteOpen {
