@@ -91,7 +91,7 @@ impl PendingDrop {
 }
 
 impl Workbench {
-    pub(super) fn submit_drop(
+    pub(in crate::workbench) fn submit_drop(
         &mut self,
         session: &SessionTarget,
         from: Column,

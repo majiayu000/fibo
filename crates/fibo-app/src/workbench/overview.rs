@@ -77,7 +77,7 @@ pub(super) struct OverviewState {
     pub(super) spots: super::board_drawer::BoardSpots,
     pub(super) toast: Option<super::board_drawer::Toast>,
     pub(super) toast_seq: u64,
-    pub(super) card_menu: Option<ShownSession>,
+    pub(super) card_menu: Option<std::rc::Rc<sessions::CardMenu>>,
     /// Opened by coming back after a while, not by the user: titled 「欢迎回来」.
     pub(super) welcome: bool,
     /// Holds keyboard focus while the overview shows, so Esc returns to the panes.

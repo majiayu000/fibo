@@ -490,7 +490,16 @@ impl Workbench {
                     }
                 }
             }));
+        let (mut more, mut menu) = (None, None);
         if let Some(dragged) = self.drag_remote_card(&r, title.clone(), cx) {
+            if let Some(target) = dragged.session_target()
+                && target.menu_owner(self, cx).is_some()
+            {
+                let group = gpui::SharedString::from(format!("board-card-{id}"));
+                frame = frame.group(group.clone());
+                more = Some(self.board_more(&id, group, Some((target, r.column)), cx));
+                menu = self.board_menu(&id, Some(target), cx);
+            }
             frame = frame.on_drag(dragged, lift_card(cx.entity().downgrade()));
         }
         frame
@@ -511,7 +520,8 @@ impl Workbench {
                                 .text_color(T::color(T::muted())),
                         )
                         .child(when)
-                    }),
+                    })
+                    .when_some(more, |d, more| d.child(div().flex_1()).child(more)),
             )
             .child(super::card::title_with_pr(title, pr))
             .when_some(quote, |d, q| d.child(session_quote(r.column, q)))
@@ -524,6 +534,7 @@ impl Workbench {
                     .children(state)
                     .children(fix.flatten()),
             )
+            .children(menu)
     }
 
     /// Capture the remote card the user sees. The board's numerical slot may be

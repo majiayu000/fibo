@@ -52,6 +52,11 @@ impl Workbench {
         {
             self.restore_shown_focus(cx);
         }
+        if let Some(sessions::CardMenu::Remote(target, _)) = self.overview.card_menu.as_deref()
+            && target.menu_owner(self, cx).is_none()
+        {
+            self.overview.card_menu = None;
+        }
         if self
             .layout
             .folder_field

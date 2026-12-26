@@ -1,4 +1,5 @@
 //! One card on the board: a todo not yet started, or a session.
+use super::super::board_drawer::SessionTarget;
 use super::*;
 use fibo_core::pr_status::PrStatus;
 
@@ -216,6 +217,48 @@ impl Workbench {
                     )
             }))
     }
+    pub(super) fn board_more(
+        &self,
+        id: &str,
+        group: gpui::SharedString,
+        remote: Option<(&SessionTarget, Column)>,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let menu_id = id.to_owned();
+        let remote = remote.map(|(s, column)| (s.clone(), column));
+        button(gpui::SharedString::from(format!("more-{id}")), "⋯")
+            .h(px(AVATAR))
+            .px(px(T::S4))
+            .flex_shrink_0()
+            .text_color(T::color(T::muted()))
+            .invisible()
+            .group_hover(group, |s| s.visible())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_card_menu(&menu_id, remote.as_ref().map(|(s, c)| (s, *c)), cx);
+            }))
+    }
+
+    pub(super) fn board_menu(
+        &self,
+        id: &str,
+        remote: Option<&SessionTarget>,
+        cx: &Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let opened = self.card_menu_for(id, remote)?;
+        Some(
+            gpui::deferred(
+                self.session_actions(id, opened, cx)
+                    .absolute()
+                    .top(px(T::ROW + T::S6))
+                    .right(px(T::S8))
+                    .occlude(),
+            )
+            .priority(1)
+            .into_any_element(),
+        )
+    }
+
     pub(in crate::workbench) fn board_card(
         &self,
         session: &AgentSession,
@@ -225,7 +268,6 @@ impl Workbench {
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let enter = session.clone();
-        let menu_id = session.id.clone();
         // 要你处理's cards say what they wait on: the status, its age and the question.
         let state = status_of(&self.workspace, session);
         let asks_you = (column == Column::Needs).then_some(state);
@@ -333,21 +375,7 @@ impl Workbench {
                     )
                     .child(when)
                     .child(div().flex_1())
-                    .child(
-                        button(
-                            gpui::SharedString::from(format!("more-{}", session.id)),
-                            "⋯",
-                        )
-                        .h(px(AVATAR))
-                        .px(px(T::S4))
-                        .text_color(T::color(T::muted()))
-                        .invisible()
-                        .group_hover(hover_group.clone(), |s| s.visible())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.toggle_card_menu(&menu_id, cx);
-                        })),
-                    )
+                    .child(self.board_more(&session.id, hover_group, None, cx))
                     .child(
                         mesh(self.space_mesh(space_id), AVATAR)
                             .id(gpui::SharedString::from(format!("space-{}", session.id)))
@@ -397,24 +425,7 @@ impl Workbench {
             .when(column == Column::Running && animate, |d| {
                 d.children(self.sweep_probe(Status::Running.colors().0))
             })
-            .when_some(
-                self.overview
-                    .card_menu
-                    .as_ref()
-                    .filter(|s| s.id == session.id),
-                |d, shown| {
-                    d.child(
-                        gpui::deferred(
-                            self.session_actions(session, shown, cx)
-                                .absolute()
-                                .top(px(T::ROW + T::S6))
-                                .right(px(T::S8))
-                                .occlude(),
-                        )
-                        .priority(1),
-                    )
-                },
-            )
+            .children(self.board_menu(&session.id, None, cx))
             .when(self.overview.here.as_ref() == Some(&session.id), |d| {
                 d.child(self.here_card(session, false, cx))
             })

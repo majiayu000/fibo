@@ -394,7 +394,10 @@ impl Workbench {
                 .child(item("save-here-task", t!("存为待办")).on_click(cx.listener(
                     move |this, _, _, cx| {
                         fold(this);
-                        this.save_session_task(&save, cx)
+                        if let Err(reason) = this.save_session_task(&save, cx) {
+                            this.error = Some(reason.into());
+                            cx.notify();
+                        }
                     },
                 )));
             let sid = session.id.clone();
