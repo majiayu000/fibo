@@ -1,10 +1,12 @@
 ---
-status: accepted
+status: accepted (tap behavior superseded by 2026-12-26-send-suggestion)
 date: 2026-11-06
 decision-makers: majiayu000
 ---
 
 # 手机聊天页显示 Claude 的下一句建议，读屏拿，用两周再定去留
+
+2026-12-26 更新：[点建议直接发送](2026-12-26-send-suggestion.md) 替代下文的「点一下填进输入框」。建议来源与统计不变。
 
 ## 背景
 

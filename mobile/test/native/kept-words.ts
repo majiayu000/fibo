@@ -57,11 +57,12 @@ mock.module('../../src/remote/hub', () => ({
 }));
 
 type Node = { type?: unknown; props?: Record<string, unknown> };
-function find(node: unknown, type: unknown): Node | undefined {
-  if (Array.isArray(node)) return node.map((n) => find(n, type)).find(Boolean);
+function find(node: unknown, type: unknown, label = ''): Node | undefined {
+  if (Array.isArray(node)) return node.map((n) => find(n, type, label)).find(Boolean);
   if (!node || typeof node !== 'object') return undefined;
   const n = node as Node;
-  return n.type === type ? n : find(n.props?.children, type);
+  if (n.type === type && String(n.props?.accessibilityLabel ?? '').includes(label)) return n;
+  return find(n.props?.children, type, label);
 }
 
 const { Composer } = await import('../../src/ui/composer');
@@ -80,6 +81,31 @@ await Bun.sleep(0);
 arrive(true);
 await Bun.sleep(0);
 const spoken = { sent, kept: kept.at(-1), notices: notices.splice(0).length };
+
+// Press the actual suggestion twice before the first send settles, without pressing Send.
+const attempts: string[] = [];
+let uses = 0;
+let inBox = '';
+const next = Promise.withResolvers<boolean>();
+const suggestionChip = (text = '', pictures: { uri: string; base64: string }[] = []) => find(Composer({
+  agent: 'Claude', running: false, canStop: false, offline: false, onStop: () => undefined, voiceOwner: () => null,
+  suggestion: 'run tests', kept: { text, pictures },
+  onUseSuggestion: () => { uses++; },
+  onSend: (words) => { attempts.push(words); return next.promise; },
+  onKeep: (draft) => { inBox = draft.text; },
+}), 'Pressable', 'run tests')?.props;
+const chip = suggestionChip();
+const tap = chip?.onPress as () => Promise<void>;
+const sending = tap();
+tap();
+const beforeReply = inBox;
+next.resolve(false);
+await sending;
+const suggestion = {
+  attempts, uses, beforeReply, retry: inBox, label: chip?.accessibilityLabel,
+  withText: !!suggestionChip('unfinished'),
+  withImage: !!suggestionChip('', [{ uri: 'draft.jpg', base64: 'AA==' }]),
+};
 
 const { LEGACY } = await import('../../src/ui/agentPick');
 let choices: object | null = LEGACY;
@@ -141,4 +167,4 @@ choices = LEGACY;
 const old = { name: page().agent, pictures: page().canAttach, last: !!page().onResume, words: await send() };
 (page().onModel as () => void)();
 const flipped = getDraft().agent;
-console.log(JSON.stringify({ spoken, task, offered, agents: { reading, own, old, flipped }, models }));
+console.log(JSON.stringify({ spoken, suggestion, task, offered, agents: { reading, own, old, flipped }, models }));

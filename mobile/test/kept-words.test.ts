@@ -3,10 +3,14 @@ import { execFileSync } from 'node:child_process';
 
 test('words are kept through a send and a failed task, and a new task starts only what its computer has', () => {
   const output = execFileSync(process.execPath, [new URL('./native/kept-words.ts', import.meta.url).pathname], {
-    cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8', timeout: 5000,
+    cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8', timeout: 5000, env: { ...process.env, FIBO_PHONE_LANG: 'zh' },
   });
   expect(JSON.parse(output)).toEqual({
     spoken: { sent: ['first'], kept: 'second', notices: 1 },
+    suggestion: {
+      attempts: ['run tests'], uses: 1, beforeReply: '', retry: 'run tests', label: '发送建议：run tests',
+      withText: false, withImage: false,
+    },
     // The box the person moved on to is not written over.
     task: { handled: true, prompt: 'something else', failed: ['write the report'], told: true },
     offered: ['write the report'],

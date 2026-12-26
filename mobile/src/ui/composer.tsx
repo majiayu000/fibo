@@ -76,7 +76,7 @@ export function Composer({
   controls?: AgentControls | null;
   canStop: boolean;
   offline: boolean;
-  /** What the Agent offers as the next prompt: a tap puts it in the box, sending is still yours. */
+  /** Tapping the suggested prompt sends it while the box is empty. */
   suggestion?: string | null;
   onSend: (text: string, pictures: Picture[], how?: How) => Promise<boolean>;
   /** It works and this computer and CLI can queue: a message sent then waits in the Agent's queue. */
@@ -153,8 +153,9 @@ export function Composer({
   const stopNow = () => {
     if (stopCounts(sentAt.current, Date.now())) onStop();
   };
-  async function go(text: string, with_: Picture[] = []) {
-    if ((!text.trim() && !with_.length && !sendsEmpty) || sending.current) return;
+  async function go(suggested?: string) {
+    const text = suggested ?? draft;
+    if ((!text.trim() && !pictures.length && !sendsEmpty) || sending.current) return;
     if (replyTo && replyTo !== question) {
       onError?.(tr('问题已变化，原答案已保留。请核对并编辑后再发送。'));
       return;
@@ -166,7 +167,8 @@ export function Composer({
     clearTimeout(sentTimer.current);
     sentTimer.current = setTimeout(() => setJustSent(false), STOP_AFTER_SEND_MS);
     try {
-      await sendDraft(update, { text, pictures: with_, replyTo: question }, () => onSend(text.trim(), with_, how));
+      if (suggested) onUseSuggestion?.();
+      await sendDraft(update, { text, pictures, replyTo: question }, () => onSend(text.trim(), pictures, how));
     } catch (error) {
       onError?.((error as Error).message);
     } finally {
@@ -242,19 +244,15 @@ export function Composer({
           <Text style={{ color: t.text, fontSize: 13 }}>{tr('取回保留的草稿（{n}）', { n: saved.length })}</Text>
         </Pressable>
       )}
-      {!!suggestion && !draft && (
+      {!!suggestion && !draft && !pictures.length && !picking && !justSent && (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={tr('填入建议：{s}', { s: suggestion })}
-          onPress={() => {
-            setDraft(suggestion);
-            onUseSuggestion?.();
-            input.current?.focus();
-          }}
+          accessibilityLabel={tr('发送建议：{s}', { s: suggestion })}
+          onPress={() => go(suggestion)}
           style={({ pressed }) => [s.suggestion, { backgroundColor: t.well }, pressed && { opacity: 0.6 }]}
         >
-          <Text style={{ color: t.dim, fontSize: 12 }}>{tr('建议')}</Text>
-          <Text numberOfLines={2} style={{ color: t.text, fontSize: 14, lineHeight: 19, flexShrink: 1 }}>
+          <Text style={{ color: t.act, fontSize: 12 }}>{tr('发送建议')}</Text>
+          <Text style={{ color: t.text, fontSize: 14, lineHeight: 19, flexShrink: 1 }}>
             {suggestion}
           </Text>
         </Pressable>
@@ -350,7 +348,7 @@ export function Composer({
           accessibilityRole="button"
           accessibilityLabel={stop ? tr('停下') : question ? tr('提交答案') : tr('发送')}
           disabled={disabled}
-          onPress={() => (stop ? stopNow() : go(draft, pictures))}
+          onPress={() => (stop ? stopNow() : go())}
           style={({ pressed }) => [
             s.send,
             { backgroundColor: t.act, opacity: disabled ? 0.35 : pressed ? 0.7 : 1 },
