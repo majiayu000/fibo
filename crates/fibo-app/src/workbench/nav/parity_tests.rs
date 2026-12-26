@@ -311,6 +311,8 @@ fn audit_parity_board_card_keeps_original_return_host(cx: &mut TestAppContext) {
     let dest = bench(cx, "same-instance", ws);
     dest.update(cx, |w, _| {
         w.hosts.embedded = true;
+        w.overview.show_closed = true;
+        w.hosts.go = Some("t2".into());
         w.store.begin_busy(None);
     });
     local.update_in(cx, |w, window, cx| {
@@ -320,18 +322,64 @@ fn audit_parity_board_card_keeps_original_return_host(cx: &mut TestAppContext) {
         w.machines.push(previous);
         w.machines.push(alias("dest"));
         w.hosts.views = vec![("previous".into(), prior), ("dest".into(), dest.clone())];
+        w.subscribe_host(&dest, window, cx);
         w.draw_host("previous".into(), cx);
         w.show_overview(cx);
+        w.overview.changed_only = true;
         assert!(w.board_in_front());
         assert_eq!(w.hosts.behind_board.as_deref(), Some("previous"));
         assert!(w.open_remote_board_session(1, "history", window, cx));
         assert_eq!(dest.read(cx).overview.drawer.as_deref(), Some("history"));
+        assert!(!dest.read(cx).overview.show_closed);
+        assert!(dest.read(cx).hosts.go.is_none());
         assert_eq!(
             w.hosts.behind_board.as_deref(),
             Some("previous"),
             "board lost the opening route"
         );
     });
+    dest.update(cx, |w, cx| assert!(w.dismiss_drawer(cx)));
+    local.update(cx, |w, cx| {
+        assert!(w.board_in_front() && w.overview.changed_only);
+        assert!(!dest.read(cx).nav.overview());
+        assert!(dest.read(cx).overview.drawer.is_none());
+        w.leave_overview(cx);
+        assert_eq!(w.hosts.showing.as_deref(), Some("previous"));
+        assert!(w.shown_workbench(cx).nav.pending_focus);
+    });
+}
+
+#[gpui::test]
+fn a_board_drawer_returns_to_the_local_board_but_a_direct_jump_stays_on_its_host(
+    cx: &mut TestAppContext,
+) {
+    let cx = cx.add_empty_window();
+    let local = bench(cx, "here", Workspace::default());
+    let dest = bench(cx, "same-instance", crate::workbench::tests::fixture());
+    dest.update(cx, |w, _| {
+        w.hosts.embedded = true;
+        w.store.begin_busy(None);
+    });
+    local.update_in(cx, |w, window, cx| {
+        w.store.begin_busy(None);
+        w.machines.push(alias("dest"));
+        w.hosts.views.push(("dest".into(), dest.clone()));
+        w.subscribe_host(&dest, window, cx);
+        w.show_overview(cx);
+        assert!(w.open_remote_board_session(0, "history", window, cx));
+        w.close_key(cx);
+    });
+    local.update_in(cx, |w, window, cx| {
+        assert!(w.board_in_front());
+        w.leave_overview(cx);
+        assert!(w.hosts.showing.is_none() && !w.nav.overview());
+        assert!(w.open_remote_board_session(0, "history", window, cx));
+    });
+    dest.update(cx, |w, cx| {
+        assert!(w.dismiss_drawer(cx));
+        assert!(w.nav.overview());
+    });
+    local.update(cx, |w, _| assert_eq!(w.hosts.showing.as_deref(), Some("dest")));
 }
 
 #[gpui::test]

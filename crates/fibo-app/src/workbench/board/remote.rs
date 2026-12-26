@@ -525,36 +525,6 @@ impl Workbench {
                     .children(fix.flatten()),
             )
     }
-    /// An ended card opens its transcript on its machine's board, just as a local
-    /// card opens the drawer. Only the drawer's explicit continue action resumes it.
-    pub(in crate::workbench) fn open_remote_board_session(
-        &mut self,
-        index: usize,
-        id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let (Some(host), Some(view)) = (self.machine_host(index), self.machine_view(index)) else {
-            return false;
-        };
-        let showed = view.update(cx, |w, cx| {
-            if !w.workspace.agent_sessions.iter().any(|s| s.id == id) {
-                return false;
-            }
-            w.overview.agent = None;
-            w.overview.filter_space = None;
-            w.overview.changed_only = false;
-            w.show_overview(cx);
-            w.overview.drawer = Some(id.to_owned());
-            cx.notify();
-            true
-        });
-        if showed {
-            self.close_peek(cx);
-            self.show_host(host, None, window, cx);
-        }
-        showed
-    }
 
     /// Capture the remote card the user sees. The board's numerical slot may be
     /// reused while this is being dragged, so it never identifies a write.

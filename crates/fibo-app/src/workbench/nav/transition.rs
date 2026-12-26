@@ -231,6 +231,7 @@ impl Workbench {
         self.nav.overview = next.surface != Surface::Tab;
         if !self.nav.overview() {
             self.hosts.behind_board = None;
+            self.nav.drawer_over_board = false;
             if self.hosts.embedded {
                 self.overview.show_closed = false;
             }

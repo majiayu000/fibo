@@ -16,6 +16,48 @@ impl Workbench {
         Some((owner, session, cwd))
     }
 
+    /// An ended card opens its transcript on its machine's board, just as a local
+    /// card opens the drawer. Only the drawer's explicit continue action resumes it.
+    pub(in crate::workbench) fn open_remote_board_session(
+        &mut self,
+        index: usize,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (Some(host), Some(view)) = (self.machine_host(index), self.machine_view(index)) else {
+            return false;
+        };
+        let over_board = self.board_in_front();
+        let showed = view.update(cx, |w, cx| {
+            if !w.workspace.agent_sessions.iter().any(|s| s.id == id) {
+                return false;
+            }
+            w.overview.agent = None;
+            w.overview.filter_space = None;
+            w.overview.changed_only = false;
+            w.overview.show_closed = false;
+            w.overview.show_hidden = false;
+            w.overview.card_menu = None;
+            w.show_overview(cx);
+            w.nav.drawer_over_board = over_board;
+            w.overview.drawer = Some(id.to_owned());
+            w.hosts.go = None;
+            true
+        });
+        if showed {
+            self.close_peek(cx);
+            if over_board {
+                self.cancel_pending_notice(cx);
+                self.draw_over_board(host, cx);
+                cx.notify();
+            } else {
+                self.show_host(host, None, window, cx);
+            }
+        }
+        showed
+    }
+
     /// 额度恢复后接着做 and 交给另一家. Absent while the machine is away, like its pull
     /// request, and with a host too old to list either.
     pub(super) fn remote_limit_rows(

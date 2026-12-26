@@ -13,6 +13,8 @@ pub(super) struct Nav {
     pub(super) pending_focus: bool,
     pub(super) zoomed: Option<String>,
     overview: bool,
+    /// An embedded drawer opened from the window's board, rather than a direct jump.
+    pub(super) drawer_over_board: bool,
     pub(super) task_detail: Option<String>,
     /// Where ⌘J or a notification jumped from, for 回到刚才.
     pub(super) trail: Trail,

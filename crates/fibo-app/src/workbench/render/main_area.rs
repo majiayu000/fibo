@@ -191,7 +191,7 @@ impl Workbench {
                         // to the overview.
                         if this.tasks.picking.take().is_some()
                             || this.overview.card_menu.take().is_some()
-                            || this.overview.drawer.take().is_some()
+                            || this.dismiss_drawer(cx)
                             || this.nav.task_detail.take().is_some()
                         {
                         } else if !this.overview.cleanup.is_empty() {
