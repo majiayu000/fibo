@@ -1,4 +1,5 @@
 cfg	crates/fibo-app/src/desktop.rs	2
+cfg	crates/fibo-host/src/relay/regressions.rs	1
 cfg	crates/fibo-host/src/remote.rs	1
 cfg	crates/fibo-relay/src/main.rs	2
 dep libc	crates/fibo-app/Cargo.toml	1
