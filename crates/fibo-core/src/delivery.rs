@@ -437,6 +437,57 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_agent_receipt_stays_unknown_and_never_follows_a_replacement() {
+        for prepared in [false, true] {
+            let root = std::env::temp_dir().join(format!("fb-pin-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&root).unwrap();
+            let socket = root.join("s");
+            let listener = local::Listener::bind(&socket).unwrap();
+            let server = std::thread::spawn(move || {
+                for instance in ["chosen", "replacement"] {
+                    let mut stream = listener.accept().unwrap();
+                    receive::<Request>(&mut stream).unwrap();
+                    let hello = Reply::Hello {
+                        major: MAJOR,
+                        instance: instance.into(),
+                        build: Default::default(),
+                    };
+                    send(&mut stream, CONTROL, &hello).unwrap();
+                    if instance == "replacement" {
+                        assert!(receive::<Request>(&mut stream).is_err());
+                        return;
+                    }
+                    if prepared {
+                        assert!(matches!(
+                            receive(&mut stream),
+                            Ok(Request::TerminalCwd { .. })
+                        ));
+                        send(&mut stream, CONTROL, &Reply::Cwd("/there".into())).unwrap();
+                    }
+                    // The original host applied the edit, but lost the receipt.
+                    assert!(matches!(receive(&mut stream), Ok(Request::Edit { .. })));
+                }
+            });
+            let link = LaunchLink::pinned(&socket, "chosen".into());
+            if prepared {
+                let cwd = Request::TerminalCwd { id: "pane".into() };
+                assert!(matches!(
+                    link.deliver(&cwd, Duration::ZERO, |_| &cwd),
+                    Settled::Confirmed(_)
+                ));
+            }
+            let place = named();
+            let result = link.deliver(&place, PATIENCE, |_| &place);
+            server.join().unwrap();
+            std::fs::remove_dir_all(root).unwrap();
+            assert!(
+                matches!(&result, Settled::Unknown { sent: true, error } if error.kind() == io::ErrorKind::Interrupted),
+                "{result:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_received_request_stays_unknown_after_the_host_disappears() {
         let root = std::env::temp_dir().join(format!("kl-dl-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();

@@ -661,6 +661,11 @@ impl Workbench {
                                 Some(t!("后台没有回话，Agent 可能没启动；再点一次试试").into())
                         }
                     }
+                    Err(error)
+                        if remote.is_some() && error.kind() == std::io::ErrorKind::Interrupted =>
+                    {
+                        this.error = Some(t!("不确定是否成功：等回复时断开了（{error}）", error));
+                    }
                     Err(e) => this.error = Some(t!("没能启动：{e}", e)),
                 }
                 if this.layout.opening.take().is_some() {

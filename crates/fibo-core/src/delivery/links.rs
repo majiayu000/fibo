@@ -174,10 +174,25 @@ impl LaunchLink {
             &self.links.socket,
             request,
             patience,
-            envelope,
+            |id| {
+                attempted = true;
+                envelope(id)
+            },
             Some(&self.links),
             self.owner.as_deref(),
         );
+        // A replacement's Hello says nothing about a previous send to the
+        // chosen host. It cannot confirm or reject the missing receipt.
+        if attempted
+            && self.owner.is_some()
+            && let Settled::Refused(why) = &result
+            && super::refused_before_sending(why)
+        {
+            return Settled::Unknown {
+                sent: true,
+                error: std::io::Error::new(std::io::ErrorKind::Interrupted, why.clone()),
+            };
+        }
         if attempted && let Settled::Unknown { sent, .. } = &mut result {
             *sent = true;
         }
