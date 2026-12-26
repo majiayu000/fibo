@@ -284,7 +284,7 @@ impl SettingsView {
         self.cards(vec![
             (t!("连接"), link),
             (t!("远程设备"), devices),
-            (t!("其他电脑"), machines),
+            (t!("其他电脑（本机）"), machines),
         ])
     }
     /// 其他电脑: each saved machine with 移除, then a field to add one. Looked at only
@@ -388,7 +388,11 @@ impl SettingsView {
             self.row(
                 false,
                 t!("经中继配对的电脑"),
-                t!("在那台上运行 fibo remote pair --computer，再在这台上 join：只是这台能看那台。要那台也看这台，在它那一行点「也配反方向」。join 时会顺便试 ssh，连得上就两条路自动选快的"),
+                if self.machine_owner(cx).is_some() {
+                    t!("在那台上运行 fibo remote pair --computer，再在这台上 join：只是这台能看那台。要那台也看这台，在它那一行点「也配反方向」。join 时会顺便试 ssh，连得上就两条路自动选快的")
+                } else {
+                    t!("请在本机窗口的「设置 › 手机与远程」里配反方向。")
+                },
                 div(),
             )
             .into_any_element(),

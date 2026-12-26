@@ -748,12 +748,8 @@ impl Workbench {
             || previous.terminal_reports != status.terminal_reports
             || trust_asked(previous) != trust_asked(&status);
         self.follow_plugins(status.plugins_revision, cx);
-        if remote_changed && let Some(view) = &self.settings {
-            let remote = status.remote.clone();
-            view.update(cx, |v, cx| {
-                v.remote = remote;
-                cx.notify();
-            });
+        if remote_changed {
+            self.refresh_remote_settings(&status.remote, cx);
         }
         self.store.set_recognition(status, self.workspace.revision);
         if self.store.follow(revision, self.workspace.revision) {

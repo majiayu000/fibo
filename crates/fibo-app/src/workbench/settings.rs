@@ -426,6 +426,8 @@ pub(super) struct SettingsView {
     remote_error: Option<&'static str>,
     /// 其他电脑: `<config>/machines.json`, the new one's field and the last save's error.
     machines: Vec<crate::machines::Spec>,
+    /// The local window owns machines.json and its connections, even over a remote page.
+    machine_owner: Option<gpui::WeakEntity<Workbench>>,
     machine_field: Entity<Field>,
     machines_error: Option<String>,
     /// 「也配反方向」 for one machine: in flight, or what it came to.
@@ -519,6 +521,7 @@ impl SettingsView {
             relay_fields: None,
             remote_error: None,
             machines,
+            machine_owner: None,
             machine_field,
             machines_error,
             pair_back: None,

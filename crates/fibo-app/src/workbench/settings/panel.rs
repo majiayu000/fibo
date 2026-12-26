@@ -195,6 +195,12 @@ impl Render for SettingsView {
 }
 
 impl SettingsView {
+    pub(super) fn machine_owner(&self, cx: &gpui::App) -> Option<Entity<Workbench>> {
+        self.machine_owner
+            .as_ref()?
+            .upgrade()
+            .filter(|w| !w.read(cx).host.attached())
+    }
     fn step_settings_focus(&self, previous: bool, window: &mut Window, cx: &mut Context<Self>) {
         // GPUI orders the group with other window controls. Wrap inside the panel.
         if previous {
@@ -231,9 +237,17 @@ impl Workbench {
         let values = self.workspace.settings.clone();
         let runtime = self.store.socket().parent().map(Path::to_path_buf);
         let remote = self.store.recognition().remote.clone();
+        let machine_owner = if self.hosts.embedded {
+            // The outer workbench may still be handling the shortcut. Read it only
+            // when rendering the panel or dispatching a machine action.
+            window.root::<Self>().flatten().map(|w| w.downgrade())
+        } else {
+            (!self.host.attached()).then(|| cx.weak_entity())
+        };
         let workbench = cx.weak_entity();
         let view = cx.new(|cx| {
             let mut view = SettingsView::new(values, runtime, remote, cx);
+            view.machine_owner = machine_owner;
             view.host_log = self
                 .host
                 .local_runtime(self.store.socket())
@@ -256,23 +270,47 @@ impl Workbench {
             }
             view
         });
-        cx.subscribe(&view, |this, view, action, cx| match action {
-            SettingsAction::Close => this.close_settings(cx),
-            SettingsAction::HooksChanged => this.read_hooks(cx),
-            SettingsAction::PairBack(host) => this.pair_back(host.clone(), view.clone(), cx),
-            SettingsAction::ExportDiagnostics => this.export_diagnostics(cx),
+        let workbench = cx.weak_entity();
+        gpui::App::subscribe(cx, &view, move |view, action: &SettingsAction, cx| {
+            let owner = match action {
+                SettingsAction::PairBack(_) | SettingsAction::MachinesChanged => {
+                    view.read(cx).machine_owner(cx)
+                }
+                _ => workbench.upgrade(),
+            };
+            if let Some(owner) = owner {
+                owner.update(cx, |this, cx| this.settings_action(view, action, cx));
+            }
+        })
+        .detach();
+        let focus = view.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        self.settings = Some(view);
+        cx.notify();
+    }
+    fn settings_action(
+        &mut self,
+        view: Entity<SettingsView>,
+        action: &SettingsAction,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            SettingsAction::Close => self.close_settings(cx),
+            SettingsAction::HooksChanged => self.read_hooks(cx),
+            SettingsAction::PairBack(host) => self.pair_back(host.clone(), view, cx),
+            SettingsAction::ExportDiagnostics => self.export_diagnostics(cx),
             SettingsAction::VerboseLog(on) => {
-                crate::app_log::tell_own_host(this.host.local_runtime(this.store.socket()), *on);
+                crate::app_log::tell_own_host(self.host.local_runtime(self.store.socket()), *on);
             }
             SettingsAction::MachinesChanged => {
                 // The list as the file now has it; machines new to it are reached next frame.
-                this.reload_machines(cx);
+                self.reload_machines(cx);
                 cx.notify();
             }
-            SettingsAction::PluginsChanged => this.settings_plugins_changed(cx),
+            SettingsAction::PluginsChanged => self.settings_plugins_changed(cx),
             SettingsAction::PreviewComplete(effect) => {
-                if this.preview_complete(*effect, cx) {
-                    this.close_settings(cx);
+                if self.preview_complete(*effect, cx) {
+                    self.close_settings(cx);
                 } else {
                     view.update(cx, |v, cx| {
                         v.text_error = Some(t!("先打开一个终端窗格，再回来试播").into());
@@ -282,7 +320,7 @@ impl Workbench {
                 }
             }
             SettingsAction::Change(change) => {
-                let id = this.edit_named(Edit::SetSetting(*change), cx);
+                let id = self.edit_named(Edit::SetSetting(*change), cx);
                 view.update(cx, |v, cx| {
                     v.start_setting(id, *change);
                     cx.notify();
@@ -293,7 +331,7 @@ impl Workbench {
                 relay,
                 key,
                 also,
-            } => this.request(
+            } => self.request(
                 Request::RemoteConfigure {
                     enabled: *enabled,
                     relay: relay.clone(),
@@ -302,17 +340,31 @@ impl Workbench {
                 },
                 cx,
             ),
-        })
-        .detach();
-        let focus = view.read(cx).focus.clone();
-        window.focus(&focus, cx);
-        self.settings = Some(view);
-        cx.notify();
+        }
     }
     fn settings_plugins_changed(&mut self, cx: &mut Context<Self>) {
         self.plugins_read_again(cx);
         self.request(Request::ReloadPlugins, cx);
         cx.notify();
+    }
+    pub(in crate::workbench) fn refresh_remote_settings(
+        &self,
+        remote: &RemoteStatus,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(view) = &self.settings {
+            view.update(cx, |v, cx| {
+                v.remote.clone_from(remote);
+                cx.notify();
+            });
+        }
+        // Embedded panels read local pairings for 其他电脑, and their own relay for 连接.
+        for (_, workbench) in &self.hosts.views {
+            if let Some(panel) = &workbench.read(cx).settings {
+                let id = panel.entity_id();
+                gpui::App::notify(cx, id);
+            }
+        }
     }
     pub(in crate::workbench) fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.settings = None;
