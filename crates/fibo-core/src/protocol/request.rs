@@ -239,6 +239,14 @@ pub enum Request {
         axis: crate::layout::Axis,
         task: String,
     },
+    /// Starts a desktop view without input. Only an explicit ClaimInput on this
+    /// stream can make it the writer. Plain Attach watchers cannot claim.
+    WatchPane {
+        id: String,
+        clipboard: bool,
+    },
+    /// Valid only on an interactive pane's existing stream, for that terminal alone.
+    ClaimInput,
     Attach {
         id: String,
         takeover: bool,

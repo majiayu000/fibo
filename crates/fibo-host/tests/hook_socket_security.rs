@@ -136,6 +136,11 @@ fn hook_socket_refuses_non_hook_requests_and_enforces_terminal_tokens_across_tak
     for forbidden in [
         Request::Workspace,
         Request::Handoff,
+        Request::WatchPane {
+            id: "t1".into(),
+            clipboard: true,
+        },
+        Request::ClaimInput,
         Request::RemotePair {
             name: "evil".into(),
             role: "full".into(),

@@ -128,37 +128,24 @@ pub(super) fn serve_client_with_role(
         if matches!(request, Request::Handoff) {
             return hand_over(stream, &host);
         }
-        let (id, takeover, watch, clipboard) = match request {
-            Request::Attach {
-                id,
-                takeover,
-                watch,
-                clipboard,
-            } => (id, takeover, watch, clipboard),
-            request => {
+        let (id, takeover, mode) = match ViewMode::opening(&request) {
+            Some((id, takeover, mode)) => (id.clone(), takeover, mode),
+            None => {
                 let Some(id) = super::brief::respond(&host, &mut stream, request, split_workspace)?
                 else {
                     continue;
                 };
                 // A replay must not take control from another writer.
-                (id, false, false, true)
+                (id, false, ViewMode::Writer { clipboard: true })
             }
         };
         let host_state = launch_gate::ready(&host, Some(&id))?;
         if let Some(terminal) = host_state.terminals.get(&id).cloned() {
             drop(host_state);
-            if clipboard && !watch {
+            if matches!(mode, ViewMode::Writer { clipboard: true }) {
                 clipboard_asked(connection);
             }
-            return attach(
-                stream,
-                terminal,
-                connection,
-                takeover && !watch,
-                watch,
-                host,
-                id,
-            );
+            return attach(stream, terminal, connection, takeover, mode, host, id);
         }
         let reason = if host_state
             .workspace

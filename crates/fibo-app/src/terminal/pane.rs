@@ -387,12 +387,13 @@ impl Pane {
     /// Attaches again after the host dropped this pane's stream; the snapshot restores
     /// the screen, and input works again once the pane owns the terminal.
     fn recover(&mut self, cx: &mut Context<Self>) {
-        let (dropped, settled, ready) = {
+        let (dropped, settled, ready, claiming) = {
             let s = crate::sync::lock(&self.connection.state);
             (
                 s.dropped,
                 !s.dropped && (s.vt.is_some() || s.error.is_some() || s.ended),
                 offline::link_back(&s),
+                s.claim.is_some(),
             )
         };
         if dropped && self.opening.is_some() {
@@ -400,7 +401,7 @@ impl Pane {
             self.opening = None;
         }
         // A window in the background may not paint again after READY.
-        if ready && !self.peek && !self.held.is_empty() {
+        if ready && !self.peek && (claiming || !self.held.is_empty()) {
             self.size_and_send_held();
         }
         if settled {
@@ -419,6 +420,11 @@ impl Pane {
             let _ = this.update(cx, |pane, cx| {
                 pane.connection =
                     Connection::new(&pane.socket, &pane.terminal, false, pane.wake.clone());
+                if pane.connection.watch {
+                    // An earlier writer failed before READY. Do not carry its
+                    // queued keys into a later claim on this replacement view.
+                    pane.held.clear();
+                }
                 pane.reconnecting = false;
                 pane.bells_seen = 0;
                 pane.requested_cell = (0, 0);

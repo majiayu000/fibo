@@ -32,9 +32,18 @@ fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 pub(in crate::host) fn asked(connection: u64) {
-    held(&ASKED)
+    if !held(&ASKED)
         .get_or_insert_with(HashSet::new)
-        .insert(connection);
+        .insert(connection)
+    {
+        // A fresh claim on the same socket cannot renew a prior writer's
+        // clipboard window. Wait for actual input under this grant.
+        let mut watch = held(&WATCH);
+        if watch.as_ref().is_some_and(|w| w.connection == connection) {
+            *watch = None;
+        }
+        return;
+    }
     // Loads AppKit now rather than on the first key, which a copy may follow at once.
     thread::spawn(clipboard::change_count);
 }
