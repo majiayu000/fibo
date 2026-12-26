@@ -40,3 +40,28 @@ fn dir_of(host: &Host, id: &str) -> Option<String> {
         .chain(Some(terminal.cwd.clone()))
         .find(|d| !d.is_empty() && Path::new(d).is_dir())
 }
+
+pub(super) fn current(host: &Host, id: &str) -> io::Result<String> {
+    let terminal = host
+        .terminals
+        .get(id)
+        .ok_or_else(|| io::Error::other("terminal not found"))?;
+    let live = lock(terminal)?;
+    if live.exited {
+        return Err(io::Error::other("terminal has exited"));
+    }
+    // What the shell reports (OSC 7) is the truth for it; the process directory
+    // is the fallback for a shell without the integration.
+    if let Some(path) = live.vt.pwd(&hostname()).filter(|p| Path::new(p).is_dir()) {
+        return Ok(path);
+    }
+    let pid = host
+        .workspace
+        .terminals
+        .iter()
+        .find(|t| t.id == id)
+        .and_then(|t| t.pid)
+        .ok_or_else(|| io::Error::other("terminal PID missing"))?;
+    // Explicit split action only, querying this managed shell, never polling.
+    fibo_platform::inspect::cwd(pid).ok_or_else(io::Error::last_os_error)
+}

@@ -495,6 +495,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         | Request::RemoteOpen { .. }
         | Request::RemoteOpenWorktree { .. }
         | Request::PassOn(_)
+        | Request::OpenTerminal { .. }
         | Request::LaunchTaskSplit { .. }) => launch::dispatch(shared, request),
         request @ (Request::Chat { .. }
         | Request::ToolCalls { .. }
@@ -731,29 +732,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         )?)),
         Request::TerminalCwd { id } => {
             let host = lock(shared)?;
-            let terminal = host
-                .terminals
-                .get(&id)
-                .ok_or_else(|| io::Error::other("terminal not found"))?;
-            let live = lock(terminal)?;
-            if live.exited {
-                return Err(io::Error::other("terminal has exited"));
-            }
-            // What the shell reports (OSC 7) is the truth for it; the process directory
-            // is the fallback for a shell without the integration.
-            if let Some(path) = live.vt.pwd(&hostname()).filter(|p| Path::new(p).is_dir()) {
-                return Ok(Reply::Cwd(path));
-            }
-            let pid = host
-                .workspace
-                .terminals
-                .iter()
-                .find(|t| t.id == id)
-                .and_then(|t| t.pid)
-                .ok_or_else(|| io::Error::other("terminal PID missing"))?;
-            // Explicit split action only, querying this managed shell, never polling.
-            let path = fibo_platform::inspect::cwd(pid).ok_or_else(io::Error::last_os_error)?;
-            Ok(Reply::Cwd(path))
+            last_dir::current(&host, &id).map(Reply::Cwd)
         }
         Request::StopAgent { .. } => Err(io::Error::other(t!(
             "请更新 Fibo 后再停止 Agent，未发送停止信号"

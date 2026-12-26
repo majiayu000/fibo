@@ -1,4 +1,4 @@
-//! The phone opens tabs on an isolated daemon with a real PTY and SQLite store.
+//! Desktop and phone open tabs and splits on an isolated daemon with a real PTY and SQLite store.
 #[path = "remote_v2/common.rs"]
 mod common;
 
@@ -277,4 +277,121 @@ fn an_ordinary_task_split_and_the_phone_share_one_start() {
     assert!(pids.contains(&winner.pid.unwrap()));
     assert_eq!(replayed.tab_terminals("existing"), ["original", "winner"]);
     eprintln!("existing tab kept its original PTY and one task split; replay returned PID {:?}, second window and phone refused", winner.pid);
+}
+
+#[test]
+fn desktop_open_inherits_once_and_replays_only_the_same_placed_shell() {
+    use fibo_core::{
+        layout::{Axis, Layout},
+        model::Tab,
+        protocol::Reply,
+    };
+    use std::fs;
+
+    let h = Host::start_empty(|_| ());
+    let root = h.root.canonicalize().unwrap();
+    let project = root.join("project");
+    let nested = project.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    let edit = |edit| {
+        h.call(Request::Edit {
+            request: None,
+            edit,
+        })
+        .unwrap()
+    };
+    for (id, path) in [("s", &root), ("child", &project), ("deep", &nested)] {
+        edit(Edit::AddSpace(Space {
+            id: id.into(),
+            name: id.into(),
+            cwd: path.to_string_lossy().into_owned(),
+        }));
+    }
+    let open = |id: &str, tab: &str, split: Option<Axis>| {
+        let place = match split {
+            Some(axis) => Edit::SplitPane {
+                target: "source".into(),
+                terminal: id.into(),
+                axis,
+                before: false,
+                share: 5000,
+                forced: true,
+            },
+            None => Edit::CreateTab {
+                tab: Tab {
+                    id: tab.into(),
+                    space: "s".into(),
+                    default_task: None,
+                    title: String::new(),
+                    layout: Some(Layout::Leaf(id.into())),
+                },
+            },
+        };
+        let script = if id == "source" {
+            "cd project/nested && echo IN_NESTED; while [ ! -f ../../back ]; do sleep 0.05; done; cd ../.. && echo IN_ROOT; exec /bin/sleep 60"
+        } else {
+            r#"case "$PWD" in */project/nested) echo IN_CHILD ;; esac; exec /bin/sleep 60"#
+        };
+        Request::OpenTerminal {
+            launch: Box::new(Request::Launch {
+                id: id.into(),
+                space: "s".into(),
+                argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+                cwd: root.to_string_lossy().into_owned(),
+                cols: 80,
+                rows: 24,
+                scheme: Default::default(),
+                colors: None,
+                start: None,
+            }),
+            cwd_source: (id != "source").then(|| "source".into()),
+            place: Box::new(place),
+            tab: tab.into(),
+        }
+    };
+    h.call(open("source", "main", None)).unwrap();
+    h.wait_screen("source", "IN_NESTED");
+    let new_tab = open("new", "fresh", None);
+    let split = open("right", "main", Some(Axis::Right));
+    assert!(h.call(open("wrong", "missing", Some(Axis::Down))).is_err());
+    assert_eq!(h.workspace().terminals.len(), 1);
+    let Reply::WorkspaceDelta(base) = h
+        .call(Request::BriefAll(None, Box::new(Request::Workspace)))
+        .unwrap()
+    else {
+        panic!("missing baseline");
+    };
+    let Reply::WorkspaceDelta(delta) = h
+        .call(Request::BriefAll(
+            Some(base.stamp),
+            Box::new(new_tab.clone()),
+        ))
+        .unwrap()
+    else {
+        panic!("missing incremental receipt");
+    };
+    assert_eq!(delta.base.as_ref(), Some(&base.stamp));
+    h.call(split.clone()).unwrap();
+    let w = h.workspace();
+    assert_eq!(w.terminal_tab("new").unwrap().space, "deep");
+    assert_eq!(w.terminal_tab("right").unwrap().space, "s");
+    assert_eq!(w.tab_terminals("main"), ["source", "right"]);
+    assert!(!w.pending_tasks.contains_key("right"));
+    for id in ["new", "right"] {
+        let t = w.terminals.iter().find(|t| t.id == id).unwrap();
+        assert_eq!(std::path::Path::new(&t.cwd), nested);
+        h.wait_screen(id, "IN_CHILD");
+    }
+    fs::write(root.join("back"), "").unwrap();
+    h.wait_screen("source", "IN_ROOT");
+    h.call(new_tab).unwrap();
+    h.call(split.clone()).unwrap();
+    assert_eq!(h.workspace().terminals, w.terminals);
+    assert_eq!(h.workspace().tabs, w.tabs);
+    assert!(h.call(open("right", "main", Some(Axis::Down))).is_err());
+    edit(Edit::ClosePane {
+        terminal: "right".into(),
+    });
+    assert!(h.call(split).is_err(), "a closed pane must not reopen");
+    assert_eq!(h.workspace().tab_terminals("main"), ["source"]);
 }
