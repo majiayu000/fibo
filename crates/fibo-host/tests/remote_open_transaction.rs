@@ -364,7 +364,7 @@ fn desktop_open_inherits_once_and_replays_only_the_same_placed_shell() {
     // No second client request should be needed to attach after the edit.
     use fibo_core::protocol::{read_frame, receive_reply, send, send_client_hello, CONTROL, READY};
     let connect = || {
-        let mut stream = fibo_platform::local::Stream::connect(&h.socket()).unwrap();
+        let mut stream = fibo_platform::local::Stream::connect(h.socket()).unwrap();
         stream
             .set_read_timeout(Some(std::time::Duration::from_secs(5)))
             .unwrap();
