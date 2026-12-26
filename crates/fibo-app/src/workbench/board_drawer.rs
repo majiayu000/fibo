@@ -16,6 +16,9 @@ pub(super) use decision::{Decision, PendingDrop};
 #[cfg(test)]
 mod drag_tests;
 
+#[cfg(all(test, feature = "visual-test"))]
+mod intent_tests;
+
 /// The rendered card supplies the target and preconditions, even if the board changes
 /// before GPUI delivers the drop. `id` only identifies the drawing and its flight.
 #[derive(Clone)]
@@ -296,7 +299,7 @@ pub(super) struct Toast {
     pub(super) undo: Option<Rc<Decision>>,
     pub(super) refused: bool,
     /// Todos a 一起完成 button completes: the ones tied to a session just marked done.
-    pub(super) todos: Vec<String>,
+    offer: Option<Rc<todo_offer::Offer>>,
 }
 const TOAST_FOR: Duration = Duration::from_millis(4200);
 
@@ -314,14 +317,14 @@ impl Workbench {
         refused: bool,
         cx: &mut Context<Self>,
     ) {
-        self.put_toast(text, undo, refused, Vec::new(), TOAST_FOR, cx);
+        self.put_toast(text, undo, refused, None, TOAST_FOR, cx);
     }
     pub(super) fn put_toast(
         &mut self,
         text: String,
         undo: Option<Rc<Decision>>,
         refused: bool,
-        todos: Vec<String>,
+        offer: Option<todo_offer::Offer>,
         stay: Duration,
         cx: &mut Context<Self>,
     ) {
@@ -332,7 +335,7 @@ impl Workbench {
             text,
             undo,
             refused,
-            todos,
+            offer: offer.map(Rc::new),
         });
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -640,8 +643,7 @@ impl Workbench {
                         })),
                 )
             })
-            .when(!toast.todos.is_empty(), |d| {
-                let todos = toast.todos.clone();
+            .when_some(toast.offer.clone(), |d, offer| {
                 let undo = toast.undo.clone();
                 d.child(
                     button("toast-complete-todos", t!("一起完成"))
@@ -650,7 +652,7 @@ impl Workbench {
                         .text_color(T::color(T::primary()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.overview.toast = None;
-                            this.complete_offered_todos(undo.as_deref(), &todos, cx);
+                            this.complete_offered_todos(undo.as_deref(), &offer, cx);
                         })),
                 )
             })

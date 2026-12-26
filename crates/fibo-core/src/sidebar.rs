@@ -184,7 +184,7 @@ pub fn builtin() -> Vec<Preset> {
         recent("recent", crate::tk!("会话优先"), Machines::Mixed),
         recent("machine-rail", crate::tk!("机器栏"), Machines::Rail),
         recent("machine-fold", crate::tk!("按机器"), Machines::Sections),
-        // Every folder's sessions stay reachable here: no rows hand off to 鸟瞰.
+        // The first 100 rows stay here. 鸟瞰 shows the rest in the same scope.
         Preset {
             limit: 100,
             ..p(

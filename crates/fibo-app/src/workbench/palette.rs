@@ -33,6 +33,7 @@ pub(super) enum Hit {
     /// A saved message on another machine in this window, by its host in machines.json.
     RemoteMessage {
         host: String,
+        instance: gpui::SharedString,
         hit: MessageMatch,
     },
     Task(String),

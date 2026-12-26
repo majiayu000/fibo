@@ -1,6 +1,49 @@
 use super::*;
 
 impl Workbench {
+    /// Opening, renaming and the menu follow the same owner in both row layouts.
+    pub(in crate::workbench) fn session_interactions(
+        &self,
+        row: gpui::Stateful<gpui::Div>,
+        there: Option<&crate::workbench::sidebar_machines::MachineRow>,
+        session: &AgentSession,
+        done_key: Option<String>,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        if there.is_some_and(|r| r.dropped()) {
+            return row;
+        }
+        if let Some(r) = there.filter(|r| r.quiet()) {
+            use crate::workbench::sidebar_machines::quiet::QuietTarget;
+            let target = match r.from.row_terminal(session) {
+                Some(id) => QuietTarget::Terminal(id.to_owned()),
+                None => QuietTarget::History(session.id.clone()),
+            };
+            return self.quiet_row_click(row, r.index, target, cx);
+        }
+        let host = there.map(|r| r.host.clone());
+        let open = session.clone();
+        row.on_mouse_down(
+            gpui::MouseButton::Right,
+            self.open_session_menu(host.clone(), session, cx),
+        )
+        .on_click(
+            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                if event.click_count() == 2 {
+                    this.dispatch_session_action(
+                        host.as_deref(),
+                        &open.id,
+                        &SessionAction::Rename,
+                        window,
+                        cx,
+                    );
+                } else {
+                    this.click_row(host.as_deref(), &open, done_key.as_deref(), window, cx);
+                }
+            }),
+        )
+    }
+
     /// What a row's second line says: what it stopped at (the question it asks you, or
     /// the error), what it is doing in words (`正在改 tabs.rs`, never the raw command), or
     /// how its last turn ended. One line, cut to fit. The pane header's 停在 line reads
@@ -73,7 +116,9 @@ impl Workbench {
                 .into_any_element();
         }
         if self.sidebar.dense() {
-            return self.dense_row((session, g, attention), current, detail, end, cx);
+            return self
+                .dense_row(None, (session, g, attention), current, detail, end, cx)
+                .into_any_element();
         }
         let open = session.clone();
         use crate::ui::status_colors as seen;

@@ -8,6 +8,7 @@ use std::time::SystemTime;
 pub(super) struct Save {
     pub(super) id: RequestId,
     edit: Edit,
+    version: Option<String>,
     pub(super) start: bool,
     page: nav::SavedPage,
     /// The page alone does not identify a split pane within the same tab.
@@ -37,6 +38,7 @@ impl Save {
         Self {
             id: RequestId::fresh(),
             edit,
+            version: None,
             start,
             page: nav.page(),
             focused: nav.focused.clone(),
@@ -62,6 +64,13 @@ impl Save {
     }
 
     fn request(&self) -> Request {
+        if let Some(version) = &self.version {
+            return Request::DecideOutcome {
+                request: Some(self.id.clone()),
+                edit: self.edit.clone(),
+                version: version.clone(),
+            };
+        }
         Request::Edit {
             request: Some(self.id.clone()),
             edit: self.edit.clone(),
@@ -184,14 +193,18 @@ impl TaskUi {
 }
 
 impl Workbench {
-    pub(super) fn submit_save(
+    pub(super) fn submit_save(&mut self, edit: Edit, start: bool, cx: &mut Context<Self>) -> Save {
+        self.submit_form_save(edit, None, start, cx)
+    }
+    pub(super) fn submit_form_save(
         &mut self,
-        mut edit: Edit,
+        edit: Edit,
+        version: Option<String>,
         start: bool,
         cx: &mut Context<Self>,
     ) -> Save {
-        self.workspace.stamp(&mut edit);
-        let save = Save::new(edit, start, &self.nav);
+        let mut save = Save::new(edit, start, &self.nav);
+        save.version = version;
         self.request(save.request(), cx);
         save
     }
@@ -358,8 +371,7 @@ mod tests {
 
     fn expanded(save: Save) -> Form {
         Form {
-            kind: FormKind::Task,
-            cleanup_session: None,
+            defer: None,
             original: None,
             fields: vec![],
             agent: Agent::Claude,

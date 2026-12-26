@@ -30,9 +30,9 @@ export function sort(machines: Machine[]) {
     for (const c of shown) {
       if (!c.agent && !launchShown(c)) continue;
       const item = { m, c };
-      // The host's 要你处理 (a 稍后提醒 whose hour is up counts), or something new to
-      // answer, brings a settled conversation back.
-      const answers = c.other !== 'ended' && Boolean(c.needs_you || c.approval || c.phase === 'waiting');
+      // A live prompt stays reachable after closing. A deferred one waits for the
+      // host to bring it back, unless the CLI has an approval or startup prompt.
+      const answers = c.other !== 'ended' && (c.needs_you || rank(c) <= 1 || (c.phase === 'waiting' && c.outcome !== 'deferred'));
       // A turn under way outranks what you decided before it, here as on the computer: put in
       // a fold, a conversation still changing files read 已标记完成.
       const shows = answers || (c.other !== 'ended' && statusKey(c) === 'running');
@@ -92,7 +92,7 @@ export function arrange(machines: Machine[], pins: string[]): Arranged {
 }
 
 /** A 稍后提醒 whose hour is up: you asked to be reminded, so it does not go quietly into a fold. */
-const reminder = ({ c }: Item) => statusKey(c) === 'review' && (c.reminder_due || c.outcome === 'deferred');
+const reminder = ({ c }: Item) => rank(c) === 4 && (c.reminder_due || c.outcome === 'deferred');
 
 // A stopped turn can still need attention without asking for an answer. The host
 // decides which interruptions count, and statusKey keeps an approval ahead of one.
@@ -149,6 +149,12 @@ export type Shelf = {
   empty: boolean;
 };
 
+function spaceChips(counted: Item[], names: Set<string>): Chip[] {
+  const chip = (name: string | null, items: Item[]): Chip => ({ name, count: items.length, acts: items.filter(acts).length });
+  return [chip(null, counted), ...[...names].sort((x, y) => x.localeCompare(y))
+    .map(n => chip(n, counted.filter(i => spaceName(i.m, i.c) === n)))];
+}
+
 /**
  * What the screen lays out from `arrange`. It takes the result and leaves `pins` alone: the
  * filter and the fold decide what shows, never in what order what asks you stays.
@@ -156,9 +162,8 @@ export type Shelf = {
 export function shelve(a: Arranged, selected: string | null): Shelf {
   const inbox = [...a.pinned, ...a.rest];
   const name = (i: Item) => spaceName(i.m, i.c);
-  const names = [...new Set([...inbox, ...a.later, ...a.done].map(name))].sort((x, y) => x.localeCompare(y));
-  const chip = (n: string | null, items: Item[]): Chip => ({ name: n, count: items.length, acts: items.filter(acts).length });
-  const chips = names.length < 2 ? [] : [chip(null, inbox), ...names.map((n) => chip(n, inbox.filter((i) => name(i) === n)))];
+  const names = new Set([...inbox, ...a.later, ...a.done].map(name));
+  const chips = names.size < 2 ? [] : spaceChips(inbox, names);
   const filter = selected !== null && chips.some((chip) => chip.name === selected) ? selected : null;
   const here = (i: Item) => filter === null || name(i) === filter;
   const rest = a.rest.filter(here);
@@ -208,7 +213,8 @@ export const foldLabel = (items: Item[]) => {
  * One word when they share it, else 其他.
  */
 export const restLabel = (items: Item[]) => {
-  const words = new Set(items.map((i) => statusWord(i.c)));
+  // A host-excluded wait can still be opened, but must not become a second wait count.
+  const words = new Set(items.map(({ c }) => c.phase === 'waiting' ? '' : statusWord(c)));
   const [word] = words;
   return words.size === 1 && word ? `${word} · ${items.length}` : tr('其他 · {n}', { n: items.length });
 };
@@ -325,11 +331,21 @@ export function offlineRows<T extends Linked>(machines: T[]): T[] {
 /** The computer's name beside each conversation only when it tells conversations apart. */
 export const namesComputer = (machines: Linked[]) => machines.filter((m) => m.status === 'online').length > 1;
 
+const searchable = (a: Arranged) => [...a.pinned, ...a.rest, ...a.later, ...a.done, ...a.external, ...a.ended];
+
+/** Search also covers history and message hits outside the current list. Only the user clears a selection. */
+export function searchScope(a: Arranged, filter: string | null) {
+  const items = searchable(a);
+  const names = new Set(items.map(i => spaceName(i.m, i.c)));
+  if (filter !== null) names.add(filter);
+  return { filter, chips: filter === null && names.size < 2 ? [] : spaceChips(items, names) };
+}
+
 /** Every conversation, 稍后提醒, 已标记完成 and the ended ones too, narrowed to a space and to words in its title, space or directory. */
 export function searchCards(a: Arranged, query: string, space: string | null): Item[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const paths = /[\\/]/.test(query) ? words.map(windowsPathKey) : [];
-  return [...a.pinned, ...a.rest, ...a.later, ...a.done, ...a.external, ...a.ended].filter((i) => {
+  return searchable(a).filter((i) => {
     const name = spaceName(i.m, i.c);
     if (space !== null && name !== space) return false;
     const hay = [cardTitle(i.c), name, i.c.cwd, i.c.branch].filter(Boolean).join(' ').toLowerCase();

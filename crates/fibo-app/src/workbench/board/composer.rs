@@ -563,50 +563,6 @@ impl Workbench {
                 ),
             )
     }
-    /// A completion may close only idle panes working on the todo at this click.
-    /// Keep their original targets with the save, never a bare terminal ID in the queue.
-    pub(in crate::workbench) fn complete_todo(&mut self, task: &str, cx: &mut Context<Self>) {
-        if self.tasks.picking.as_ref().is_some_and(|(t, _)| t == task) {
-            self.tasks.picking = None;
-        }
-        let w = &self.workspace;
-        let mut sessions = self.task_sessions(task);
-        sessions.retain(|s| live_terminal(w, s).is_some());
-        if sessions.is_empty() {
-            return self.set_todo_outcome(task, Outcome::Completed, cx);
-        }
-        sessions.sort_unstable_by(|a, b| a.terminal.cmp(&b.terminal));
-        sessions.dedup_by(|a, b| a.terminal == b.terminal);
-        let panes = sessions
-            .into_iter()
-            .map(|s| {
-                fibo_core::status::close_refusal(w, s)
-                    .is_none()
-                    .then(|| ShownSession::capture(w, s))
-            })
-            .collect();
-        let id = RequestId::fresh();
-        let mut edit = Edit::SetTaskOutcome {
-            id: task.into(),
-            outcome: Outcome::Completed,
-            seen: None,
-        };
-        w.stamp(&mut edit);
-        let request = Some(id.clone());
-        let save = match w.task_outcome_version(task) {
-            Some(version) => Request::DecideOutcome {
-                edit,
-                version,
-                request,
-            },
-            // A plain save can complete the todo but cannot authorize closing anything.
-            None => Request::Edit { edit, request },
-        };
-        self.layout
-            .pending_marks
-            .insert(id, requests::PendingMark::Todo(panes));
-        self.request(save, cx);
-    }
     pub(super) fn set_todo_outcome(&mut self, task: &str, to: Outcome, cx: &mut Context<Self>) {
         self.edit(
             Edit::SetTaskOutcome {

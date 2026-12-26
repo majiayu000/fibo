@@ -24,6 +24,7 @@ pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> i
         | Edit::ClosePane { .. }
         | Edit::AcceptReview { .. }
         | Edit::CloseCompleted { .. }
+        | Edit::CloseTaskPane { .. }
         | Edit::DeleteSpace(_) => launch_gate::ready(shared, None)?,
         _ => lock(shared)?,
     };
@@ -31,7 +32,9 @@ pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> i
         return Ok(answer);
     }
     let run = match &edit {
-        Edit::AcceptReview { run: Some(run), .. } | Edit::CloseCompleted { run, .. } => Some(run),
+        Edit::AcceptReview { run: Some(run), .. }
+        | Edit::CloseCompleted { run, .. }
+        | Edit::CloseTaskPane { run, .. } => Some(run),
         _ => None,
     };
     let owner = if let Some(run) = run {
@@ -99,6 +102,7 @@ pub(super) fn decide_outcome(
         Edit::SetTaskOutcome {
             id, seen: Some(_), ..
         }
+        | Edit::CompleteLinkedTodo { id, .. }
         | Edit::SnoozeTask { id, .. } => w.task_outcome_version(id),
         _ => None,
     };
@@ -108,7 +112,9 @@ pub(super) fn decide_outcome(
             .iter()
             .find(|s| &s.id == id)
             .map(|s| s.outcome.clone()),
-        Edit::SetTaskOutcome { id, .. } => w.task_outcomes.get(id).cloned(),
+        Edit::SetTaskOutcome { id, .. } | Edit::CompleteLinkedTodo { id, .. } => {
+            w.task_outcomes.get(id).cloned()
+        }
         _ => None,
     };
     let replay = |host: &Host| -> io::Result<Option<Reply>> {
@@ -317,7 +323,9 @@ fn apply(
     let stopped = match &edit {
         Edit::CloseTab { id, .. } => host.workspace.tab_terminals(id),
         Edit::ClosePane { terminal } => vec![terminal.clone()],
-        Edit::AcceptReview { run: Some(run), .. } | Edit::CloseCompleted { run, .. } => {
+        Edit::AcceptReview { run: Some(run), .. }
+        | Edit::CloseCompleted { run, .. }
+        | Edit::CloseTaskPane { run, .. } => {
             vec![run.terminal.clone()]
         }
         // The model checks these exact targets before we capture any stop plan.
@@ -340,7 +348,9 @@ fn apply(
     };
     let snapshot = match &edit {
         Edit::AcceptReview { run, .. } => Some(host.review_snapshot(run.as_ref())?),
-        Edit::CloseCompleted { run, .. } => Some(host.review_snapshot(Some(run))?),
+        Edit::CloseCompleted { run, .. } | Edit::CloseTaskPane { run, .. } => {
+            Some(host.review_snapshot(Some(run))?)
+        }
         _ => None,
     };
     let mut next = host.workspace.clone();

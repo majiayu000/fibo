@@ -163,7 +163,7 @@ impl Workbench {
             cx,
         );
     }
-    fn open_peek(
+    pub(super) fn open_peek(
         &mut self,
         session: &AgentSession,
         terminal: String,
@@ -603,4 +603,45 @@ pub(super) fn peek_home_outline() -> gpui::Div {
         .rounded(px(T::CONTROL_RADIUS))
         .border(px(T::BORDER_WIDTH))
         .border_color(T::color(T::control()))
+}
+
+#[cfg(all(test, feature = "visual-test"))]
+#[gpui::test]
+fn back_restores_preview_over_its_original_tab(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let here = crate::workbench::tests::bench(cx, "here", fibo_core::sample::every_state());
+    here.update_in(cx, |w, window, cx| {
+        w.store.begin_busy(None);
+        w.nav.space = "space".into();
+        w.nav.tab = Some("tab-running".into());
+        w.nav.focused = Some("pty-running".into());
+        let s = w.workspace.current_agent("pty-review").unwrap().clone();
+        w.open_peek(&s, "pty-review".into(), window, cx);
+        assert_eq!(w.here_key(cx).as_deref(), Some("review"));
+        w.open_notice("error", window, cx);
+        assert_eq!(w.here_key(cx).as_deref(), Some("error"));
+        w.go_back(window, cx);
+        assert_eq!(w.here_key(cx).as_deref(), Some("review"));
+        assert_eq!(w.nav.tab.as_deref(), Some("tab-running"));
+        w.go_back(window, cx);
+        assert_eq!(w.here_key(cx).as_deref(), Some("error"));
+        w.go_back(window, cx);
+        w.dismiss_peek(cx);
+        assert_eq!(w.here_key(cx).as_deref(), Some("running"));
+
+        // A later session on the same terminal must never inherit the preview.
+        w.open_peek(&s, "pty-review".into(), window, cx);
+        w.open_notice("error", window, cx);
+        let reused = w
+            .workspace
+            .agent_sessions
+            .iter_mut()
+            .find(|a| a.id == s.id)
+            .unwrap();
+        reused.id = "replacement".into();
+        w.workspace.revision += 1;
+        w.go_back(window, cx);
+        assert!(w.peek.is_none());
+        assert_eq!(w.here_key(cx).as_deref(), Some("running"));
+    });
 }

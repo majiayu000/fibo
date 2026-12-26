@@ -149,7 +149,7 @@ impl Store {
         matches!(
             self.in_flight,
             Some(Request::Edit {
-                edit: Edit::CloseCompleted { .. },
+                edit: Edit::CloseCompleted { .. } | Edit::CloseTaskPane { .. },
                 ..
             })
         )

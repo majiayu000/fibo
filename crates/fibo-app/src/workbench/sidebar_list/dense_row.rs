@@ -15,28 +15,30 @@ impl Workbench {
     /// sidebar-density.html: the CLI's mark, the title in the system font, then the
     /// running turn's clock or a short age (`4m`, `2h`) and the state symbol, both
     /// monospace. The second line comes for what needs you, what runs, and the selected row.
-    pub(super) fn dense_row(
+    pub(in crate::workbench) fn dense_row(
         &self,
+        there: Option<&crate::workbench::sidebar_machines::MachineRow>,
         (session, g, attention): Listed,
         current: Option<&str>,
         detail: Option<RowDetail>,
         end: End,
         cx: &Context<Self>,
-    ) -> gpui::AnyElement {
-        let open = session.clone();
+    ) -> gpui::Stateful<gpui::Div> {
         use crate::ui::status_colors as seen;
-        let selected = current == Some(session.id.as_str());
+        let from = there.map_or(self, |r| r.from);
+        let selected = there.map_or(current == Some(session.id.as_str()), |r| r.shown);
+        let dropped = there.is_some_and(|r| r.dropped());
         let mono = T::mono(cx).family;
         // Every row and tab shows its CLI's mark, in its own color (v3 mock).
         let marks = true;
-        let title = match self
+        let title = match from
             .layout
             .renaming_session
             .as_ref()
             .filter(|(id, ..)| id == &session.id)
         {
             Some((_, field, _)) => div().flex_1().min_w_0().child(field.clone()),
-            None => self.session_title_cell(
+            None => from.session_title_cell(
                 session,
                 div()
                     .flex_1()
@@ -54,12 +56,13 @@ impl Workbench {
             End::Text(text) => text,
             End::Nothing => String::new(),
             // Only a running turn ticks; a stopped, waking or closed row shows its age.
-            End::State => match self.turn_started(session).filter(|_| g == Status::Running) {
+            End::State if dropped => t!("断开").to_owned(),
+            End::State => match from.turn_started(session).filter(|_| g == Status::Running) {
                 Some(at) => {
                     self.tick_turn(cx);
                     super::super::layout::turn_clock(now().saturating_sub(at))
                 }
-                None => short_ago(self.session_updated(session), now()),
+                None => short_ago(from.session_updated(session), now()),
             },
         };
         // A finished turn not seen yet is a filled green dot; once seen it keeps
@@ -80,9 +83,17 @@ impl Workbench {
                     cx,
                 ))
         };
-        div()
-            .id(gpui::SharedString::from(format!("session-{}", session.id)))
-            .map(|row| super::super::render::session_keys::session_control(row, &self.session_title(session), g))
+        let row = div()
+            .id(gpui::SharedString::from(match there {
+                Some(r) => format!("remote-{}-{}", r.index, r.key()),
+                None => format!("session-{}", session.id),
+            }))
+            .when(dropped, |d| d.opacity(0.55))
+            .map(|row| {
+                super::super::render::session_keys::session_control(
+                    row, &from.session_title(session), g,
+                )
+            })
             .px(px(T::S8))
             .py(px(T::S4))
             .flex()
@@ -91,10 +102,10 @@ impl Workbench {
             .cursor_pointer()
             .when(selected, |d| d.bg(T::color(T::raised())))
             .hover(|s| s.bg(T::color(T::raised())))
-            .when(self.peek_home(&session.id), |d| {
+            .when(there.is_none() && self.peek_home(&session.id), |d| {
                 d.relative().child(super::super::peek::peek_home_outline())
             })
-            .when(self.marking(&session.id), |d| {
+            .when(there.is_none() && self.marking(&session.id), |d| {
                 d.relative().child(super::super::complete::spot(
                     &self.layout.spots,
                     session.id.clone(),
@@ -114,9 +125,9 @@ impl Workbench {
                         ))
                     })
                     .child(title)
-                    .children(self.sidebar_session_branch(
+                    .children(from.sidebar_session_branch(
                         session,
-                        self.workspace.session_space(session),
+                        from.workspace.session_space(session),
                         cx,
                     ))
                     .child(
@@ -142,7 +153,7 @@ impl Workbench {
                     _ => (None, detail),
                 };
                 // What the turn changed leads, as the v3 rows have it: +128 −14.
-                let lines = self
+                let lines = from
                     .workspace
                     .content
                     .get(&session.id)
@@ -169,7 +180,7 @@ impl Workbench {
                         .when_some(state, |d, word| {
                             d.child(div().flex_shrink_0().text_color(g.colors().1).child(word))
                         })
-                        .child(rest.render(div().flex_1().min_w_0(), !self.host.attached()))
+                        .child(rest.render(div().flex_1().min_w_0(), there.is_none() && !from.host.attached()))
                         .when(asks && attention, |d| {
                             d.child(
                                 div()
@@ -182,33 +193,20 @@ impl Workbench {
                                     .justify_center()
                                     .text_color(T::color(T::terminal_bg()))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(self.asked(session).to_string()),
+                                    .child(from.asked(session).to_string()),
                             )
                         }),
                 )
             })
             // The hover card would cover the right-click menu.
             .when(self.layout.session_menu.is_none(), |d| {
-                d.tooltip(self.session_hover_tip(
-                    session,
-                    self.session_tip(session),
-                    cx.entity().downgrade(),
-                    cx,
+                if let Some(tip) = there.and_then(|r| self.there_tip(r)) {
+                    return d.tooltip(super::super::diagnostics::tip_lines(tip));
+                }
+                d.tooltip(from.session_hover_tip(
+                    session, from.session_tip(session), cx.entity().downgrade(), cx,
                 ))
-            })
-            .on_mouse_down(
-                gpui::MouseButton::Right,
-                self.open_session_menu(None, session, cx),
-            )
-            .on_click(
-                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                    if event.click_count() == 2 {
-                        this.rename_session(&open.id, window, cx);
-                        return;
-                    }
-                    this.click_row(None, &open, None, window, cx)
-                }),
-            )
-            .into_any_element()
+            });
+        self.session_interactions(row, there, session, None, cx)
     }
 }

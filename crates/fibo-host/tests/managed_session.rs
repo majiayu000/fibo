@@ -1,3 +1,5 @@
+#[path = "support/running.rs"]
+mod running;
 #[path = "support/tied.rs"]
 mod tied;
 use fibo_core::{model::*, protocol::*, terminal::Vt};
@@ -84,6 +86,8 @@ mod status;
 mod terminal_io;
 #[path = "managed_session/todo.rs"]
 mod todo;
+#[path = "managed_session/todo_close.rs"]
+mod todo_close;
 #[path = "managed_session/todo_due.rs"]
 mod todo_due;
 #[path = "managed_session/two_relays.rs"]

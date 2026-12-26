@@ -11,7 +11,7 @@ use crate::{remote_cards, status_group};
 use fibo_core_types as rp;
 use rp::{LaunchState, OtherKind};
 
-/// How far back the ended ones go, and how many are sent at most, live ones first.
+/// How far back the ended ones go, and how many are sent at most, attention first.
 pub const RECENT_SECS: u64 = 7 * 86_400;
 pub const MOST: usize = 40;
 /// An Agent nothing was seen of for this long is said to be late: the host's own looks for it
@@ -24,33 +24,44 @@ const DETAIL_CHARS: usize = 600;
 pub struct Others {
     /// In the workspace's order, so one moving in time does not reorder the rest.
     pub rows: Vec<rp::Other>,
-    /// Ended ones left out as too old or too many.
+    /// Conversations left out as too old or too many.
     pub more: usize,
 }
 
 pub fn others(w: &Workspace, now: u64) -> Others {
-    let mut listed: Vec<(usize, OtherKind, Status, u64)> = (w.agent_sessions.iter().enumerate())
+    let mut listed: Vec<_> = (w.agent_sessions.iter().enumerate())
         .filter_map(|(i, s)| {
-            let (kind, status) = place(w, s, now)?;
-            Some((i, kind, status, w.session_updated(s)))
+            let (kind, status, needs_you) = place(w, s, now)?;
+            Some((i, kind, status, needs_you, w.session_updated(s)))
         })
         .collect();
     let all = listed.len();
-    listed.retain(|(_, kind, _, at)| {
+    listed.retain(|(_, kind, _, _, at)| {
         *kind != OtherKind::Ended || now.saturating_sub(*at) <= RECENT_SECS
     });
-    listed.sort_by_key(|(_, kind, _, at)| (*kind == OtherKind::Ended, std::cmp::Reverse(*at)));
+    // Before the cap, keep questions and failures ahead of reviews, and all of
+    // those ahead of ordinary runs, however recently those updated.
+    listed.sort_by_key(|(_, kind, status, needs, at)| {
+        (
+            !*needs,
+            *kind == OtherKind::Ended,
+            *needs && !status.blocked(),
+            std::cmp::Reverse(*at),
+        )
+    });
     listed.truncate(MOST);
     let more = all - listed.len();
     listed.sort_by_key(|(i, ..)| *i);
     let rows = (listed.into_iter())
-        .map(|(i, kind, status, at)| row(w, &w.agent_sessions[i], kind, status, at, now))
+        .map(|(i, kind, status, needs, at)| {
+            row(w, &w.agent_sessions[i], kind, status, needs, at, now)
+        })
         .collect();
     Others { rows, more }
 }
 
 /// Whether the desktop lists `s` without a running terminal, and as what.
-fn place(w: &Workspace, s: &AgentSession, now: u64) -> Option<(OtherKind, Status)> {
+fn place(w: &Workspace, s: &AgentSession, now: u64) -> Option<(OtherKind, Status, bool)> {
     if status::live_terminal(w, s).is_some() || !status_group::shown(w, s) {
         return None;
     }
@@ -62,14 +73,21 @@ fn place(w: &Workspace, s: &AgentSession, now: u64) -> Option<(OtherKind, Status
         OtherKind::External
     };
     let status = status::of(w, s, now);
-    let listed = match status_group::column(w, s, now) {
+    let column = status_group::column(w, s, now);
+    let listed = match column {
         // Logs alone that went quiet are history, and there are thousands of them.
         Some(status_group::Column::Stale) => kind == OtherKind::Ended,
         Some(_) => true,
         // Off the board while put off, but the phone has a group for those.
-        None => kind != OtherKind::External && status == Status::Deferred && !w.session_quiet(s),
+        // A live question keeps its Waiting status even while put off.
+        None => {
+            kind != OtherKind::External
+                && matches!(s.outcome, Outcome::Deferred { until, .. } if until > now)
+                && !status::task_closed(w, s)
+                && !w.session_quiet(s)
+        }
     };
-    listed.then_some((kind, status))
+    listed.then_some((kind, status, column == Some(status_group::Column::Needs)))
 }
 
 fn row(
@@ -77,6 +95,7 @@ fn row(
     s: &AgentSession,
     kind: OtherKind,
     status: Status,
+    needs_you: bool,
     updated: u64,
     now: u64,
 ) -> rp::Other {
@@ -98,7 +117,8 @@ fn row(
         },
         status: status.key().to_owned(),
         status_label: status.label().to_owned(),
-        needs_you: w.needs_you(s, now),
+        needs_you,
+        reminder_due: remote_cards::review_reminder(w, s, status, now),
         detail: detail(w, s, kind, status, content, now),
         updated,
         resumable: match kind {

@@ -11,6 +11,7 @@ use crate::{
     },
 };
 use fibo_core::{model::*, protocol::*};
+use forms::FormKind;
 use gpui::{Context, Entity, Focusable, Window, div, prelude::*, px};
 use requests::ShownSession;
 use std::{
@@ -33,8 +34,7 @@ pub struct Workbench {
     unsure: Option<(std::rc::Rc<str>, requests::Retry)>,
     /// An embedded host can fail while hidden. It owns its own retry.
     remote_note: Option<String>,
-    /// The notification route and the visible host, page and pane while it loads.
-    /// A newer choice takes precedence even if the local tab never changed.
+    /// Route and visible spot while loading. A newer choice wins even in the same local tab.
     pending_route: Option<(String, nav::Spot)>,
     /// The older host is being stopped; the app quits and reopens once it is gone.
     restarting: bool,
@@ -165,8 +165,7 @@ enum MenuPage {
     Why,
 }
 struct Form {
-    kind: FormKind,
-    cleanup_session: Option<(String, fibo_core::model::SeenSession)>,
+    defer: Option<forms::DeferTarget>,
     original: Option<Task>,
     fields: Vec<Entity<Field>>,
     agent: Agent,
@@ -179,12 +178,6 @@ struct Form {
     sending: Option<task_save::Save>,
     /// Typing in any field redraws the form's checks and preview.
     _watch: Vec<gpui::Subscription>,
-}
-#[derive(Clone, Copy)]
-enum FormKind {
-    Task,
-    Defer,
-    TaskDefer,
 }
 fn id() -> String {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

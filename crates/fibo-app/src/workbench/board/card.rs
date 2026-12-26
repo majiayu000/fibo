@@ -269,7 +269,7 @@ impl Workbench {
     ) -> gpui::Stateful<gpui::Div> {
         let enter = session.clone();
         // 要你处理's cards say what they wait on: the status, its age and the question.
-        let state = status_of(&self.workspace, session);
+        let state = self.jump_status(session);
         let asks_you = (column == Column::Needs).then_some(state);
         let content = self.workspace.content.get(&session.id);
         let space_id = self

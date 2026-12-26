@@ -1,5 +1,5 @@
 // Finding a conversation: words in its title, space or directory, and the spaces to narrow to,
-// the same filter the home screen has. 稍后提醒, 已标记完成 and the ended ones are found too.
+// including historical spaces. 稍后提醒, 已标记完成 and the ended ones are found too.
 // Under them, the messages holding the words, closed conversations' included, as each computer
 // finds them.
 import { router } from 'expo-router';
@@ -11,7 +11,7 @@ import { LONGEST_QUERY, worthAsking } from '@/remote/messageSearch';
 import { useMessageSearch } from '@/remote/useMessageSearch';
 import { FoundMessages } from '@/ui/foundMessages';
 import { Icon } from '@/ui/icons';
-import { arrange, itemKey, namesComputer, searchCards, shelve } from '@/ui/inbox';
+import { arrange, itemKey, namesComputer, searchCards, searchScope } from '@/ui/inbox';
 import { type Shown, chatParams } from '@/ui/others';
 import { back, noOutline, useBottom, useTop } from '@/ui/kit';
 import { Row } from '@/ui/row';
@@ -28,7 +28,7 @@ export default function Search() {
   const [query, setQuery] = useState('');
   const [space, setSpace] = useState<string | null>(null);
   const a = useMemo(() => arrange(machines, []), [machines]);
-  const { chips, filter } = useMemo(() => shelve(a, space), [a, space]);
+  const { chips, filter } = useMemo(() => searchScope(a, space), [a, space]);
   const found = useMemo(() => searchCards(a, query, filter), [a, query, filter]);
   const asked = query.trim().length > 0 || filter !== null;
   const named = namesComputer(machines);

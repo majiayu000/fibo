@@ -366,8 +366,28 @@ impl Workbench {
             cx.notify();
         }
     }
+    /// A click delivered after a switch or reconnect belongs to the old button.
+    pub(super) fn open_empty_space(
+        &mut self,
+        target: &SpaceFilter,
+        instance: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sidebar.space_filter.as_ref() == Some(target)
+            && self
+                .sidebar_source(target.host.as_deref(), cx)
+                .and_then(|w| w.store.workspace_instance())
+                == Some(instance)
+        {
+            self.open_space_shell(target.host.as_deref(), Some(&target.id), cx);
+        }
+    }
     pub(super) fn empty_space(&self, target: SpaceFilter, cx: &Context<Self>) -> gpui::Div {
         use crate::ui::theme::Flat as F;
+        let instance = self
+            .sidebar_source(target.host.as_deref(), cx)
+            .and_then(|w| w.store.workspace_instance())
+            .map(str::to_owned);
         div()
             .mx(px(F::EDGE))
             .mt(px(T::S4))
@@ -380,33 +400,30 @@ impl Workbench {
             .text_size(px(F::TAG))
             .text_color(T::color(F::third()))
             .child(t!("这个空间还没有会话。"))
-            .when(
-                self.sidebar_source(target.host.as_deref(), cx).is_some(),
-                |d| {
-                    d.child(
-                        div()
-                            .id(gpui::SharedString::from(format!(
-                                "space-open-{}",
-                                target.key()
-                            )))
-                            .role(gpui::accesskit::Role::Button)
-                            .h(px(F::CHIP))
-                            .px(px(T::S8))
-                            .flex()
-                            .items_center()
-                            .rounded(px(T::CONTROL_RADIUS))
-                            .border(px(T::BORDER_WIDTH))
-                            .border_color(T::color(F::chip_line()))
-                            .text_color(T::color(F::second()))
-                            .cursor_pointer()
-                            .hover(|s| s.border_color(T::color(F::chip_on_line())))
-                            .child(t!("在这里开一个终端"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_space_shell(target.host.as_deref(), Some(&target.id), cx);
-                            })),
-                    )
-                },
-            )
+            .when_some(instance, |d, instance| {
+                d.child(
+                    div()
+                        .id(gpui::SharedString::from(format!(
+                            "space-open-{}",
+                            target.key()
+                        )))
+                        .role(gpui::accesskit::Role::Button)
+                        .h(px(F::CHIP))
+                        .px(px(T::S8))
+                        .flex()
+                        .items_center()
+                        .rounded(px(T::CONTROL_RADIUS))
+                        .border(px(T::BORDER_WIDTH))
+                        .border_color(T::color(F::chip_line()))
+                        .text_color(T::color(F::second()))
+                        .cursor_pointer()
+                        .hover(|s| s.border_color(T::color(F::chip_on_line())))
+                        .child(t!("在这里开一个终端"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_empty_space(&target, &instance, cx);
+                        })),
+                )
+            })
     }
     pub(super) fn space_name_editor(
         &self,

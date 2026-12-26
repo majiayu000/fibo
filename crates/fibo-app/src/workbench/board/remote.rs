@@ -75,15 +75,26 @@ impl RemoteCard {
         }
     }
 
-    fn agent(&self, choices: &[Agent]) -> Option<Agent> {
+    fn agent(&self, owner: Option<&Workbench>) -> Option<Agent> {
         match &self.target {
             Target::Terminal(card) => {
                 let key = card.agent.as_deref()?;
+                // The wire key is lowercased. Keep the exact identity of a remote
+                // adapter even if this Mac has no declaration for it.
+                if let Some(s) = owner.and_then(|w| w.current_agent(&card.id))
+                    && card.session.as_deref() == Some(s.id.as_str())
+                    && s.runtime.key().eq_ignore_ascii_case(key)
+                {
+                    return Some(s.runtime);
+                }
                 Some(
-                    choices
-                        .iter()
-                        .copied()
-                        .find(|a| a.key().eq_ignore_ascii_case(key))
+                    owner
+                        .and_then(|w| {
+                            w.host
+                                .agents()
+                                .into_iter()
+                                .find(|a| a.key().eq_ignore_ascii_case(key))
+                        })
                         .unwrap_or_else(|| Agent::from_key(key)),
                 )
             }
@@ -183,10 +194,7 @@ pub(in crate::workbench) fn board_history(
         .collect();
     w.agent_sessions
         .iter()
-        .filter(|s| {
-            !live.contains(s.id.as_str())
-                && super::super::sessions::session_hidden_in(w, s).is_none()
-        })
+        .filter(|s| !live.contains(s.id.as_str()))
         .filter_map(|s| {
             let column = column_of(w, s, now).filter(|c| *c != Column::Stale)?;
             Some(BoardSession {
@@ -243,15 +251,12 @@ impl Workbench {
         }
         let mut out = Vec::new();
         for (index, space) in self.board_machines() {
-            let owner = self.machine_view(index);
-            let choices = owner
-                .as_ref()
-                .map(|w| w.read(cx).host.agents())
-                .unwrap_or_default();
+            let view = self.machine_view(index);
+            let owner = view.as_ref().map(|v| v.read(cx));
             let changed = o.changed_only.then(|| {
                 let mut ids = FxHashSet::default();
-                if let Some(owner) = &owner {
-                    let w = &owner.read(cx).workspace;
+                if let Some(owner) = owner {
+                    let w = &owner.workspace;
                     for s in &w.agent_sessions {
                         if changed_since(w, s, o.since) {
                             ids.insert(s.id.as_str());
@@ -267,9 +272,9 @@ impl Workbench {
                 {
                     continue;
                 }
-                let agent = r.agent(&choices);
+                let agent = r.agent(owner);
                 if r.online
-                    && r.column != Column::Done
+                    && r.column.unfinished()
                     && let Some(a) = agent
                 {
                     count(a);
@@ -344,40 +349,32 @@ impl Workbench {
     ) -> (Vec<String>, Vec<Option<usize>>, usize) {
         let mut active = local.len();
         let needs_col = column == Column::Needs;
-        let mut keyed: Vec<(usize, u64, String, Option<usize>)> = Vec::with_capacity(local.len());
+        let mut keyed = Vec::with_capacity(local.len());
         for &(ws_idx, s) in local {
             let tier = if needs_col {
-                needs_order(status_of(&self.workspace, s))
+                needs_order(self.jump_status(s))
             } else {
                 0
             };
             keyed.push((
                 tier,
                 board_time(&self.workspace, s, column),
-                s.id.clone(),
-                Some(ws_idx),
+                s.id.as_str(),
+                (s.id.clone(), Some(ws_idx)),
             ));
         }
         for r in remote.iter().filter(|r| r.column == column) {
             active += usize::from(r.online);
-            let (tier, at) = match &r.target {
-                Target::Terminal(card) => (
-                    card_tier(card),
-                    if column == Column::Running {
-                        card.running_since
-                    } else {
-                        card.updated
-                    }
-                    .unwrap_or(0),
-                ),
-                Target::Session(s) => (needs_order(s.status), s.at),
+            let (tier, at, session) = match &r.target {
+                Target::Terminal(card) => order::terminal_order(card, column),
+                Target::Session(s) => (needs_order(s.status), s.at, s.id.as_str()),
             };
-            keyed.push((tier, at, r.board_id(), None));
+            keyed.push((tier, at, session, (r.board_id(), None)));
         }
         order_indexed(column, &mut keyed);
         let mut ids = Vec::with_capacity(keyed.len());
         let mut indices = Vec::with_capacity(keyed.len());
-        for (_, _, id, idx) in keyed {
+        for (_, _, _, (id, idx)) in keyed {
             ids.push(id);
             indices.push(idx);
         }
@@ -435,8 +432,9 @@ impl Workbench {
         };
         let id = r.board_id();
         let owner = self.machine_view(r.index);
-        let host = owner.as_ref().map(|w| &w.read(cx).host);
-        let agent = r.agent(&host.map(|h| h.agents()).unwrap_or_default());
+        let view = owner.as_ref().map(|v| v.read(cx));
+        let host = view.map(|v| &v.host);
+        let agent = r.agent(view);
         let index = r.index;
         let open = r.target.clone();
         let route = std::sync::Arc::downgrade(&self.machines[index].view);

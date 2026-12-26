@@ -7,7 +7,7 @@ use super::*;
 use std::time::Duration;
 
 pub(super) struct RemoteSearch {
-    instance: String,
+    instance: gpui::SharedString,
     state: State,
 }
 
@@ -31,6 +31,14 @@ impl RemoteSearch {
 }
 
 impl Search {
+    pub(in crate::workbench) fn retire_remote(&mut self, host: &str) {
+        // Dropping a pending task cancels its reply. Preserve a failure so an
+        // empty result from the remaining machines cannot authorize a launch.
+        if let Some(search) = self.remote_searches.get_mut(host) {
+            search.state = State::Failed;
+        }
+    }
+
     /// An empty list is conclusive only after every source answered this query.
     pub(super) fn no_message_matches(&self, query: &str) -> bool {
         let empty = |page: &MessagePage| page.query == query && page.hits.is_empty();
@@ -142,7 +150,7 @@ impl Workbench {
             self.search.remote_searches.insert(
                 host,
                 RemoteSearch {
-                    instance,
+                    instance: instance.into(),
                     state: State::Pending { _task: task },
                 },
             );
@@ -154,7 +162,7 @@ impl Workbench {
         let search = self.search.remote_searches.get(host)?;
         let view = self.machine_view_by_host(host)?;
         let store = &view.read(cx).store;
-        (store.workspace_instance() == Some(search.instance.as_str())
+        (store.workspace_instance() == Some(search.instance.as_ref())
             && hosts::embedded_link(store) == crate::machines::Link::Online)
             .then_some(view)
     }
@@ -182,7 +190,9 @@ impl Workbench {
             }
             _ => State::Failed,
         };
-        if let Some(search) = self.search.remote_searches.get_mut(host) {
+        if let Some(search) = self.search.remote_searches.get_mut(host)
+            && search.pending()
+        {
             search.state = state;
             self.pane_changed(cx);
         }
@@ -194,12 +204,13 @@ impl Workbench {
             .search
             .remote_searches
             .iter()
-            .filter_map(|(host, search)| Some((host, search.page()?)))
-            .filter(|(_, page)| page.query == query)
-            .flat_map(|(host, page)| {
+            .filter_map(|(host, search)| Some((host, &search.instance, search.page()?)))
+            .filter(|(_, _, page)| page.query == query)
+            .flat_map(|(host, instance, page)| {
                 page.hits.iter().map(move |hit| {
                     let row = Hit::RemoteMessage {
                         host: host.clone(),
+                        instance: instance.clone(),
                         hit: hit.clone(),
                     };
                     (hit.position.at, row)
@@ -238,6 +249,7 @@ impl Workbench {
     pub(super) fn open_remote_message(
         &mut self,
         host: String,
+        instance: &str,
         hit: MessageMatch,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -253,6 +265,7 @@ impl Workbench {
             .search
             .remote_searches
             .get(&host)
+            .filter(|s| s.instance.as_ref() == instance)
             .and_then(RemoteSearch::page)
             .filter(|p| p.query == self.search_query(cx) && p.hits.contains(&hit))
             .cloned()
@@ -269,6 +282,12 @@ impl Workbench {
             let query = page.query.clone();
             w.search.observed_query = query.clone();
             w.set_query(&query, cx);
+            // Back must keep a result selected even beyond the first six.
+            if page.hits.len() > COLLAPSED {
+                w.search
+                    .shown
+                    .insert(t!("聊天正文"), page.hits.len() - COLLAPSED);
+            }
             w.search.message_result = Some(page);
             w.search.index = (w.search_sections(&query).iter())
                 .flat_map(|s| &s.hits)
@@ -295,7 +314,7 @@ impl Workbench {
         let hits = self.remote_message_hits(&self.search_query(cx));
         (hits.into_iter())
             .filter_map(|hit| match hit {
-                Hit::RemoteMessage { host, hit } => Some((host, hit.text)),
+                Hit::RemoteMessage { host, hit, .. } => Some((host, hit.text)),
                 _ => None,
             })
             .collect()
@@ -460,12 +479,14 @@ mod tests {
         let ssh = bench(cx, "same", Workspace::default());
         let relay = bench(cx, "same", Workspace::default());
         let other = bench(cx, "other", Workspace::default());
+        let tied = bench(cx, "other", Workspace::default());
         let loopback = bench(cx, "here", Workspace::default());
         local.update_in(cx, |w, window, cx| {
             for (host, instance, revision, view) in [
                 ("ssh", "same", 4, ssh.clone()),
                 ("relay", "same", 5, relay.clone()),
                 ("different", "other", 5, other),
+                ("tied", "other", 5, tied),
                 ("loopback", "here", 1, loopback),
             ] {
                 let route = Remote::fixed(Spec::new(host.into()), vec![], vec![]);
@@ -478,6 +499,7 @@ mod tests {
             assert_eq!(w.search.remote_searches.len(), 2);
             assert!(w.search.remote_searches.contains_key("relay"));
             assert!(w.search.remote_searches.contains_key("different"));
+            assert!(!w.search.remote_searches.contains_key("tied"));
             w.receive_remote_messages("relay", QUERY.into(), found(vec![message()]), cx);
             w.receive_remote_messages("different", QUERY.into(), found(vec![message()]), cx);
             assert!(!w.search.no_message_matches(QUERY));
@@ -520,6 +542,252 @@ mod tests {
             assert!(w.hosts.showing.is_none() && !replacement.read(cx).search.is_open());
             assert!(w.search.is_open() && !w.search.no_message_matches(QUERY));
             assert!(w.remote_message_hits(QUERY).is_empty());
+        });
+    }
+}
+
+#[cfg(all(test, feature = "visual-test"))]
+mod window_tests {
+    use super::*;
+    use crate::machines::{Link, Remote, Spec};
+    use crate::workbench::tests::{bench, fixture};
+    use fibo_core::content::{Content, Turn};
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn next_waiting_in_an_empty_palette_keeps_the_remote_background_space(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let here = bench(cx, "here", Workspace::default());
+        let mut workspace = fixture();
+        let s = &mut workspace.agent_sessions[0];
+        s.terminal = None;
+        s.outcome = Outcome::Open;
+        workspace.background_jobs.push(BackgroundJob {
+            runtime: s.runtime,
+            cli_session_id: s.cli_session_id.clone(),
+            id: "job".into(),
+        });
+        workspace.content.insert(
+            s.id.clone(),
+            Content {
+                interactive: true,
+                turn: Turn::Waiting,
+                updated: now(),
+                ..Default::default()
+            }
+            .into(),
+        );
+        let remote = Remote::new(Spec::new("far".into()));
+        {
+            let mut view = remote.view.lock().unwrap();
+            view.link = Link::Online;
+            view.snapshot = Some(("far".into(), 1));
+            view.board_history = board::remote::board_history(&workspace, &[], now()).into();
+        }
+        let far = bench(cx, "far", workspace);
+        far.update(cx, |w, _| w.store.begin_busy(None));
+        here.update_in(cx, |w, window, cx| {
+            w.machines.push(remote);
+            w.hosts.views.push(("far".into(), far.clone()));
+            w.refresh_remote_waiting();
+            w.sidebar.space_filter = Some(SpaceFilter::new(Some("far"), "space"));
+            assert!(w.needs_you().is_empty());
+            assert_eq!(w.wants().0, 1);
+            assert!(
+                w.search_sections("")
+                    .iter()
+                    .any(|s| s.hits.contains(&Hit::NextWaiting(1)))
+            );
+            w.open_hit(Hit::NextWaiting(1), window, cx);
+            assert_eq!(w.sidebar.filtered_space(Some("far")), Some("space"));
+            assert_eq!(far.read(cx).overview.drawer.as_deref(), Some("history"));
+        });
+    }
+
+    fn page() -> MessagePage {
+        MessagePage {
+            query: "needle".into(),
+            hits: vec![],
+            trail: vec![],
+            next: None,
+        }
+    }
+
+    #[gpui::test]
+    fn only_a_successful_empty_search_can_start_a_session(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let here = bench(cx, "here", Workspace::default());
+        here.update(cx, |w, _| {
+            let search = &mut w.search;
+            search.open = true;
+            search.message_result = Some(page());
+            search.remote_searches.insert(
+                "far".into(),
+                RemoteSearch {
+                    instance: "pending".into(),
+                    state: State::Pending {
+                        _task: gpui::Task::ready(()),
+                    },
+                },
+            );
+            assert!(!search.no_message_matches("needle"));
+            search.remote_searches.clear();
+            search.remote_searches.insert(
+                "far".into(),
+                RemoteSearch {
+                    instance: "far".into(),
+                    state: State::Failed,
+                },
+            );
+            assert!(!search.no_message_matches("needle"));
+            search.remote_searches.clear();
+            assert!(search.no_message_matches("needle"));
+            assert!(!search.no_message_matches("a newer query"));
+        });
+    }
+
+    #[gpui::test]
+    fn back_from_a_remote_message_keeps_a_hit_past_the_first_six(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let here = bench(cx, "here", Workspace::default());
+        let mut workspace = fixture();
+        workspace.content.insert(
+            "history".into(),
+            Content {
+                interactive: true,
+                ..Default::default()
+            }
+            .into(),
+        );
+        let far = bench(cx, "far", workspace);
+        let mut page = page();
+        page.hits = (0..=COLLAPSED as i64)
+            .map(|offset| MessageMatch {
+                position: MessagePosition {
+                    at: 1,
+                    session: "history".into(),
+                    inode: 1,
+                    offset,
+                    ordinal: 0,
+                },
+                generation: "g".into(),
+                user: false,
+                text: "needle".into(),
+            })
+            .collect();
+        let last = page.hits.last().unwrap().clone();
+        here.update_in(cx, |w, window, cx| {
+            w.hosts.views.push(("far".into(), far.clone()));
+            w.open_palette(window, cx);
+            w.set_query("needle", cx);
+            w.search.remote_searches.insert(
+                "far".into(),
+                RemoteSearch {
+                    instance: "far".into(),
+                    state: State::Ready(page),
+                },
+            );
+            w.open_remote_message("far".into(), "far", last.clone(), window, cx);
+        });
+        far.update(cx, |w, cx| {
+            assert!(w.back_to_search_results(cx));
+            let rows = w.search_sections("needle");
+            assert_eq!(
+                rows.iter().flat_map(|s| &s.hits).nth(w.search.index),
+                Some(&Hit::Message(last))
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn retired_search_is_inert_when_the_alias_is_reused(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let here = bench(cx, "here", Workspace::default());
+        let far = bench(cx, "old-instance", fixture());
+        let replacement = bench(cx, "new-instance", fixture());
+        let mut page = page();
+        page.hits.push(MessageMatch {
+            position: MessagePosition {
+                at: 1,
+                session: "history".into(),
+                inode: 1,
+                offset: 0,
+                ordinal: 0,
+            },
+            generation: "g".into(),
+            user: false,
+            text: "needle".into(),
+        });
+        here.update_in(cx, |w, window, cx| {
+            w.open_palette(window, cx);
+            w.set_query("needle", cx);
+            w.machines.push(Remote::new(Spec::new("far".into())));
+            w.machines.push(Remote::new(Spec::new("pending".into())));
+            w.hosts.views.push(("far".into(), far.clone()));
+            w.search.remote_searches.insert(
+                "far".into(),
+                RemoteSearch {
+                    instance: "old-instance".into(),
+                    state: State::Ready(page.clone()),
+                },
+            );
+            w.search.remote_searches.insert(
+                "pending".into(),
+                RemoteSearch {
+                    instance: "pending".into(),
+                    state: State::Pending {
+                        _task: gpui::Task::ready(()),
+                    },
+                },
+            );
+            let queued = w.remote_message_hits("needle").pop().unwrap();
+            // If the workbench changed before the sidebar observed it, the click is stale too.
+            w.visual_set_host_view("far", Some(replacement.clone()));
+            w.open_hit(queued.clone(), window, cx);
+            assert!(w.search.is_open());
+            assert!(w.hosts.showing.is_none());
+            w.replace_machines(Vec::new(), cx);
+            assert!(w.remote_message_hits("needle").is_empty());
+            assert!(
+                w.search
+                    .remote_searches
+                    .values()
+                    .all(|s| matches!(s.state, State::Failed))
+            );
+            w.receive_remote_messages(
+                "pending",
+                "needle".into(),
+                Some(Reply::MessageMatches {
+                    messages: vec![],
+                    next: None,
+                }),
+                cx,
+            );
+            assert!(matches!(
+                w.search.remote_searches["pending"].state,
+                State::Failed
+            ));
+            w.search.message_result = Some(self::page());
+            assert!(!w.search.no_message_matches("needle"));
+
+            // Even a byte-for-byte identical message belongs to the new workspace now.
+            w.machines.push(Remote::new(Spec::new("far".into())));
+            w.hosts.views.push(("far".into(), replacement.clone()));
+            w.search.remote_searches.insert(
+                "far".into(),
+                RemoteSearch {
+                    instance: "new-instance".into(),
+                    state: State::Ready(page),
+                },
+            );
+            w.open_hit(queued, window, cx);
+            assert!(w.search.is_open());
+            assert!(w.hosts.showing.is_none());
+            assert!(!replacement.read(cx).search.is_open());
+            let current = w.remote_message_hits("needle").pop().unwrap();
+            w.open_hit(current, window, cx);
+            assert_eq!(w.hosts.showing.as_deref(), Some("far"));
+            assert!(replacement.read(cx).search.is_open());
         });
     }
 }

@@ -148,14 +148,14 @@ impl Workbench {
         } else {
             None
         };
-        let (text, todos) = offer.unwrap_or((text, Vec::new()));
+        let (text, offer) = offer.map_or((text, None), |(text, offer)| (text, Some(offer)));
         let text = match &decision.session.remote {
             Some(remote) => t!("{text}（{machine}）", text, machine = remote.name),
             None => text,
         };
         let undo = Some(Rc::new(decision.reversed(version.to_owned())));
-        if !todos.is_empty() {
-            self.put_toast(text, undo, false, todos, todo_offer::OFFER_FOR, cx);
+        if offer.is_some() {
+            self.put_toast(text, undo, false, offer, todo_offer::OFFER_FOR, cx);
         } else {
             self.show_toast(text, undo, false, cx);
         }
@@ -194,21 +194,32 @@ impl Workbench {
     pub(super) fn complete_offered_todos(
         &mut self,
         undo: Option<&Decision>,
-        todos: &[String],
+        offer: &todo_offer::Offer,
         cx: &mut Context<Self>,
     ) {
         let complete = |owner: &mut Self, cx: &mut Context<Self>| {
-            for todo in todos {
-                owner.complete_todo(todo, cx);
+            if owner
+                .session_todo_offer(&offer.session)
+                .is_none_or(|(_, current)| current != *offer)
+            {
+                return false;
             }
+            for (todo, _) in &offer.todos {
+                owner.complete_linked_todo(todo, &offer.session, cx);
+            }
+            true
         };
-        match undo {
-            Some(change) => {
-                if change.on_owner(self, cx, complete).is_none() {
-                    self.card_changed(cx);
-                }
-            }
+        let completed = match undo {
+            Some(change) => change.on_owner(self, cx, complete) == Some(true),
             None => complete(self, cx),
+        };
+        if !completed {
+            self.show_toast(
+                t!("这次看到的结局已变，请刷新后再操作").into(),
+                None,
+                true,
+                cx,
+            );
         }
     }
 }
@@ -301,7 +312,14 @@ mod tests {
             w.store.begin_busy(None);
             w.session_todo_offer("tasked").unwrap().1
         });
-        assert_eq!(todos, ["task", "other"]);
+        assert_eq!(
+            todos
+                .todos
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>(),
+            ["task", "other"]
+        );
         local.update(cx, |w, cx| {
             w.store.begin_busy(None);
             let route = Remote::new(Spec::new("far".into()));
@@ -327,16 +345,17 @@ mod tests {
                 request: Some(_),
                 version,
                 edit:
-                    Edit::SetTaskOutcome {
+                    Edit::CompleteLinkedTodo {
                         id,
-                        seen: Some(Outcome::Open),
-                        outcome: Outcome::Completed,
+                        session,
+                        seen: Outcome::Open,
                     },
             } = &save
             else {
                 panic!("expected a named to-do decision");
             };
             assert_eq!(id, "task");
+            assert_eq!(session, "tasked");
             assert_eq!(Some(version), w.workspace.task_outcome_version(id).as_ref());
             assert!(w.store.next_queued().is_none());
             let mut failure = requests::Receipt::new(
@@ -376,12 +395,14 @@ mod tests {
             assert_ne!(Some(id), receipt.id);
             assert_eq!(
                 edit,
-                Edit::CloseCompleted {
+                Edit::CloseTaskPane {
+                    task: "task".into(),
+                    task_version: "written".into(),
                     run: original,
                     turn: "seen".into(),
                     input: 0,
                     failed_at: None,
-                    version: "written".into(),
+                    version: w.workspace.session_outcome_version("tasked").unwrap(),
                 }
             );
             assert!(w.store.next_queued().is_none());

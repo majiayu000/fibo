@@ -16,7 +16,7 @@ pub(in crate::workbench) fn board_sessions_in(
     w.agent_sessions
         .iter()
         .map(|s| &**s)
-        .filter(|s| sessions::session_hidden_in(w, s).is_none() && keep(s))
+        .filter(|s| keep(s))
         .filter_map(|s| column_of(w, s, now).map(|c| (c, s)))
         .collect()
 }

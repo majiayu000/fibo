@@ -2,6 +2,17 @@
 use super::*;
 
 impl Workbench {
+    /// Only the space that narrowed this list can offer a launch here.
+    pub(super) fn empty_space_target(&self, local_hidden: bool) -> Option<&SpaceFilter> {
+        let filter = self.sidebar.space_filter.as_ref()?;
+        match filter.host.as_ref() {
+            None if !local_hidden && self.local_list_space() == Some(filter.id.as_str()) => {
+                Some(filter)
+            }
+            Some(_) if self.machine_space_of(self.machine_scope()?).is_some() => Some(filter),
+            _ => None,
+        }
+    }
     pub(in crate::workbench) fn sidebar_view(
         &self,
         space_name: &str,
@@ -183,12 +194,13 @@ impl Workbench {
             );
         }
         let local_hidden = self.local_hidden();
-        let only = self.local_sidebar_space();
-        let sessions = if local_hidden {
-            SidebarSessions::default()
+        let only = self.local_list_space();
+        let rows = if local_hidden {
+            SidebarRows::default()
         } else {
-            self.sidebar_sessions(only)
+            self.sidebar_rows(only, self.sidebar.preset().group)
         };
+        let closed = rows.recent_closed;
         // The one row lit: what is in front, wherever the view went (a peek, another
         // machine drawn here, this machine's focused pane).
         let current = self.in_front(cx);
@@ -213,19 +225,12 @@ impl Workbench {
             );
         }
         // Sessions only: the terminals with none count under their own heading.
-        let listed_count = sessions.len();
+        let listed_count = rows.open.len() + rows.pinned.len();
         sidebar = sidebar.child(self.sessions_header(listed_count, cx));
-        let (rows, more, closed) = self.session_list(sessions, current.as_deref(), cx);
+        let (rows, more, owns_closed) = self.session_list(rows, current.as_deref(), cx);
         // The combined list can have remote or ended rows with no local sessions.
         let empty = listed_count == 0 && unread.is_empty() && rows.is_empty() && closed == 0;
-        if empty
-            && let Some(filter) = &self.sidebar.space_filter
-            && empty_space_shown(
-                filter.host.is_none(),
-                local_hidden,
-                self.machine_scope().is_some(),
-            )
-        {
+        if empty && let Some(filter) = self.empty_space_target(local_hidden) {
             sidebar = sidebar.child(self.empty_space(filter.clone(), cx));
         } else if !local_hidden && empty {
             sidebar = sidebar.child(
@@ -260,10 +265,10 @@ impl Workbench {
                 .when(recent, |d| d.mx(px(T::S8)))
                 .text_size(px(T::META))
                 .text_color(T::color(T::link()))
-                .on_click(cx.listener(|this, _, _, cx| this.show_overview(cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.local_overflow(false, cx))),
             );
         }
-        if closed > 0 {
+        if !owns_closed && closed > 0 {
             sidebar = sidebar.child(self.closed_sessions_button(None, closed, cx));
         }
         // Last of this machine's list, so 另有 and 已关闭 stay with the sessions they count.
@@ -494,31 +499,5 @@ impl Workbench {
                     .focus_visible(super::super::render::session_keys::focus_ring)
                     .on_click(cx.listener(|this, _, window, cx| this.show_settings(window, cx))),
             )
-    }
-}
-
-/// Whether this list owns the empty-space note for the picked space. A space on this
-/// machine needs this machine's rows on the list: with 本机 folded (or another machine
-/// shown alone) the list is empty because it is hidden, not because the space is.
-/// A space on another machine shows here only when that machine is shown alone.
-fn empty_space_shown(local_filter: bool, local_hidden: bool, machine_scoped: bool) -> bool {
-    if local_filter {
-        !local_hidden
-    } else {
-        machine_scoped
-    }
-}
-
-#[cfg(test)]
-mod empty_space_tests {
-    use super::empty_space_shown;
-
-    #[test]
-    fn folded_local_machine_hides_the_empty_space_note() {
-        assert!(empty_space_shown(true, false, false));
-        assert!(!empty_space_shown(true, true, false));
-        assert!(!empty_space_shown(true, true, true));
-        assert!(empty_space_shown(false, true, true));
-        assert!(!empty_space_shown(false, false, false));
     }
 }

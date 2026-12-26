@@ -364,6 +364,29 @@ impl Workspace {
         edit: Edit,
         snapshot: Option<&Workspace>,
     ) -> Result<(), String> {
+        // A todo receipt only authorizes a close for a session still
+        // working on that exact decision. Reopening and closing invalidates it.
+        let task_close = if let Edit::CloseTaskPane {
+            task,
+            task_version,
+            run,
+            ..
+        } = &edit
+        {
+            let facts = snapshot.ok_or(t!("完成记录、运行的 Agent 或轮次已变化，已保留画面"))?;
+            if facts.task_outcomes.get(task) != Some(&Outcome::Completed)
+                || facts.task_outcome_version(task).as_ref() != Some(task_version)
+                || facts
+                    .current_agent(&run.terminal)
+                    .and_then(|s| s.task.as_ref())
+                    != Some(task)
+            {
+                return Err(t!("完成记录、运行的 Agent 或轮次已变化，已保留画面").into());
+            }
+            true
+        } else {
+            false
+        };
         match edit {
             Edit::Settings(_) => return Err(t!("请更新 Fibo 后再改设置，现有设置已保留").into()),
             Edit::SetSetting(change) => self.settings = self.settings.changed(change)?,
@@ -389,6 +412,20 @@ impl Workspace {
                     id,
                     seen: Some(seen),
                     outcome: remind_in_an_hour(),
+                });
+            }
+            Edit::CompleteLinkedTodo { id, session, seen } => {
+                if !self
+                    .session_todos(&session, crate::time::now())
+                    .iter()
+                    .any(|t| t.id == id)
+                {
+                    return Err(t!("待办刚被改过，请核对最新内容后再保存").into());
+                }
+                return self.edit(Edit::SetTaskOutcome {
+                    id,
+                    outcome: Outcome::Completed,
+                    seen: Some(seen),
                 });
             }
             Edit::SetTaskOutcome { id, outcome, seen } => {
@@ -594,20 +631,21 @@ impl Workspace {
                 turn,
                 failed_at,
                 version,
+            }
+            | Edit::CloseTaskPane {
+                run,
+                input,
+                turn,
+                failed_at,
+                version,
+                ..
             } => {
                 let changed = t!("完成记录、运行的 Agent 或轮次已变化，已保留画面");
                 let facts = snapshot.ok_or(changed)?;
                 let s = facts.current_agent(&run.terminal).ok_or(changed)?;
                 let c = facts.content.get(&s.id).ok_or(changed)?;
-                // A task decision settles its linked sessions without writing their
-                // individual outcomes. The receipt names the task, host and exact change.
-                let completed = s.outcome == Outcome::Completed
-                    && facts.session_outcome_version(&s.id).as_ref() == Some(&version);
-                let task_completed = s.task.as_ref().is_some_and(|task| {
-                    facts.task_outcomes.get(task) == Some(&Outcome::Completed)
-                        && facts.task_outcome_version(task).as_ref() == Some(&version)
-                });
-                if !(completed || task_completed)
+                if (!task_close && s.outcome != Outcome::Completed)
+                    || facts.session_outcome_version(&s.id).as_ref() != Some(&version)
                     || facts.current_turn(&s.id) != Some(turn.as_str())
                     || facts.agent_run(&run.terminal).as_ref() != Some(&run)
                     || crate::status::live_terminal(facts, s).is_none()

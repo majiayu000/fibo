@@ -3,22 +3,18 @@
 use super::*;
 
 impl Workbench {
-    /// The top bar's count per status across every open session, grouped and hidden as
-    /// the overview does; one opens the overview with that group shown.
-    /// The terminal style's right end of the status line: `✕ 2  ◐ 1  ✓ 3`, each a way
-    /// into 鸟瞰. Zero counts are left out.
+    /// Each terminal-style glyph counts its own state. Zeroes are left out.
     pub(super) fn status_glyphs(&self, cx: &Context<Self>) -> gpui::Div {
-        // This machine's sessions in Fibo's terminals, of those the top bar's 需要你 counts.
-        let facts = self.facts();
-        let counts = [self.needs_you().len(), facts.working, facts.review];
-        const SHOWN: [Status; 3] = [Status::Error, Status::Running, Status::Review];
+        let counts = self
+            .facts()
+            .glyph_counts(&self.workspace, self.store.recognition());
         let mut row = div()
             .flex_shrink_0()
             .flex()
             .items_center()
             .gap(px(T::S10))
             .font_features(T::tabular());
-        for (group, count) in SHOWN.into_iter().zip(counts).filter(|(_, n)| *n > 0) {
+        for (group, count) in counts.into_iter().filter(|(_, n)| *n > 0) {
             row = row.child(
                 div()
                     .id(gpui::SharedString::from(format!(

@@ -109,6 +109,22 @@ fn one_put_off_stays_listed_as_put_off() {
     assert!(!o.needs_you);
 }
 
+#[test]
+fn a_deferred_background_prompt_stays_reachable_without_counting_until_due() {
+    let mut w = every_state();
+    in_background(&mut w, "deferred");
+    let o = find(&w, "deferred").unwrap();
+    assert_eq!(o.outcome.as_deref(), Some("deferred"));
+    assert_eq!(o.phase, rp::Phase::Waiting);
+    assert!(!o.needs_you);
+    let due = others(&w, now() + 3601);
+    assert!(
+        due.rows
+            .iter()
+            .any(|o| o.session == "deferred" && o.needs_you)
+    );
+}
+
 /// The gap this file is for: the desktop counts it in 要你处理, the phone had nothing.
 #[test]
 fn a_background_conversation_that_asks_needs_you_as_the_desktop_counts_it() {
@@ -176,6 +192,38 @@ fn hidden_and_put_aside_ones_stay_off() {
     })
     .unwrap();
     assert!(others(&w, now()).rows.is_empty());
+}
+
+#[test]
+fn a_background_question_survives_a_full_page_of_newer_external_runs() {
+    let mut w = every_state();
+    in_background(&mut w, "waiting");
+    let template = session(&mut w, "running").clone();
+    let at = now();
+    Arc::make_mut(w.content.get_mut("waiting").unwrap()).updated = at - 60;
+    for i in 0..MOST {
+        let id = format!("external-{i}");
+        w.agent_sessions.push(
+            AgentSession {
+                id: id.clone(),
+                cli_session_id: id.clone(),
+                current: false,
+                terminal: None,
+                updated: at,
+                ..template.clone()
+            }
+            .into(),
+        );
+        w.content.insert(id, w.content["running"].clone());
+    }
+    let all = others(&w, at);
+    assert_eq!(all.rows.len(), MOST);
+    assert!(all.more > 0);
+    assert!(
+        all.rows
+            .iter()
+            .any(|o| o.session == "waiting" && o.needs_you)
+    );
 }
 
 #[test]
@@ -318,4 +366,41 @@ fn a_card_names_the_space_that_would_quiet_it_when_it_is_another() {
     let tab = w.tabs.iter_mut().find(|t| t.id == "tab-review").unwrap();
     tab.space = "other".into();
     assert_eq!(home(&w).as_deref(), Some("other"));
+}
+
+#[test]
+fn due_background_is_visible() {
+    let mut w = every_state();
+    let at = now();
+    in_background(&mut w, "review");
+    w.change_outcome(
+        "review",
+        Outcome::Deferred {
+            reason: "later".into(),
+            until: at + 5,
+        },
+        at,
+        "snooze",
+    )
+    .unwrap();
+    let read = |w: &Workspace, at| {
+        let item = others(w, at)
+            .rows
+            .into_iter()
+            .find(|o| o.session == "review")
+            .unwrap();
+        serde_json::to_value(item).unwrap()
+    };
+    let before = read(&w, at + 4);
+    assert_eq!(before["outcome"], "deferred");
+    assert!(before.get("reminder_due").is_none());
+    assert_eq!(read(&w, at + 5)["reminder_due"], true);
+    assert!(w.expire_outcomes(at + 5));
+    let due = read(&w, at + 5);
+    assert_eq!(due["outcome"], "open");
+    assert_eq!(due["status"], "review");
+    assert_eq!(due["reminder_due"], true);
+    assert_eq!(read(&w, at + 6), due);
+    Arc::make_mut(w.content.get_mut("review").unwrap()).turn_started = at + 7;
+    assert!(read(&w, at + 8).get("reminder_due").is_none());
 }

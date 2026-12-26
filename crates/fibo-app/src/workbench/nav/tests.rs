@@ -219,6 +219,9 @@ mod routes {
         local.update_in(cx, |w, window, cx| {
             w.machines.push(alias("far"));
             w.hosts.views.push(("far".into(), remote));
+            w.refresh_remote_waiting();
+            w.sidebar.preset = "machine-rail".into();
+            w.set_machine_scope(Some("far".into()));
             w.draw_host("far".into(), cx);
             assert_eq!(w.needs_you().len(), 1);
             assert_eq!(status_of(&w.workspace, w.needs_you()[0]), Status::Waiting);
@@ -234,12 +237,46 @@ mod routes {
             );
             assert_eq!(w.here_key(cx).as_deref(), Some("fork"));
             assert!(w.nav.pending_focus);
+            assert_eq!(w.machine_scope(), None);
             w.go_back(window, cx);
+            assert_eq!(w.machine_scope(), Some(0));
             assert_eq!(w.hosts.showing.as_deref(), Some("far"));
             assert_eq!(
                 w.here_key(cx).as_deref(),
                 Some("remote:same-machine:shared")
             );
+        });
+    }
+
+    #[gpui::test]
+    fn back_restores_preview_on_a_remote_machine_over_the_original_local_tab(
+        cx: &mut TestAppContext,
+    ) {
+        let cx = cx.add_empty_window();
+        let local = bench(cx, "here", fibo_core::sample::every_state());
+        let relay = bench(cx, "same-instance", Workspace::default());
+        local.update_in(cx, |w, window, cx| {
+            cx.set_global(crate::ui::peek::PeekChoice(true));
+            w.store.begin_busy(None);
+            w.nav.space = "space".into();
+            w.nav.tab = Some("tab-running".into());
+            w.nav.focused = Some("pty-running".into());
+            w.machines.push(alias("relay"));
+            w.hosts.views.push(("relay".into(), relay));
+            w.refresh_remote_waiting();
+            w.sidebar.preset = "machine-rail".into();
+            let key = "remote:same-machine:shared";
+            let (index, row) = w.remote_row_with_key("relay", key).unwrap();
+            w.open_remote_peek(index, row.card, &row.host_name, window, cx);
+            assert_eq!(w.here_key(cx).as_deref(), Some(key));
+            w.open_notice("error", window, cx);
+            assert_eq!(w.here_key(cx).as_deref(), Some("error"));
+            w.go_back(window, cx);
+            assert_eq!(w.machine_scope(), Some(index));
+            assert_eq!(w.here_key(cx).as_deref(), Some(key));
+            assert_eq!(w.nav.tab.as_deref(), Some("tab-running"));
+            w.dismiss_peek(cx);
+            assert_eq!(w.here_key(cx).as_deref(), Some("running"));
         });
     }
 
@@ -306,11 +343,17 @@ mod routes {
         local.update_in(cx, |w, window, cx| {
             w.machines.push(alias("relay"));
             w.hosts.views.push(("relay".into(), far));
+            w.refresh_remote_waiting();
+            w.sidebar.preset = "machine-rail".into();
+            w.set_machine_scope(Some("relay".into()));
             w.draw_host("relay".into(), cx);
             w.open_notice("fork", window, cx);
+            assert_eq!(w.machine_scope(), None);
+            assert!(!w.local_hidden());
             assert!(w.board_in_front());
             assert_eq!(w.here_key(cx).as_deref(), Some("fork"));
             w.go_back(window, cx);
+            assert_eq!(w.machine_scope(), Some(0));
             assert_eq!(w.hosts.showing.as_deref(), Some("relay"));
             assert_eq!(
                 w.here_key(cx).as_deref(),
@@ -329,6 +372,7 @@ mod routes {
             w.machines.push(alias("relay"));
             w.hosts.views.push(("relay".into(), far));
             w.refresh_remote_waiting();
+            w.sidebar.preset = "machine-rail".into();
             w.nav.focused = Some("covered".into());
             w.enter_card(&w.workspace.agent_sessions[0].clone(), window, cx);
             assert_eq!(w.visual_lit_rows(cx), ["fork"]);
@@ -339,7 +383,9 @@ mod routes {
                 Some(board::remote::remote_session_id(0, "fork"))
             );
             assert_eq!(w.visual_lit_rows(cx), ["remote:same-machine:fork"]);
+            assert_eq!(w.machine_scope(), Some(0));
             w.go_back(window, cx);
+            assert_eq!(w.machine_scope(), None);
             assert!(w.board_in_front());
             assert_eq!(w.here_key(cx).as_deref(), Some("fork"));
         });

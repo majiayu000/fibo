@@ -70,12 +70,14 @@ pub(super) fn list_json(w: &Workspace) -> Vec<serde_json::Value> {
 }
 /// `fibo list`'s rows for people: a conversation by its own name, a bare shell by its tab's.
 pub(super) fn list_lines(w: &Workspace) -> Vec<super::list_text::Line> {
+    let at = fibo_core::content::now();
     list_rows(w)
         .into_iter()
         .map(|(t, s, _, tab)| super::list_text::Line {
             id: t.id.clone(),
             agent: s.map(|s| agent_label(s.runtime)),
-            status: status(w, &t.id),
+            status: s.map(|s| status::of(w, s, at)),
+            needs_you: s.is_some_and(|s| w.needs_you(s, at)),
             // The conversation's own name, as the window, the phone and --json say it; a tab
             // holds several, and its name made two rows read the same (2026-11-17).
             title: s.map_or(tab, |s| w.session_title(s)),
@@ -122,5 +124,37 @@ pub(super) fn read(a: Args) -> io::Result<()> {
             Ok(())
         }
         other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_attention_matches_scope() {
+        let mut w = fibo_core::sample::every_state();
+        let cases = ["waiting", "deferred", "hidden"];
+        w.agent_sessions.retain(|s| cases.contains(&s.id.as_str()));
+        w.terminals
+            .retain(|t| cases.iter().any(|case| t.id == format!("pty-{case}")));
+        w.terminals.reverse();
+        let list = |w: &Workspace| super::super::list_text::render(list_lines(w), "", false);
+        let header = |n| {
+            format!(
+                "3 个终端 · {} {n} · {} 0",
+                status::needs_you_word(),
+                Status::Running.label()
+            )
+        };
+        let out = list(&w);
+        assert!(out.starts_with(&header(1)), "{out}");
+        assert!(
+            out.lines().nth(1).unwrap().ends_with("pty-waiting"),
+            "{out}"
+        );
+        w.quiet_spaces.insert("space".into());
+        let quiet = list(&w);
+        assert!(quiet.starts_with(&header(0)), "{quiet}");
     }
 }

@@ -54,10 +54,12 @@ impl Workbench {
             return self.overview.here.clone();
         }
         let focused = self.nav.focused.as_ref()?;
-        Some(
-            self.current_agent(focused)
-                .map_or_else(|| focused.clone(), |s| s.id.clone()),
-        )
+        Some(self.local_terminal_key(focused))
+    }
+    /// First prompts can appear on an existing session, even when the session is deferred.
+    pub(in crate::workbench) fn local_terminal_key(&self, terminal: &str) -> String {
+        self.current_agent(terminal)
+            .map_or_else(|| terminal.to_owned(), |s| s.id.clone())
     }
     /// What the view is on, as ⌘J counts its place in the queue: what is in front, else
     /// the board's card.
@@ -107,6 +109,8 @@ impl Workbench {
             && let Some((index, row)) = self.remote_row_with_key(host, &peek.terminal)
             && row.card.session.as_deref().unwrap_or_default() == peek.session
         {
+            self.nav.pending_focus = false;
+            self.reveal_machine(Some(index), Some(&row.card.space));
             self.open_remote_peek(index, row.card, &row.host_name, window, cx);
             return;
         }
@@ -131,21 +135,34 @@ impl Workbench {
             None => terminal.to_owned(),
         };
         if key == peek.terminal {
-            self.click_row(host, &session.clone(), None, window, cx);
+            let session = session.clone();
+            self.nav.pending_focus = false;
+            self.click_row(host, &session, None, window, cx);
         }
     }
 
     fn restore_page(&mut self, to: Spot, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(host) = to
-            .host
-            .filter(|h| self.hosts.views.iter().any(|(v, _)| v == h))
+        if let Some(host) = to.host
+            && let Some(view) = self.machine_view_by_host(&host)
+            && let Some(route) = self.machine_index(&host)
         {
+            let workspace = &view.read(cx).workspace;
+            let space = match &to.hosted {
+                Some(HostedSpot::Terminal(id)) => {
+                    workspace.terminal_tab(id).map(|tab| tab.space.as_str())
+                }
+                Some(HostedSpot::History(id)) => workspace
+                    .agent_sessions
+                    .iter()
+                    .find(|s| s.id == *id)
+                    .and_then(|s| workspace.session_space(s)),
+                None => None,
+            };
+            self.reveal_machine(Some(route), space);
             let go = match to.hosted {
                 Some(HostedSpot::Terminal(id)) => Some(id),
                 Some(HostedSpot::History(id)) => {
-                    if let Some(route) = self.machine_index(&host)
-                        && self.open_remote_board_session(route, &id, window, cx)
-                    {
+                    if self.open_remote_board_session(route, &id, window, cx) {
                         return;
                     }
                     None
@@ -156,6 +173,7 @@ impl Workbench {
             return;
         }
         let (space, tab, overview, detail) = to.page;
+        self.reveal_machine(None, Some(&space));
         if overview {
             self.leave_host(cx);
             self.nav.space = space;

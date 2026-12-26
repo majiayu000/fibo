@@ -212,6 +212,8 @@ pub(super) enum SessionAction {
     Rename,
     /// Closes this terminal's pane, asking first while its Agent runs.
     Close(String),
+    /// The containing todo, when it is what closed the session.
+    ParentTodo(String),
     /// 标记完成, 放弃 or 撤销结局: the same endings the session's card offers.
     Settle(Outcome, Box<ShownSession>),
 }
@@ -251,10 +253,7 @@ impl Workbench {
             cx.emit(super::hosts::HostEvent::ChooseSidebarPreset(id.to_owned()));
             return;
         }
-        self.sidebar.preset = id.to_owned();
-        self.sidebar.toggled.clear();
-        self.sidebar.motion.clear_folds();
-        self.sidebar.motion.arrive_plain();
+        self.sidebar.apply_preset(id);
         self.sidebar.save_preset();
         cx.notify();
     }

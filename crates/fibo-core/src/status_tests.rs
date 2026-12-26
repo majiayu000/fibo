@@ -276,11 +276,13 @@ fn a_todo_receipt_closes_only_its_original_idle_run_while_still_linked() {
         seen: None,
     };
     w.edit(set(Outcome::Completed)).unwrap();
-    let close = Edit::CloseCompleted {
+    let close = Edit::CloseTaskPane {
+        task: "task".into(),
+        task_version: w.task_outcome_version("task").unwrap(),
         run: w.agent_run("pty-tasked").unwrap(),
         turn: "seen".into(),
         failed_at: None,
-        version: w.task_outcome_version("task").unwrap(),
+        version: w.session_outcome_version("tasked").unwrap(),
         input: 0,
     };
     let keep = |change: fn(&mut Workspace)| {
@@ -293,6 +295,14 @@ fn a_todo_receipt_closes_only_its_original_idle_run_while_still_linked() {
         );
         assert!(next.terminal_tab("pty-tasked").is_some());
     };
+    keep(|w| {
+        w.edit(Edit::SetOutcome {
+            id: "tasked".into(),
+            seen: None,
+            outcome: Outcome::Completed,
+        })
+        .unwrap();
+    });
     keep(|w| w.agent_runs.get_mut("tasked").unwrap().token = "new".into());
     keep(|w| w.agent_runs.get_mut("tasked").unwrap().input = Some(1));
     keep(|w| w.agent_runs.get_mut("tasked").unwrap().input = None);

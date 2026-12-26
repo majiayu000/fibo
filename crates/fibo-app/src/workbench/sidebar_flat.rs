@@ -315,7 +315,6 @@ impl Workbench {
         end: End,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let open = session.clone();
         let key = there.map_or(session.id.as_str(), |r| r.key()).to_owned();
         let selected = there.map_or(current == Some(session.id.as_str()), |r| r.shown);
         let quiet = there.is_some_and(|r| r.quiet());
@@ -518,36 +517,7 @@ impl Workbench {
                     (None, None) => d,
                 }
             });
-        let row = row.when(!quiet && !dropped, |row| {
-            row.on_mouse_down(
-                gpui::MouseButton::Right,
-                self.open_session_menu(there.map(|r| r.host.clone()), session, cx),
-            )
-        });
-        let key_click = key.clone();
-        let row = row.when(!dropped, |d| {
-            d.on_click(
-                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                    if event.click_count() == 2 {
-                        this.dispatch_session_action(
-                            host.as_deref(),
-                            &open.id,
-                            &SessionAction::Rename,
-                            window,
-                            cx,
-                        );
-                    } else {
-                        this.click_row(
-                            host.as_deref(),
-                            &open,
-                            done.then_some(&key_click),
-                            window,
-                            cx,
-                        );
-                    }
-                }),
-            )
-        });
+        let row = self.session_interactions(row, there, session, done.then_some(key), cx);
         match there.filter(|r| r.quiet()) {
             Some(r) => self.machine_menu_on(row, r.index, cx),
             None => row,
@@ -584,10 +554,8 @@ impl Workbench {
             })
             .unwrap_or_else(|| t!("没有留下回复").into());
         let id = session.id.clone();
-        let undo = SessionAction::Settle(
-            Outcome::Open,
-            Box::new(ShownSession::capture(&from.workspace, session)),
-        );
+        let (label, undo) =
+            ShownSession::capture(&from.workspace, session).ending_action(t!("撤销完成"));
         let action = |id: String, text: &'static str| {
             div()
                 .id(gpui::SharedString::from(id))
@@ -641,21 +609,13 @@ impl Workbench {
                             }),
                         ),
                     )
-                    .child(
-                        action(format!("done-undo-{}", session.id), t!("撤销完成")).on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.layout.done_open = None;
-                                this.dispatch_session_action(
-                                    host.as_deref(),
-                                    &id,
-                                    &undo,
-                                    window,
-                                    cx,
-                                );
-                            }),
-                        ),
-                    ),
+                    .child(action(format!("done-undo-{}", session.id), label).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.layout.done_open = None;
+                            this.dispatch_session_action(host.as_deref(), &id, &undo, window, cx);
+                        }),
+                    )),
             )
     }
     /// The key to the next session that needs you.

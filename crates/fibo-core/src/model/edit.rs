@@ -132,6 +132,12 @@ pub enum Edit {
         #[serde(default)]
         seen: Option<Outcome>,
     },
+    /// A delayed "complete together" must still refer to this session's todo.
+    CompleteLinkedTodo {
+        id: String,
+        session: String,
+        seen: Outcome,
+    },
     SetPendingTask {
         terminal: String,
         task: Option<String>,
@@ -225,6 +231,17 @@ pub enum Edit {
         turn: String,
         /// Only a failure already shown when the user marked the pane may close it.
         #[serde(skip_serializing_if = "Option::is_none")]
+        failed_at: Option<u64>,
+        version: String,
+    },
+    /// Keep the session's own outcome when closing on a todo receipt. A
+    /// distinct wire name makes an older host refuse the conditional close.
+    CloseTaskPane {
+        task: String,
+        task_version: String,
+        run: AgentRun,
+        input: u64,
+        turn: String,
         failed_at: Option<u64>,
         version: String,
     },

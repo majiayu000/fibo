@@ -152,7 +152,7 @@ impl Workbench {
                             .unwrap_or_default(),
                     )
                 }
-                Hit::RemoteMessage { host, hit } => (
+                Hit::RemoteMessage { host, hit, .. } => (
                     glyph("“"),
                     excerpt(&hit.text, query, EXCERPT),
                     self.remote_message_sub(host, hit, cx),

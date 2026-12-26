@@ -8,6 +8,14 @@ use crate::workbench::palette::Hit;
 use crate::workbench::sidebar_motion::mix;
 use std::rc::Rc;
 
+/// A quiet row opens an existing terminal or the transcript of an ended session.
+/// A question without a session carries its own hover text.
+pub(in crate::workbench) enum QuietTarget {
+    Terminal(String),
+    Question { terminal: String, why: String },
+    History(String),
+}
+
 /// What a gray line's 接着管 does.
 pub(in crate::workbench) type Resume = Rc<dyn Fn(&mut Workbench, &mut Context<Workbench>)>;
 
@@ -241,6 +249,70 @@ impl Workbench {
         out
     }
 
+    /// Only viewing is allowed on this machine. An ended conversation opens its
+    /// history without trying to resume an Agent through the ordinary action menu.
+    pub(in crate::workbench) fn quiet_row_click(
+        &self,
+        row: gpui::Stateful<gpui::Div>,
+        index: usize,
+        target: QuietTarget,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let route = self.machines[index].view.clone();
+        let view = crate::sync::lock(&route);
+        #[cfg(all(test, feature = "visual-test"))]
+        let row = row.debug_selector(|| "quiet-item".into());
+        // The ordinary session row already has its own hover card, even offline.
+        let row = if let QuietTarget::Question { why, .. } = &target {
+            let text = if view.link == Link::Online {
+                why.clone()
+            } else {
+                t!(
+                    "{machine} 现在没连上",
+                    machine = machine_label(&view.spec.host)
+                )
+            };
+            row.tooltip(move |_, cx| {
+                cx.new(|_| super::super::render::TextTip(text.clone().into()))
+                    .into()
+            })
+        } else {
+            row
+        };
+        if view.link != Link::Online {
+            return row;
+        }
+        let Some((instance, _)) = view.snapshot.clone() else {
+            return row;
+        };
+        drop(view);
+        row.on_click(cx.listener(move |this, _, window, cx| {
+            let Some(index) = this
+                .machines
+                .iter()
+                .position(|m| std::sync::Arc::ptr_eq(&m.view, &route))
+            else {
+                return;
+            };
+            {
+                let view = crate::sync::lock(&route);
+                if view.link != Link::Online
+                    || view.snapshot.as_ref().map(|(id, _)| id) != Some(&instance)
+                {
+                    return;
+                }
+            }
+            match &target {
+                QuietTarget::History(id) => {
+                    this.open_remote_board_session(index, id, window, cx);
+                }
+                QuietTarget::Terminal(id) | QuietTarget::Question { terminal: id, .. } => {
+                    this.click_there(index, id, false, window, cx);
+                }
+            }
+        }))
+    }
+
     fn quiet_indexes(&self) -> impl Iterator<Item = usize> + use<'_> {
         (0..self.machines.len()).filter(|i| self.machine_quiet(*i))
     }
@@ -287,7 +359,8 @@ impl Workbench {
                 let mut rows = self.session_rows_of(index, cx);
                 // What needs you first, then the latest, as the other lists read.
                 rows.sort_by_key(|r| (!r.needs_you, std::cmp::Reverse(r.when)));
-                let height = row * rows.len().min(SHOWN) as f32;
+                let prompts = self.quiet_questions(index, cx);
+                let height = row * (rows.len() + prompts.len()).min(SHOWN) as f32;
                 out.push(
                     div()
                         .id(gpui::SharedString::from(format!("quiet-rows-{index}")))
@@ -295,6 +368,7 @@ impl Workbench {
                         .flex_shrink_0()
                         .opacity(state.shown)
                         .overflow_y_scroll()
+                        .children(prompts)
                         .children(rows.iter().map(|r| self.machine_row(r, None, cx)))
                         .into_any_element(),
                 );
@@ -610,3 +684,6 @@ mod tests {
         assert_eq!(switch_words("apple", true), "接着管 apple");
     }
 }
+
+#[cfg(all(test, feature = "visual-test"))]
+mod window_tests;

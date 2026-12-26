@@ -1,8 +1,9 @@
 //! The left column: spaces, the current space's sessions and its (folded) todos.
-use super::sidebar_list::Listed;
-use super::sidebar_wasm::{CLOSED_SHOWN, Closed};
 use super::*;
-use std::cmp::Reverse;
+mod listed;
+pub(super) use listed::SidebarRows;
+#[cfg(all(test, feature = "visual-test"))]
+mod scope_tests;
 mod space_edit;
 mod space_menu;
 mod todos;
@@ -15,132 +16,104 @@ pub(super) fn closed_recently(w: &Workspace, s: &AgentSession) -> bool {
     s.outcome.needs_review(now()) && status_of(w, s) != Status::Stale
 }
 
-/// One machine's selection, before the layout decides how much history to show.
-#[derive(Default)]
-pub(super) struct SidebarSessions<'a> {
-    pub pinned: Vec<Listed<'a>>,
-    pub open: Vec<Listed<'a>>,
-    closed: Vec<(&'a AgentSession, u64, usize)>,
-}
-
-impl<'a> SidebarSessions<'a> {
-    pub fn len(&self) -> usize {
-        self.pinned.len() + self.open.len()
-    }
-
-    pub fn closed_count(&self, owner: &Workbench) -> usize {
-        self.closed
-            .iter()
-            .filter(|(s, ..)| closed_recently(&owner.workspace, s))
-            .count()
-    }
-
-    /// Only the newest rows need status, but the heading counts every match.
-    pub fn recent_closed(&mut self, owner: &Workbench) -> Closed<'a> {
-        let total = self.closed.len();
-        let order = |&(_, at, i): &(&AgentSession, u64, usize)| (Reverse(at), i);
-        let head = if total > CLOSED_SHOWN {
-            self.closed
-                .select_nth_unstable_by_key(CLOSED_SHOWN, order)
-                .0
-        } else {
-            &mut self.closed[..]
-        };
-        head.sort_unstable_by_key(order);
-        Closed {
-            total,
-            rows: head
-                .iter()
-                .map(|&(s, ..)| owner.listed_session(s))
-                .collect(),
-        }
-    }
-}
-
 impl Workbench {
-    fn listed_session<'a>(&self, s: &'a AgentSession) -> Listed<'a> {
-        let (g, attention) = session_status(&self.workspace, &self.attention.unseen, s);
-        (s, g, attention)
+    /// A remote overflow belongs to that host's overview, including its space filter.
+    pub(super) fn remote_overview_link(
+        &self,
+        host: &str,
+        count: usize,
+        closed: bool,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let owner = self.sidebar_source(Some(host), cx);
+        let instance = owner
+            .and_then(|w| w.store.workspace_instance())
+            .map(str::to_owned);
+        let space = self
+            .machine_index(host)
+            .and_then(|index| self.machine_space_of(index))
+            .map(|space| space.id);
+        let label = if closed {
+            t!("还有 {count} 个已关闭 · 在鸟瞰里找", count)
+        } else {
+            t!("另有 {more} 个 · 鸟瞰全部", more = count)
+        };
+        let name = super::sidebar_machines::machine_label(host);
+        let host = host.to_owned();
+        button(
+            gpui::SharedString::from(format!("more-{host}-{closed}")),
+            format!("{name} · {label}"),
+        )
+        .border_0()
+        .justify_start()
+        .text_size(px(T::META))
+        .text_color(T::color(T::muted()))
+        .when_some(instance, |d, instance| {
+            d.on_click(cx.listener(move |this, _, window, cx| {
+                if this.remote_overflow(&host, &instance, space.clone(), closed, cx) {
+                    this.show_sidebar_owner(Some(&host), window, cx);
+                }
+            }))
+        })
+        .into_any_element()
     }
-
-    /// Filter before the history cutoff, and order live rows by the time they
-    /// display. A running turn's start stays still while it prints.
-    pub(super) fn sidebar_sessions(&self, only: Option<&str>) -> SidebarSessions<'_> {
-        let mut closed = Vec::new();
-        let mut open = Vec::new();
-        for (i, s) in self
-            .workspace
-            .agent_sessions
-            .iter()
-            .map(|s| &**s)
-            .enumerate()
-        {
-            if self.session_hidden(s).is_some()
-                || only.is_some_and(|id| self.workspace.session_space(s) != Some(id))
-            {
-                continue;
+    fn remote_overflow(
+        &mut self,
+        host: &str,
+        instance: &str,
+        space: Option<String>,
+        closed: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.on_sidebar_owner(Some(host), cx, |w, cx| {
+            if w.store.workspace_instance() != Some(instance) {
+                return false;
             }
-            if self.session_closed(s) {
-                closed.push((s, self.session_updated(s), i));
-            } else if self.session_open(s) {
-                open.push((self.listed_session(s), i));
-            }
-        }
-        open.sort_by_key(|((s, g, attention), i)| {
-            (
-                sidebar_rank(*g, *attention),
-                Reverse(self.row_time(s, *g)),
-                Reverse(*i),
-            )
-        });
-        let pins = self.pins();
-        let (mut pinned, open): (Vec<_>, Vec<_>) =
-            open.into_iter().map(|(l, _)| l).partition(|(s, ..)| {
-                s.terminal.as_ref().is_some_and(|t| pins.contains(t))
-                    && live_terminal(&self.workspace, s).is_some()
-            });
-        pinned.sort_by_key(|(s, g, _)| Reverse(self.row_time(s, *g)));
-        SidebarSessions {
-            pinned,
-            open,
-            closed,
-        }
+            w.sidebar_overview(space, closed, cx);
+            true
+        }) == Some(true)
     }
-
-    fn local_sidebar_space(&self) -> Option<&str> {
+    /// A sidebar overflow opens its own list, not the board's last search.
+    fn sidebar_overview(&mut self, space: Option<String>, closed: bool, cx: &mut Context<Self>) {
+        self.show_overview(cx);
+        self.overview.closed_only = closed;
+        self.overview.changed_only = false;
+        self.overview.show_closed = false;
+        self.overview.show_hidden = false;
+        self.overview.agent = None;
+        self.overview.filter_space = space.map(SpaceFilter::local);
+    }
+    fn local_list_space(&self) -> Option<&str> {
         if self.sidebar.preset().all_spaces() {
             self.space_filter()
         } else {
             Some(&self.nav.space)
         }
     }
-
-    /// The closed-terminal page belongs to one workbench. Pass the column's
-    /// filter explicitly: an embedded workbench's own sidebar is not visible.
+    fn local_overflow(&mut self, closed: bool, cx: &mut Context<Self>) {
+        self.sidebar_overview(self.local_list_space().map(str::to_owned), closed, cx);
+    }
     pub(super) fn show_closed(
         &mut self,
         host: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let space = match host {
-            None => self.local_sidebar_space().map(str::to_owned),
-            Some(host) => self
-                .machine_index(host)
-                .and_then(|i| self.machine_space_of(i))
-                .map(|s| s.id),
+        let Some(host) = host else {
+            self.local_overflow(true, cx);
+            return;
         };
+        let space = self
+            .machine_index(host)
+            .and_then(|i| self.machine_space_of(i))
+            .map(|s| s.id);
         if self
-            .on_sidebar_owner(host, cx, |owner, cx| {
-                owner.show_overview(cx);
-                owner.overview.closed_only = true;
-                owner.overview.changed_only = false;
-                owner.overview.show_closed = false;
-                owner.overview.filter_space = space.map(SpaceFilter::local);
+            .on_sidebar_owner(Some(host), cx, |owner, cx| {
+                owner.sidebar_overview(space, true, cx)
             })
             .is_some()
         {
-            self.show_sidebar_owner(host, window, cx);
+            self.show_sidebar_owner(Some(host), window, cx);
         }
     }
     /// The space 会话优先 is narrowed to, while that space still exists.

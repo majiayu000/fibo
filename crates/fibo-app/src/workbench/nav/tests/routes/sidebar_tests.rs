@@ -67,23 +67,23 @@ fn audit_parity_history_cutoff_after_space_selection(cx: &mut TestAppContext) {
                 })
                 .count();
             assert_eq!(local_count, 1);
-            let selected = w.listed_remote_rows(cx);
+            let selected = w.listed_remote_rows(cx).pop().unwrap();
             assert_eq!(
-                selected.len(),
+                selected.pinned.len() + selected.open.len() + selected.closed.len(),
                 local_count,
                 "{count} newer sessions in a different space"
             );
             assert_eq!(selected.closed[0].l.0.id, "h0");
-            assert!(selected.closed_links.is_empty());
+            assert!(selected.overflow == 0);
             w.sidebar.preset = "machine-rail".into();
-            assert_eq!(w.listed_remote_rows(cx).closed[0].l.0.id, "h0");
+            assert_eq!(w.listed_remote_rows(cx)[0].closed[0].l.0.id, "h0");
             if count == 52 {
                 w.sidebar.space_filter = Some(SpaceFilter::new(Some("far"), "b"));
-                let selected = w.listed_remote_rows(cx);
+                let selected = w.listed_remote_rows(cx).pop().unwrap();
                 assert_eq!(selected.closed.len(), 50);
                 assert_eq!(selected.closed[0].l.0.id, "h52");
                 assert_eq!(selected.closed[49].l.0.id, "h3");
-                assert_eq!(selected.closed_links, [("far".to_owned(), 2)]);
+                assert_eq!((selected.host.as_str(), selected.overflow), ("far", 2));
                 w.show_closed(Some("far"), window, cx);
                 assert_eq!(w.hosts.showing.as_deref(), Some("far"));
                 assert!(!w.overview.closed_only);
@@ -103,9 +103,9 @@ fn audit_parity_history_cutoff_after_space_selection(cx: &mut TestAppContext) {
                 w.sidebar.preset = "recent".into();
                 w.sidebar.machine_scope = None;
                 w.sidebar.space_filter = None;
-                let mixed = w.listed_remote_rows(cx);
+                let mixed = w.listed_remote_rows(cx).pop().unwrap();
                 assert_eq!(mixed.closed.len(), 50);
-                assert_eq!(mixed.closed_links, [("far".to_owned(), 3)]);
+                assert_eq!((mixed.host.as_str(), mixed.overflow), ("far", 3));
 
                 // A link rendered just before disconnect must not open local history.
                 w.machines[0].view.lock().unwrap().link = Link::Offline("gone".into());
@@ -208,19 +208,23 @@ fn audit_parity_sidebar_pins_and_directory_use_the_same_order(cx: &mut TestAppCo
         w.machines.push(route);
         w.hosts.views.push(("far".into(), remote));
         w.sidebar.preset = "recent".into();
-        let home = w.sidebar_sessions(None);
+        let home = w.sidebar_rows(None, fibo_core::sidebar::Grouping::Directory);
         let pinned: Vec<_> = home.pinned.iter().map(|l| l.0.id.as_str()).collect();
         let open: Vec<_> = home.open.iter().map(|l| l.0.id.as_str()).collect();
         assert_eq!(pinned, ["new-pin", "old-pin"]);
         assert_eq!(open, ["b", "a"]);
-        assert_eq!(home.closed_count(w), 1);
-        let mixed = w.listed_remote_rows(cx);
+        assert_eq!(home.recent_closed, 1);
+        let mixed = w.listed_remote_rows(cx).pop().unwrap();
         assert_eq!(mixed.closed.len(), 2);
-        assert!(mixed.closed_links.is_empty());
-        let mut directory = sidebar_machines::MachineRows::default();
-        w.add_machine_rows(0, None, true, &mut directory, cx);
+        assert_eq!(mixed.overflow, 0);
+        let directory = w
+            .machine_list(0, None, fibo_core::sidebar::Grouping::Directory, cx)
+            .unwrap();
         assert!(directory.closed.is_empty());
-        assert_eq!(directory.closed_links, [("far".to_owned(), 1)]);
+        assert_eq!(
+            (directory.host.as_str(), directory.recent_closed),
+            ("far", 1)
+        );
         for rows in [mixed, directory] {
             assert_eq!(
                 rows.pinned
@@ -285,7 +289,7 @@ fn audit_parity_sidebar_space_tag_uses_its_own_chip_color(cx: &mut TestAppContex
         w.hosts.views.push(("far".into(), remote.clone()));
         w.sidebar.preset = "recent".into();
         let rows = w.listed_remote_rows(cx);
-        let row = &rows.open[0];
+        let row = &rows[0].open[0];
         let id = row.from.workspace.session_space(row.l.0).unwrap();
         assert_eq!(id, "space");
         let chip = remote.read(cx).space_mesh(id);

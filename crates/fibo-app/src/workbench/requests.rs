@@ -9,6 +9,8 @@ use std::time::SystemTime;
 mod launch_wait_tests;
 #[cfg(test)]
 mod retry_tests;
+mod todo_close;
+pub(super) use todo_close::TodoClose;
 
 /// The decision a button or an open menu actually showed. A later frame can
 /// replace its handler but cannot lend this one a newer turn or execution.
@@ -16,6 +18,7 @@ mod retry_tests;
 pub(super) struct ShownSession {
     pub(super) id: String,
     pub(super) seen: SeenSession,
+    pub(super) closed_task: Option<String>,
     version: Option<String>,
     pub(super) terminal: Option<String>,
     pub(super) run: Option<AgentRun>,
@@ -28,6 +31,10 @@ impl ShownSession {
         Self {
             id: s.id.clone(),
             seen: w.seen_session(s),
+            closed_task: s
+                .task
+                .clone()
+                .filter(|_| fibo_core::status::task_closed(w, s)),
             version: w.session_outcome_version(&s.id),
             terminal: live_terminal(w, s).map(|t| t.id.clone()),
             run: w.session_run(s),
@@ -62,7 +69,11 @@ impl ShownSession {
                 .find(|s| s.id == self.id)
                 .map(|s| &**s),
         };
-        if current.is_none_or(|s| s.id != self.id || w.seen_session(s) != self.seen) {
+        if current.is_none_or(|s| {
+            s.id != self.id
+                || w.seen_session(s) != self.seen
+                || fibo_core::status::task_closed(w, s)
+        }) {
             return Err(t!("卡片已变化，请看过当前内容再操作").into());
         }
         let edit = Edit::SetOutcome {
@@ -97,8 +108,7 @@ impl ShownSession {
 pub(super) enum PendingMark {
     Record,
     Animation(String, u64),
-    /// One entry per live pane. A busy pane stays open even if it stops before the reply.
-    Todo(Vec<Option<ShownSession>>),
+    Todo(TodoClose),
 }
 
 /// Retrying a board action also needs its owning workbench and the original
@@ -119,7 +129,8 @@ fn queued_save_retry(
     let Some((words, Retry::Save(saved))) = pending else {
         return false;
     };
-    error == Some(words) && matches!(next, Request::Edit {request:Some(id), ..} if id==saved)
+    error == Some(words)
+        && matches!(next, Request::Edit {request:Some(id), ..} | Request::DecideOutcome {request:Some(id), ..} if id==saved)
 }
 
 /// A window can keep showing a previous error while this request succeeds.
@@ -339,7 +350,7 @@ impl Workbench {
                         && matches!(
                             &request,
                             Request::Edit {
-                                edit: Edit::CloseCompleted { .. },
+                                edit: Edit::CloseCompleted { .. } | Edit::CloseTaskPane { .. },
                                 ..
                             }
                         )

@@ -38,12 +38,14 @@ fn complete(h: &Host) -> (Request, Request) {
     };
     let close = Request::Edit {
         request: Some(RequestId::fresh()),
-        edit: Edit::CloseCompleted {
+        edit: Edit::CloseTaskPane {
+            task: "task".into(),
+            task_version: version,
+            version: w.session_outcome_version(&run.session).unwrap(),
             turn: w.current_turn(&run.session).unwrap().into(),
             input: w.review_input(&run.session).unwrap(),
             failed_at: None,
             run,
-            version,
         },
     };
     (save, close)

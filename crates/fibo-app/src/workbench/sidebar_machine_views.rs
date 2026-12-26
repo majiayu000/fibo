@@ -1,7 +1,7 @@
 //! The three layouts around other machines' rows, as the preset says: machine chips over
 //! one mixed list, a rail that picks one machine, or a folding section per machine. The
 //! column keeps its width in all three, so nothing right of it moves.
-use super::sidebar_machines::{MachineRows, machine_label, machine_letter, quiet};
+use super::sidebar_machines::{machine_label, machine_letter, quiet};
 use super::*;
 use crate::machines::Link;
 use crate::ui::theme::Flat as F;
@@ -30,7 +30,7 @@ fn need_badge(need: usize) -> gpui::Div {
 
 /// What the local heading says: this machine's 没收尾, the foot's and the status bar's
 /// number (#520). Folded, the spaces put aside fold with it, so it names them.
-fn local_note(unfinished: usize, open: bool, quiet: usize) -> String {
+pub(super) fn local_note(unfinished: usize, open: bool, quiet: usize) -> String {
     if open || quiet == 0 {
         t!("{unfinished} 个没收尾", unfinished)
     } else {
@@ -293,7 +293,7 @@ impl Workbench {
         let name = machine_label(&host).to_owned();
         let note = match &link {
             Link::Online => {
-                let note = self.remote_summary(index, cx);
+                let note = self.remote_summary(index, open, cx);
                 match super::latency::round_trip_words(&host) {
                     Some(rtt) => t!("{note} · {rtt}", note, rtt),
                     None => note,
@@ -323,14 +323,18 @@ impl Workbench {
         if !self.sidebar.showing(&key, online) {
             return out;
         }
-        let directory = self.sidebar.preset().group == Grouping::Directory;
         let only = self.machine_space_of(index).map(|s| s.id);
-        let mut rows = MachineRows::default();
-        self.add_machine_rows(index, only.as_deref(), directory, &mut rows, cx);
+        let Some(list) = self.machine_list(index, only.as_deref(), self.sidebar.preset().group, cx)
+        else {
+            out.extend(self.space_tiles(Some(index), cx));
+            return out;
+        };
         let unlinked = self.remote_unlinked(index, only.as_deref(), cx);
         out.extend(self.space_tiles(Some(index), cx));
-        if rows.is_empty()
-            && rows.closed_links.is_empty()
+        if list.open.is_empty()
+            && list.pinned.is_empty()
+            && list.closed.is_empty()
+            && list.recent_closed == 0
             && unlinked.is_empty()
             && let Some(id) = &only
         {
@@ -339,19 +343,34 @@ impl Workbench {
                     .into_any_element(),
             );
         }
-        if !rows.pinned.is_empty() {
+        let directory = self.sidebar.preset().group == Grouping::Directory;
+        if !list.pinned.is_empty() {
             let part = format!("{key}:pinned");
-            out.push(self.flat_fold(&part, t!("置顶"), rows.pinned.len(), true, cx));
-            let open = self.sidebar.open(&part, true);
-            for r in rows.pinned.iter().filter(|r| open || r.shown) {
+            let count = list.pinned.len();
+            out.push(if directory {
+                self.heading(t!("置顶").into(), count, cx)
+                    .mt(px(T::S14))
+                    .into_any_element()
+            } else {
+                self.flat_fold(&part, t!("置顶"), count, true, cx)
+            });
+            let open = directory || self.sidebar.open(&part, true);
+            for r in list.pinned.iter().filter(|r| open || r.shown) {
                 out.push(self.machine_row(r, self.machine_detail(r), cx));
             }
         }
         if directory {
+            let mut budget = self.sidebar.preset().row_limit();
+            let mut more = 0;
             self.directory_rows(
                 &format!("{key}:"),
-                rows.open.iter().map(|r| (r, r.l.0.cwd.as_str(), r.bucket)),
+                list.open.iter().map(|r| (r, r.l.0.cwd.as_str(), r.bucket)),
                 |out, r, folder| {
+                    if budget == 0 && !r.shown {
+                        more += 1;
+                        return;
+                    }
+                    budget = budget.saturating_sub(1);
                     let detail = self.machine_detail(r).map(|d| match folder {
                         Some(name) => d.prefix(name),
                         None => d,
@@ -361,11 +380,14 @@ impl Workbench {
                 &mut out,
                 cx,
             );
-            for (host, closed) in rows.closed_links {
-                out.push(self.closed_sessions_button(Some(host), closed, cx));
+            if more > 0 {
+                out.push(self.remote_overview_link(&host, more, false, cx));
+            }
+            if list.recent_closed > 0 {
+                out.push(self.remote_overview_link(&host, list.recent_closed, true, cx));
             }
         } else {
-            self.recent_rows(Some(&host), Vec::new(), &rows, None, None, &mut out, cx);
+            self.recent_rows(Some(&host), Vec::new(), &[list], None, None, &mut out, cx);
         }
         out.extend(self.unlinked_rows(unlinked, !directory, cx));
         if self.machine_layout() == Machines::Below && only.is_none() && online {
@@ -674,7 +696,7 @@ impl Workbench {
                 t!(
                     "{machine} · {note}",
                     machine,
-                    note = self.remote_summary(i, cx)
+                    note = self.remote_summary(i, true, cx)
                 )
             }
             None if self.host.attached() => t!(

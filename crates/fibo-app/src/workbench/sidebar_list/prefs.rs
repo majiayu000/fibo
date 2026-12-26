@@ -77,6 +77,21 @@ impl SidebarPrefs {
             scroll: Default::default(),
         }
     }
+    pub fn apply_preset(&mut self, id: &str) {
+        self.preset = id.to_owned();
+        // Sections can filter A while the rail remembers B. On returning to a
+        // single column only its own chips may narrow it or name a launch target.
+        if matches!(
+            self.preset().machines,
+            presets::Machines::Mixed | presets::Machines::Rail
+        ) && self.filtered_space(self.machine_scope.as_deref()).is_none()
+        {
+            self.space_filter = None;
+        }
+        self.toggled.clear();
+        self.motion.clear_folds();
+        self.motion.arrive_plain();
+    }
     pub fn save_preset(&self) {
         Self::save_change(|prefs| prefs.preset.clone_from(&self.preset));
     }

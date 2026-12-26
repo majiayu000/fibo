@@ -524,8 +524,12 @@ impl Workbench {
                 self.open_search_message(hit, cx);
                 return;
             }
-            Hit::RemoteMessage { host, hit } => {
-                self.open_remote_message(host, hit, window, cx);
+            Hit::RemoteMessage {
+                host,
+                instance,
+                hit,
+            } => {
+                self.open_remote_message(host, &instance, hit, window, cx);
                 return;
             }
             Hit::Session { id, .. } => {

@@ -8,6 +8,16 @@ use crate::workbench::diagnostics::TipLine;
 use crate::workbench::sidebar_list::{End, Listed, RowDetail, SessionAction};
 use fibo_core::status::live_terminal;
 
+/// A machine decorates the rows already selected by its own workbench.
+pub(in crate::workbench) struct MachineList<'a> {
+    pub host: String,
+    pub pinned: Vec<MachineRow<'a>>,
+    pub open: Vec<MachineRow<'a>>,
+    pub closed: Vec<MachineRow<'a>>,
+    pub overflow: usize,
+    pub recent_closed: usize,
+}
+
 /// One session of another machine, as its row is drawn and sorted.
 pub(in crate::workbench) struct MachineRow<'a> {
     pub(in crate::workbench) index: usize,
@@ -27,25 +37,6 @@ pub(in crate::workbench) struct MachineRow<'a> {
     /// Its machine is 先不管: gray, and links coming and going do not show.
     quiet: bool,
     pub(in crate::workbench) needs_you: bool,
-}
-
-/// Keep history out of the live groups, just as in the local list. A mixed
-/// list can have one link to further closed sessions for each machine.
-#[derive(Default)]
-pub(in crate::workbench) struct MachineRows<'a> {
-    pub pinned: Vec<MachineRow<'a>>,
-    pub open: Vec<MachineRow<'a>>,
-    pub closed: Vec<MachineRow<'a>>,
-    pub closed_links: Vec<(String, usize)>,
-}
-
-impl MachineRows<'_> {
-    pub fn len(&self) -> usize {
-        self.pinned.len() + self.open.len() + self.closed.len()
-    }
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
 }
 
 impl MachineRow<'_> {
@@ -77,34 +68,27 @@ impl Workbench {
         index: usize,
         cx: &'a gpui::App,
     ) -> Vec<MachineRow<'a>> {
-        let mut rows = MachineRows::default();
-        self.add_machine_rows(index, None, false, &mut rows, cx);
-        rows.pinned.append(&mut rows.open);
-        rows.pinned.append(&mut rows.closed);
-        rows.pinned
+        let Some(mut list) =
+            self.machine_list(index, None, fibo_core::sidebar::Grouping::Recent, cx)
+        else {
+            return Vec::new();
+        };
+        list.pinned.append(&mut list.open);
+        list.pinned.append(&mut list.closed);
+        list.pinned
     }
 
-    pub(in crate::workbench) fn add_machine_rows<'a>(
+    pub(in crate::workbench) fn machine_list<'a>(
         &'a self,
         index: usize,
         only: Option<&str>,
-        directory: bool,
-        rows: &mut MachineRows<'a>,
+        group: fibo_core::sidebar::Grouping,
         cx: &'a gpui::App,
-    ) {
-        let (Some(remote), Some(view)) = (self.machines.get(index), self.machine_view(index))
-        else {
-            return;
-        };
+    ) -> Option<MachineList<'a>> {
+        let remote = self.machines.get(index)?;
+        let view = self.machine_view(index)?;
         let w: &'a Workbench = view.read(cx);
-        let mut selected = w.sidebar_sessions(only);
-        let (closed, more) = if directory {
-            (Vec::new(), selected.closed_count(w))
-        } else {
-            let history = selected.recent_closed(w);
-            let more = history.total - history.rows.len();
-            (history.rows, more)
-        };
+        let rows = w.sidebar_rows(only, group);
         // Before the lock: with a machine drawn here, what is in front is read under it.
         let here = self.in_front(cx);
         let front_route = self.front_listed_route();
@@ -115,15 +99,12 @@ impl Workbench {
             _ => None,
         };
         let now = crate::model::time::now();
-        let row = |l: Listed<'a>, terminal: Option<&str>| {
+        let row = |l: Listed<'a>| {
             let s = l.0;
+            let terminal = w.row_terminal(s);
             let bucket = w.row_bucket(&l);
             let key = remote_key(&v, terminal.unwrap_or(&s.id));
-            let when = match bucket {
-                Bucket::Running => w.turn_started(s),
-                _ => None,
-            }
-            .unwrap_or_else(|| w.session_updated(s));
+            let when = w.recent_time(s, bucket);
             MachineRow {
                 index,
                 from: w,
@@ -144,13 +125,14 @@ impl Workbench {
                 needs_you: w.workspace.needs_you(s, now),
             }
         };
-        let live = |l: Listed<'a>| row(l, w.row_terminal(l.0));
-        rows.pinned.extend(selected.pinned.into_iter().map(live));
-        rows.open.extend(selected.open.into_iter().map(live));
-        rows.closed.extend(closed.into_iter().map(|l| row(l, None)));
-        if more > 0 {
-            rows.closed_links.push((v.spec.host.clone(), more));
-        }
+        Some(MachineList {
+            host: v.spec.host.clone(),
+            overflow: rows.closed.total.saturating_sub(rows.closed.rows.len()),
+            recent_closed: rows.recent_closed,
+            pinned: rows.pinned.into_iter().map(row).collect(),
+            open: rows.open.into_iter().map(row).collect(),
+            closed: rows.closed.rows.into_iter().map(row).collect(),
+        })
     }
     /// `r` drawn by `flat_row` from its machine's workbench, with `detail` its second line.
     pub(in crate::workbench) fn machine_row(
@@ -159,9 +141,13 @@ impl Workbench {
         detail: Option<RowDetail>,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        self.flat_row(r.from, Some(r), r.l, None, detail, End::State, cx)
-            .child(self.note_remote_row(r.key().to_owned(), r.bucket))
-            .into_any_element()
+        if !r.quiet() && self.sidebar.preset().group == fibo_core::sidebar::Grouping::Directory {
+            self.dense_row(Some(r), r.l, None, detail, End::State, cx)
+        } else {
+            self.flat_row(r.from, Some(r), r.l, None, detail, End::State, cx)
+        }
+        .child(self.note_remote_row(r.key().to_owned(), r.bucket))
+        .into_any_element()
     }
     /// Its second line as the chosen preset shows it.
     pub(in crate::workbench) fn machine_detail(&self, r: &MachineRow) -> Option<RowDetail> {

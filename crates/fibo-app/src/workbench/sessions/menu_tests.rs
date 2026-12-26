@@ -166,7 +166,10 @@ fn live_and_stopped_cards_save_and_defer_on_the_owner(cx: &mut TestAppContext) {
         far.update(cx, |w, cx| {
             assert_eq!(w.overview.here.as_deref(), Some("history"));
             let form = w.tasks.form.as_ref().unwrap();
-            assert!(matches!(form.kind, FormKind::Defer));
+            assert!(matches!(
+                form.defer,
+                Some(forms::DeferTarget::Session { .. })
+            ));
             form.fields[0].update(cx, |field, _| field.set_text("after review"));
             w.save_form(false, cx);
             w.end_busy();
@@ -181,9 +184,10 @@ fn live_and_stopped_cards_save_and_defer_on_the_owner(cx: &mut TestAppContext) {
             assert_eq!(task.space, "space");
             assert_eq!(task.description, "far ask");
             assert!(matches!(w.store.next_queued().unwrap().0,
-                Request::Edit { request: Some(_), edit: Edit::SetOutcome {
+                Request::DecideOutcome { request: Some(_), version, edit: Edit::SetOutcome {
                     id, seen: Some(seen), outcome: Outcome::Deferred { reason, .. },
-                }} if id == "history" && seen.turn == "first" && reason == "after review"));
+                }} if id == "history" && seen.turn == "first" && reason == "after review"
+                    && Some(&version) == w.workspace.session_outcome_version("history").as_ref()));
             assert!(w.store.next_queued().is_none());
         });
     }

@@ -533,6 +533,10 @@ fn run() -> io::Result<()> {
                                     // The panel's 查看诊断 while the host cannot be reached.
                                     if route == desktop::DIAGNOSTICS {
                                         view.show_diagnostics(window, cx)
+                                    } else if let Some(id) =
+                                        route.strip_prefix(desktop::FIRST_PROMPT)
+                                    {
+                                        view.open_first_prompt(id, window, cx)
                                     } else {
                                         view.open_notice(&route, window, cx)
                                     }

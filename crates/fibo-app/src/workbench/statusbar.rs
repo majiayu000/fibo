@@ -194,21 +194,7 @@ impl Workbench {
 
     /// The sessions the sidebar would show: working ones and those that need you.
     fn status_sessions(&self) -> (Vec<&AgentSession>, Vec<&AgentSession>) {
-        let needs = self.needs_you();
-        let working = self
-            .workspace
-            .agent_sessions
-            .iter()
-            .map(|s| &**s)
-            .filter(|s| {
-                s.current
-                    && self.session_hidden(s).is_none()
-                    && !self.session_closed(s)
-                    && status_of(&self.workspace, s).moving()
-                    && !needs.iter().any(|n| n.id == s.id)
-            })
-            .collect();
-        (working, needs)
+        (self.facts().working(&self.workspace), self.needs_you())
     }
 
     fn quota_cells(&self, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {

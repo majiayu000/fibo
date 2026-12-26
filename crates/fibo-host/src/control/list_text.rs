@@ -11,14 +11,9 @@ pub(super) struct Line {
     pub id: String,
     pub agent: Option<String>,
     pub status: Option<Status>,
+    pub needs_you: bool,
     pub title: String,
     pub cwd: String,
-}
-
-/// Where a line sorts: in [`Status::ALL`] order (等你回答 first), plain shells last.
-fn rank(s: Option<Status>) -> usize {
-    s.and_then(|s| Status::ALL.iter().position(|x| *x == s))
-        .unwrap_or(Status::ALL.len())
 }
 
 pub(super) fn pad(s: &str, cols: usize) -> String {
@@ -52,21 +47,24 @@ pub(super) fn paint(color: bool, code: &str, s: &str) -> String {
     }
 }
 
-fn tone(s: Option<Status>) -> &'static str {
-    match s {
-        Some(s) if s.blocked() => "38;5;209",
+fn tone(line: &Line) -> &'static str {
+    match line.status {
+        Some(s) if line.needs_you && s.blocked() => "38;5;209",
         Some(s) if s.moving() => "38;5;221",
-        Some(s) if s.needs_you() => "38;5;79",
+        Some(_) if line.needs_you => "38;5;79",
         _ => "2",
     }
 }
 
 pub(super) fn render(mut lines: Vec<Line>, home: &str, color: bool) -> String {
-    lines.sort_by_key(|l| rank(l.status));
-    let needs = lines
-        .iter()
-        .filter(|l| l.status.is_some_and(Status::needs_you))
-        .count();
+    // Keep all terminals inspectable, but a deferred or hidden prompt does
+    // not count or sort as a question the user needs to answer now.
+    lines.sort_by_key(|l| {
+        l.status.map_or((u8::MAX, 0), |s| {
+            fibo_core::status_group::rank(s, l.needs_you)
+        })
+    });
+    let needs = lines.iter().filter(|l| l.needs_you).count();
     let running = lines
         .iter()
         .filter(|l| l.status.is_some_and(Status::moving))
@@ -118,7 +116,7 @@ pub(super) fn render(mut lines: Vec<Line>, home: &str, color: bool) -> String {
         let head = format!("{glyph} {}", pad(label, label_w));
         out.push_str(&format!(
             "{}  {}  {}  {}  {}\n",
-            paint(color, tone(l.status), &head),
+            paint(color, tone(l), &head),
             pad(l.agent.as_deref().unwrap_or("-"), agent_w),
             pad(&title, title_w),
             pad(&folder(&l.cwd), folder_w),
@@ -140,6 +138,7 @@ mod tests {
             id: id.into(),
             agent: status.map(|_| "claude".into()),
             status,
+            needs_you: status.is_some_and(Status::needs_you),
             title: title.into(),
             cwd: cwd.into(),
         }

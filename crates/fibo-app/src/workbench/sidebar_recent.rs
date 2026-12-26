@@ -2,7 +2,7 @@
 //! configured their rows sort into the same sections by the same rule; each machine's own
 //! host said what state they are in.
 use super::sidebar_list::{End, Listed, RecentOrder, RowDetail, recent_order, split_today};
-use super::sidebar_machines::{MachineRow, MachineRows};
+use super::sidebar_machines::{MachineList, MachineRow};
 use super::sidebar_wasm::Closed;
 use super::*;
 use fibo_core::sidebar::Bucket;
@@ -17,6 +17,14 @@ enum Item<'a> {
 }
 
 impl Workbench {
+    pub(super) fn recent_time(&self, s: &AgentSession, bucket: Bucket) -> u64 {
+        match bucket {
+            Bucket::Running => self.turn_started(s),
+            _ => None,
+        }
+        .unwrap_or_else(|| self.session_updated(s))
+    }
+
     /// A group of what no longer moves, moving with its fold. The session in front stays
     /// when the group closes.
     fn history_rows(
@@ -60,7 +68,7 @@ impl Workbench {
         &self,
         host: Option<&str>,
         sessions: Vec<Listed>,
-        remote: &MachineRows,
+        remote: &[MachineList],
         closed: Option<&Closed>,
         current: Option<&str>,
         out: &mut Vec<gpui::AnyElement>,
@@ -79,19 +87,16 @@ impl Workbench {
             self.note_row(out.len(), &l);
             out.push(self.session_row(l, current, d, e, cx));
         };
-        let when = |l: &Listed| match self.row_bucket(l) {
-            Bucket::Running => self
-                .turn_started(l.0)
-                .unwrap_or_else(|| self.session_updated(l.0)),
-            _ => self.session_updated(l.0),
-        };
         let rows: Vec<(Item, Bucket, Status, u64)> = sessions
             .iter()
-            .map(|l| (Item::Here(*l), self.row_bucket(l), l.1, when(l)))
+            .map(|l| {
+                let bucket = self.row_bucket(l);
+                (Item::Here(*l), bucket, l.1, self.recent_time(l.0, bucket))
+            })
             .chain(
                 remote
-                    .open
                     .iter()
+                    .flat_map(|m| &m.open)
                     .map(|r| (Item::There(r), r.bucket, r.l.1, r.when)),
             )
             .collect();
@@ -183,12 +188,12 @@ impl Workbench {
         let history: Vec<(Item, u64)> = stopped
             .into_iter()
             .chain(quiet)
+            .chain(remote.iter().flat_map(|m| m.closed.iter().map(Item::There)))
             .chain(
                 closed
                     .into_iter()
                     .flat_map(|c| c.rows.iter().copied().map(Item::Here)),
             )
-            .chain(remote.closed.iter().map(Item::There))
             .map(|item| {
                 let at = match item {
                     Item::Here(l) => self.session_updated(l.0),
@@ -203,11 +208,10 @@ impl Workbench {
             out.push(self.flat_fold(&today_key, t!("最近 24 小时"), today.len(), true, cx));
             self.history_rows(&today_key, true, today, current, out, cx);
         }
-        // The heading includes every machine's overflow. Each link opens the
-        // workbench whose history it counted, including in the mixed list.
-        let here = closed.map_or(0, |c| c.total - c.rows.len());
-        let unlisted = here + remote.closed_links.iter().map(|(_, n)| n).sum::<usize>();
-        if !older.is_empty() || unlisted > 0 {
+        // Older ones a module was not handed are still counted, and open in 鸟瞰.
+        let unlisted = closed.map_or(0, |c| c.total.saturating_sub(c.rows.len()));
+        let overflow = unlisted + remote.iter().map(|m| m.overflow).sum::<usize>();
+        if !older.is_empty() || overflow > 0 {
             // A heading beside 今天, not a line under it: as a quiet line it hung under a
             // folded 今天 as if it were one of its rows. Narrowed to one space the list is
             // short, so it opens by itself.
@@ -219,16 +223,14 @@ impl Workbench {
                         .and_then(|i| self.machine_space_of(i))
                         .is_some());
             let open = self.sidebar.open(&older_key, default);
-            let count = older.len() + unlisted;
+            let count = older.len() + overflow;
             out.push(self.flat_fold(&older_key, t!("历史会话"), count, default, cx));
             self.history_rows(&older_key, default, older, current, out, cx);
-            if open {
-                if here > 0 {
-                    out.push(self.flat_closed_more(None, here, cx));
-                }
-                for (host, count) in &remote.closed_links {
-                    out.push(self.flat_closed_more(Some(host.clone()), *count, cx));
-                }
+            if open && unlisted > 0 {
+                out.push(self.flat_closed_more(None, unlisted, cx));
+            }
+            for machine in remote.iter().filter(|m| open && m.overflow > 0) {
+                out.push(self.flat_closed_more(Some(machine.host.clone()), machine.overflow, cx));
             }
         }
     }
