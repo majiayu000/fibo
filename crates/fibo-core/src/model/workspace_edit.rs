@@ -477,7 +477,7 @@ impl Workspace {
             | Edit::MovePane { .. }
             | Edit::ResizeDivider { .. }
             | Edit::ReplacePane { .. }) => self.edit_tabs(edit)?,
-            Edit::RemoveSpace { id } => {
+            Edit::DeleteSpace(SpaceRemoval { id, tabs }) => {
                 if !self.spaces.iter().any(|s| s.id == id) {
                     return Err(t!("空间不存在").into());
                 }
@@ -504,13 +504,10 @@ impl Workspace {
                 if !self.space_quiet(&id) && self.attended_spaces() == 1 {
                     return Err(t!("其他空间都先不管了，先接着管一个").into());
                 }
-                for terminal in self
-                    .tabs
-                    .iter()
-                    .filter(|t| t.space == id)
-                    .filter_map(|t| t.layout.as_ref())
-                    .flat_map(|l| l.ids())
-                {
+                if self.space_removal(&id).tabs != tabs {
+                    return Err(t!("这个空间里的标签或画面刚变了，请再确认一次").into());
+                }
+                for terminal in tabs.into_values().flatten() {
                     self.lost_agents.remove(&terminal);
                 }
                 self.tabs.retain(|t| t.space != id);

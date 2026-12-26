@@ -1,4 +1,4 @@
-use fibo_core::layout::Layout;
+use fibo_core::layout::{Axis, Layout};
 use fibo_core::model::{Edit, ProcessState, Space, Tab, Terminal, Workspace};
 
 fn snapshot() -> Workspace {
@@ -49,7 +49,7 @@ fn relocate_then_rename() {
     race(false);
 }
 
-fn add_tab(w: &mut Workspace, terminal: &str) {
+fn add_terminal(w: &mut Workspace, terminal: &str) {
     w.terminals.push(Terminal {
         id: terminal.into(),
         space: "a".into(),
@@ -60,6 +60,10 @@ fn add_tab(w: &mut Workspace, terminal: &str) {
         exit_code: None,
         error: None,
     });
+}
+
+fn add_tab(w: &mut Workspace, terminal: &str) {
+    add_terminal(w, terminal);
     w.edit(Edit::CreateTab {
         tab: Tab {
             id: format!("tab-{terminal}"),
@@ -71,11 +75,12 @@ fn add_tab(w: &mut Workspace, terminal: &str) {
     })
     .unwrap();
 }
+
 #[test]
 fn remove_space_must_reconfirm_new_tab() {
     let mut w = snapshot();
     assert!(w.tabs.is_empty());
-    let mut remove = Edit::RemoveSpace { id: "a".into() };
+    let mut remove = Edit::DeleteSpace(w.space_removal("a"));
     w.stamp(&mut remove);
     add_tab(&mut w, "new");
     let before = w.tab_terminals("tab-new");
@@ -85,7 +90,90 @@ fn remove_space_must_reconfirm_new_tab() {
         result.is_err() && before == after,
         "remove={result:?}, terminals before={before:?}, after={after:?}"
     );
+    assert_eq!(w.spaces, snapshot().spaces);
 }
+
+#[test]
+fn remove_space_checks_tab_and_pane_identity_even_at_the_same_count() {
+    let mut original = snapshot();
+    add_tab(&mut original, "old");
+    add_terminal(&mut original, "new");
+    let confirmed = Edit::DeleteSpace(original.space_removal("a"));
+    for change in [
+        Edit::SplitPane {
+            target: "old".into(),
+            terminal: "new".into(),
+            axis: Axis::Right,
+            before: false,
+            share: 5000,
+            forced: true,
+        },
+        Edit::ReplacePane {
+            old: "old".into(),
+            new: "new".into(),
+        },
+        // Same terminal in a different tab, with the original tab now gone.
+        Edit::CreateTab {
+            tab: Tab {
+                id: "replacement".into(),
+                ..original.tabs[0].clone()
+            },
+        },
+    ] {
+        let mut w = original.clone();
+        w.edit(change).unwrap();
+        assert_eq!(w.tabs.len(), 1);
+        w.space_last_cwd.insert("a".into(), "/last".into());
+        let before = serde_json::to_value(&w).unwrap();
+        let mut remove = confirmed.clone();
+        // The window can have refreshed before the user presses confirm.
+        w.stamp(&mut remove);
+        assert!(w.edit(remove).is_err());
+        assert_eq!(serde_json::to_value(&w).unwrap(), before);
+        w.edit(Edit::DeleteSpace(w.space_removal("a"))).unwrap();
+        assert!(w.tabs.is_empty());
+        assert!(!w.space_last_cwd.contains_key("a"));
+    }
+}
+
+#[test]
+fn removing_the_confirmed_tabs_ignores_order_titles_and_other_spaces() {
+    let mut w = snapshot();
+    add_tab(&mut w, "one");
+    add_tab(&mut w, "two");
+    let confirmed = w.space_removal("a");
+    w.edit(Edit::MoveTab {
+        id: "tab-one".into(),
+        before: None,
+    })
+    .unwrap();
+    w.edit(Edit::RenameTab {
+        id: "tab-two".into(),
+        title: "renamed".into(),
+    })
+    .unwrap();
+    add_terminal(&mut w, "outside");
+    w.edit(Edit::CreateTab {
+        tab: Tab {
+            id: "kept".into(),
+            space: "b".into(),
+            layout: Some(Layout::Leaf("outside".into())),
+            ..w.tabs[0].clone()
+        },
+    })
+    .unwrap();
+    let remove = Edit::DeleteSpace(confirmed);
+    let wire = serde_json::to_value(&remove).unwrap();
+    assert!(wire.get("RemoveSpace").is_none());
+    assert!(serde_json::from_str::<Edit>(r#"{"RemoveSpace":{"id":"a"}}"#).is_err());
+    assert!(serde_json::from_str::<Edit>(r#"{"DeleteSpace":{"id":"a"}}"#).is_err());
+    w.edit(serde_json::from_value(wire).unwrap()).unwrap();
+    assert_eq!(w.tabs.len(), 1);
+    assert_eq!(w.tab_terminals("kept"), ["outside"]);
+    assert_eq!(w.spaces.len(), 1);
+    assert_eq!(w.spaces[0].id, "b");
+}
+
 #[test]
 fn close_tab_with_changed_contents_is_refused_as_a_control() {
     let mut w = snapshot();

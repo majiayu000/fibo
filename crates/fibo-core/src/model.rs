@@ -678,7 +678,7 @@ pub use content_map::ContentMap;
 pub use history::History;
 pub use outcome_versions::OutcomeVersions;
 mod edit;
-pub use edit::{AgentRun, Edit, RunStamp, SeenSession, Setting};
+pub use edit::{AgentRun, Edit, RunStamp, SeenSession, Setting, SpaceRemoval};
 mod pins;
 mod scheduled;
 pub use scheduled::{Dropped, Hold, Schedule, Scheduled, Step, Work};

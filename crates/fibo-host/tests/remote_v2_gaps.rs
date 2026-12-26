@@ -390,7 +390,7 @@ fn addspace_replay_returns_the_same_space_after_the_desktop_moves_it() {
     assert_eq!(phone.ok(add.clone())["id"], id, "still the original space");
     h.call(Request::Edit {
         request: None,
-        edit: Edit::RemoveSpace { id: id.clone() },
+        edit: Edit::DeleteSpace(h.workspace().space_removal(&id)),
     })
     .unwrap();
     for request in [add, matched] {

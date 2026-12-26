@@ -417,13 +417,8 @@ impl Workbench {
         let mut v = crate::sync::lock(&machine.view);
         let mut waiting_changed = v.link != link || v.terminals != cards || v.snapshot != snapshot;
         let disconnected = v.link == Link::Online && link != Link::Online;
-        let spaces_changed = v.spaces != spaces;
-        let mut changed = waiting_changed || spaces_changed || v.pins != pins;
-        let removed_filter = spaces_changed
-            && link == Link::Online
-            && self.overview.filter_space.as_ref().is_some_and(|f| {
-                f.host.as_deref() == Some(host) && !spaces.iter().any(|s| s.id == f.id)
-            });
+        let check_filters = link == Link::Online && (v.link != link || v.spaces != spaces);
+        let mut changed = waiting_changed || v.spaces != spaces || v.pins != pins;
         // Board history reuses the workspace revision and the current second, including
         // timed outcomes. Other sidebar rows can clone View without copying these cards.
         if v.snapshot != snapshot || v.board_history_at != now {
@@ -441,11 +436,11 @@ impl Workbench {
         v.pins = pins;
         v.snapshot = snapshot;
         drop(v);
+        if check_filters {
+            self.follow_remote_space_filters(host, &w.workspace);
+        }
         if disconnected {
             self.forget_sidebar_controls(host, cx);
-        }
-        if removed_filter {
-            self.overview.filter_space = None;
         }
         if waiting_changed {
             self.refresh_remote_waiting();

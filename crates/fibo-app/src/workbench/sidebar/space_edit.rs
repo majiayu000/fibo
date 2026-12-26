@@ -303,27 +303,30 @@ impl Workbench {
         target: &SpaceFilter,
         cx: &mut Context<Self>,
     ) {
-        if !self
+        if self
             .layout
             .space_menu
             .as_ref()
-            .is_some_and(|(open, _)| open == target)
-            || !self
-                .sidebar_source(target.host.as_deref(), cx)
-                .is_some_and(|w| w.can_remove_space(&target.id))
+            .is_none_or(|(open, _)| open != target)
         {
             return;
         }
-        if !self.layout.space_removing {
-            self.layout.space_removing = true;
+        let pending = self.layout.space_removing.take();
+        let Some(owner) = self
+            .sidebar_source(target.host.as_deref(), cx)
+            .filter(|owner| owner.can_remove_space(&target.id))
+        else {
+            return;
+        };
+        let Some(removal) = pending else {
+            self.layout.space_removing = Some(owner.workspace.space_removal(&target.id));
             cx.notify();
             return;
-        }
+        };
         self.layout.space_menu = None;
         self.on_sidebar_owner(target.host.as_deref(), cx, |owner, cx| {
-            owner.remove_own_space(&target.id, cx)
+            owner.edit(Edit::DeleteSpace(removal), cx)
         });
-        self.forget_space_filter(target);
         cx.notify();
     }
 
@@ -336,16 +339,36 @@ impl Workbench {
         }
     }
 
-    fn remove_own_space(&mut self, space: &str, cx: &mut Context<Self>) {
-        if self.nav.space == space
-            && let Some(other) = (self.workspace.spaces.iter())
-                .find(|s| s.id != space && !self.workspace.space_quiet(&s.id))
+    /// A refused deletion keeps both the current tab and its filters. A space
+    /// just added in this window may still be missing from both snapshots.
+    pub(in crate::workbench) fn follow_removed_spaces(&mut self, old: &[Space]) {
+        let w = &self.workspace;
+        if old == w.spaces.as_slice() {
+            return;
+        }
+        let gone =
+            |id: &str| !w.spaces.iter().any(|s| s.id == id) && old.iter().any(|s| s.id == id);
+        if self.sidebar.filtered_space(None).is_some_and(gone) {
+            self.sidebar.space_filter = None;
+        }
+        if self.overview.local_space().is_some_and(gone) {
+            self.overview.filter_space = None;
+        }
+        if gone(&self.nav.space)
+            && let Some(other) = w.spaces.iter().find(|s| !w.space_quiet(&s.id))
         {
             let id = other.id.clone();
             self.select_space(&id);
-            self.sync_panes(cx);
         }
-        self.edit(Edit::RemoveSpace { id: space.into() }, cx);
-        cx.notify();
+    }
+
+    /// The window owns the filters even when another machine owns the space.
+    pub(in crate::workbench) fn follow_remote_space_filters(&mut self, host: &str, w: &Workspace) {
+        let gone = |f: &mut SpaceFilter| {
+            f.host.as_deref() == Some(host)
+                && (w.space_quiet(&f.id) || !w.spaces.iter().any(|s| s.id == f.id))
+        };
+        self.overview.filter_space.take_if(gone);
+        self.sidebar.space_filter.take_if(gone);
     }
 }

@@ -613,7 +613,7 @@ impl Workbench {
                 subagents_all: HashSet::new(),
                 workflows_open: HashSet::new(),
                 space_menu: None,
-                space_removing: false,
+                space_removing: None,
                 choosing_dir: None,
                 folder_field: None,
                 space_quieting: false,
@@ -693,8 +693,7 @@ impl Workbench {
                 .unwrap_or(queue.len());
             }
         }
-        // The host still holds the pre-drag ratio until mouse-up. Keep the local
-        // preview while accepting everything else in its snapshot.
+        // Keep the local drag preview until mouse-up while accepting the rest of the snapshot.
         if let Some(drag) = &mut self.layout.drag
             && !drag.preserve_preview(&mut self.workspace, &mut w)
         {
@@ -704,7 +703,8 @@ impl Workbench {
         {
             crate::desktop::notifications_enable();
         }
-        self.workspace = w;
+        let old_spaces = std::mem::replace(&mut self.workspace, w).spaces;
+        self.follow_removed_spaces(&old_spaces);
         self.facts.forget();
         self.first_run_follow(cx);
         if let Some(view) = &self.settings

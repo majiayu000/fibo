@@ -300,9 +300,7 @@ fn a_created_todo_replays_its_receipt_after_its_space_is_removed() {
     );
     edit(
         &h,
-        Edit::RemoveSpace {
-            id: "removed".into(),
-        },
+        Edit::DeleteSpace(h.workspace().space_removal("removed")),
     );
     let removed = h.workspace();
     assert!(!removed.spaces.iter().any(|s| s.id == "removed"));

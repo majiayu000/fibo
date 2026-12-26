@@ -24,7 +24,7 @@ pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> i
         | Edit::ClosePane { .. }
         | Edit::AcceptReview { .. }
         | Edit::CloseCompleted { .. }
-        | Edit::RemoveSpace { .. } => launch_gate::ready(shared, None)?,
+        | Edit::DeleteSpace(_) => launch_gate::ready(shared, None)?,
         _ => lock(shared)?,
     };
     if let Some(answer) = replay(&mut host, request)? {
@@ -319,13 +319,8 @@ fn apply(
         Edit::AcceptReview { run: Some(run), .. } | Edit::CloseCompleted { run, .. } => {
             vec![run.terminal.clone()]
         }
-        Edit::RemoveSpace { id } => host
-            .workspace
-            .tabs
-            .iter()
-            .filter(|t| &t.space == id)
-            .flat_map(|t| host.workspace.tab_terminals(&t.id))
-            .collect(),
+        // The model checks these exact targets before we capture any stop plan.
+        Edit::DeleteSpace(removal) => removal.tabs.values().flatten().cloned().collect(),
         _ => Vec::new(),
     };
     // Nothing may enter this PTY after its input count has been checked.

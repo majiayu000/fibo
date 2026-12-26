@@ -60,8 +60,8 @@ pub(super) struct LayoutState {
     /// The space menu was opened from the dense presets' space line: it lists the spaces
     /// to switch to and a new one above the shown space's own entries.
     pub(super) space_switch: bool,
-    /// 删除空间 was pressed once in the open space menu; the second press removes it.
-    pub(super) space_removing: bool,
+    /// The first press freezes what the second press will ask the host to close.
+    pub(super) space_removing: Option<SpaceRemoval>,
     /// The space whose empty tab has 「换目录」 open.
     pub(super) choosing_dir: Option<String>,
     /// A path being typed under 「换目录」 on another computer.

@@ -16,6 +16,14 @@ pub struct AgentRun {
     pub token: String,
 }
 
+/// The tabs and panes the user agreed to close, independent of their order
+/// and split ratios. Sorted keys also keep named retries identical.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpaceRemoval {
+    pub id: String,
+    pub tabs: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+}
+
 /// A control submits the single field it displayed, even if the workspace was
 /// refreshed while a menu was open. Other fields belong to their own controls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -228,11 +236,8 @@ pub enum Edit {
         id: String,
         before: Option<String>,
     },
-    /// Removes a space and closes its tabs; the host stops the terminals they held.
-    /// Refused while it is the only space or still has unsettled tasks.
-    RemoveSpace {
-        id: String,
-    },
+    /// A distinct wire name keeps older hosts from ignoring the confirmed tabs.
+    DeleteSpace(SpaceRemoval),
     /// 先不管 or 接着管 a space. Refused for the last space still attended to.
     SetSpaceQuiet {
         id: String,
