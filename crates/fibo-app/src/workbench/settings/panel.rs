@@ -235,7 +235,7 @@ impl Workbench {
         }
         self.search.hide();
         let values = self.workspace.settings.clone();
-        let runtime = self.store.socket().parent().map(Path::to_path_buf);
+        let socket_dir = self.store.socket().parent().map(Path::to_path_buf);
         let remote = self.store.recognition().remote.clone();
         let machine_owner = if self.hosts.embedded {
             // The outer workbench may still be handling the shortcut. Read it only
@@ -246,7 +246,7 @@ impl Workbench {
         };
         let workbench = cx.weak_entity();
         let view = cx.new(|cx| {
-            let mut view = SettingsView::new(values, runtime, remote, cx);
+            let mut view = SettingsView::new(values, socket_dir, remote, cx);
             view.machine_owner = machine_owner;
             view.host_log = self
                 .host

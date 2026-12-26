@@ -399,8 +399,8 @@ pub(super) struct SettingsView {
     /// Shared by the terminal font pickers until settings is closed and reopened.
     installed_font_names: std::cell::OnceCell<Vec<String>>,
     pub(super) query: Entity<Field>,
-    /// The workspace's runtime directory, shown on 关于.
-    runtime: Option<PathBuf>,
+    /// For Host lookup. On an attached workspace this holds the forward only.
+    socket_dir: Option<PathBuf>,
     /// Local like the window log, even in a standalone attached window.
     host_log: Option<PathBuf>,
     /// The host can keep its computer awake (`RecognitionStatus::keep_awake`).
@@ -434,7 +434,7 @@ pub(super) struct SettingsView {
     pair_back: Option<(String, pair_back::PairBack)>,
     /// 插件: the catalog and what the last install did.
     market: plugins::Market,
-    /// Remains attached when a forward disappears while settings is open.
+    /// The owner of workspace files and plugins, even if the forward disappears.
     plugin_owner: Option<plugins::Owner>,
     /// A detached local install can finish after this settings entity is gone.
     reload_after_close: Option<plugins::ReloadAfterClose>,
@@ -445,7 +445,7 @@ impl gpui::EventEmitter<SettingsAction> for SettingsView {}
 impl SettingsView {
     /// The machine whose host these settings are: its Agents' hooks are there.
     fn host(&self) -> crate::attach::Host {
-        self.runtime
+        self.socket_dir
             .as_deref()
             .map(crate::attach::Host::of)
             .unwrap_or_default()
@@ -454,7 +454,7 @@ impl SettingsView {
 impl SettingsView {
     pub(super) fn new(
         values: Settings,
-        runtime: Option<PathBuf>,
+        socket_dir: Option<PathBuf>,
         remote: fibo_core::protocol::RemoteStatus,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -507,7 +507,7 @@ impl SettingsView {
             text_error: None,
             installed_font_names: std::cell::OnceCell::new(),
             query,
-            runtime,
+            socket_dir,
             host_log: None,
             can_keep_awake: false,
             recording: None,

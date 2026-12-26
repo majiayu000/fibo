@@ -1,7 +1,21 @@
 //! 设置 › 关于: the version and where Fibo keeps its data.
 use super::*;
 
+/// Only a local workspace has a runtime directory the window can reveal.
+pub(super) enum Runtime<'a> {
+    Here(Option<&'a Path>),
+    There(&'a str),
+}
+
 impl SettingsView {
+    pub(super) fn runtime(&self) -> Runtime<'_> {
+        // Use the owner pinned when the panel opened. A disconnected forward
+        // must not turn its local socket directory into a workspace directory.
+        match &self.plugin_owner {
+            Some(owner) => Runtime::There(&owner.name),
+            None => Runtime::Here(self.socket_dir.as_deref()),
+        }
+    }
     pub(super) fn path_row(
         &self,
         first: bool,
@@ -117,7 +131,21 @@ impl SettingsView {
         let config = crate::ui::status_colors::config_dir();
         let mut data = Vec::new();
         if self.shows(Page::About, t!("运行数据"), cx) {
-            data.push(self.path_row(data.is_empty(), t!("运行数据"), self.runtime.clone(), cx));
+            let title = t!("运行数据");
+            data.push(match self.runtime() {
+                Runtime::Here(dir) => self.path_row(true, title, dir.map(Path::to_owned), cx),
+                Runtime::There(host) => self
+                    .row(
+                        true,
+                        title,
+                        &t!(
+                            "运行数据保存在「{host}」上，本机无法直接打开。请在那台电脑上查看。",
+                            host
+                        ),
+                        div(),
+                    )
+                    .into_any_element(),
+            });
         }
         if self.shows(Page::About, t!("偏好文件"), cx) {
             data.push(self.path_row(data.is_empty(), t!("偏好文件"), config.clone(), cx));
@@ -127,5 +155,47 @@ impl SettingsView {
             .child(div().pt(px(T::S12)).px(px(T::S4)).child(label(t!(
                 "工作区设置随数据库保存；外观、终端文字与快捷键存在偏好文件夹，只属于这台电脑。"
             ))))
+    }
+}
+
+#[cfg(all(test, debug_assertions, feature = "visual-test"))]
+mod tests {
+    use super::*;
+
+    fn panel(socket: &Path, cx: &mut gpui::VisualTestContext) -> Entity<SettingsView> {
+        cx.update(|window, cx| {
+            let workbench = cx.new(|cx| {
+                let (tx, _) = futures::channel::mpsc::unbounded();
+                Workbench::initial(
+                    crate::attach::Host::of(socket),
+                    Store::new(socket.to_owned(), tx),
+                    Workspace::default(),
+                    Nav::default(),
+                    Search::new(window, cx),
+                    cx,
+                )
+            });
+            workbench.update(cx, |w, cx| {
+                w.open_settings(window, cx);
+                w.settings.clone().unwrap()
+            })
+        })
+    }
+
+    #[gpui::test]
+    fn runtime_and_activity_log_never_reveal_a_forward(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        let root = std::env::temp_dir().join(id());
+        let custom = root.join("custom");
+        let local = panel(&custom.join("workbench.sock"), cx);
+        local.read_with(cx, |v, _| {
+            assert!(matches!(v.runtime(), Runtime::Here(Some(dir)) if dir == custom));
+        });
+        let socket = root.join("m/forward/workbench.sock");
+        let far = crate::attach::as_far(&socket, || panel(&socket, cx));
+        // The forward is gone. Its socket directory is still local, its files are not.
+        far.read_with(cx, |v, _| {
+            assert!(matches!(v.runtime(), Runtime::There("far")));
+        });
     }
 }

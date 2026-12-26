@@ -20,6 +20,8 @@
 "别再丢掉 Codex 与 Claude Code 里的工作。" = "Never lose work in Codex and Claude Code again."
 "数据与偏好" = "Data and preferences"
 "工作区设置随数据库保存；外观、终端文字与快捷键存在偏好文件夹，只属于这台电脑。" = "Workspace settings live in the database; appearance, terminal text and shortcuts are kept in the preferences folder and belong to this Mac only."
+"运行数据保存在「{host}」上，本机无法直接打开。请在那台电脑上查看。" = "Runtime data is stored on “{host}”. Open it on that computer because it can't be opened directly here."
+"操作记录保存在「{host}」上，本机无法直接打开。导出诊断包可查看最近的脱敏记录。" = "The activity log is stored on “{host}” and can't be opened directly here. Export diagnostics to see recent entries with secrets removed."
 
 [keys]
 "按下组合键…" = "Press keys…"

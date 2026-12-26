@@ -269,12 +269,23 @@ impl SettingsView {
                 )
                 .into_any_element(),
             );
-            devices.push(self.path_row(
-                false,
-                t!("操作记录"),
-                self.runtime.as_ref().map(|r| r.join("remote-log.jsonl")),
-                cx,
-            ));
+            let title = t!("操作记录");
+            devices.push(match self.runtime() {
+                about::Runtime::Here(dir) => self.path_row(
+                    false,
+                    title,
+                    dir.map(|r| r.join("remote-log.jsonl")),
+                    cx,
+                ),
+                about::Runtime::There(host) => self.row(
+                    false,
+                    title,
+                    &t!("操作记录保存在「{host}」上，本机无法直接打开。导出诊断包可查看最近的脱敏记录。", host),
+                    secondary("export-remote-log", t!("导出诊断包")).on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(SettingsAction::ExportDiagnostics)),
+                    ),
+                ).into_any_element(),
+            });
         }
         let machines = if self.shows(Page::Phones, t!("其他电脑"), cx) {
             self.machine_rows(cx)
