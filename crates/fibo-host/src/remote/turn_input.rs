@@ -139,17 +139,16 @@ mod tests {
 
     /// A new phone and bridge over a host from before `UnlessDraft`: it refuses the request
     /// unread, and the message then goes as it always did, under the same id.
-    #[cfg(unix)]
     #[test]
     fn an_older_host_still_gets_the_message() {
-        use std::os::unix::net::UnixListener;
-        let dir = std::env::temp_dir().join(format!("draft-{}", uuid::Uuid::new_v4().simple()));
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let dir = std::env::temp_dir().join(format!("draft-{}", &id[..12]));
         std::fs::create_dir(&dir).unwrap();
         let socket = dir.join("s");
-        let listener = UnixListener::bind(&socket).unwrap();
+        let listener = fibo_platform::local::Listener::bind(&socket).unwrap();
         let host = std::thread::spawn(move || {
             [false, true].map(|knows| {
-                let (mut stream, _) = listener.accept().unwrap();
+                let mut stream = listener.accept().unwrap();
                 receive::<Request>(&mut stream).unwrap();
                 let hello = Reply::Hello {
                     major: MAJOR,

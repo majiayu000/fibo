@@ -117,6 +117,8 @@ fn subprocess(test: &str) -> Option<std::process::Output> {
     Some(output)
 }
 
+// Exhausts a child process's POSIX RLIMIT_NOFILE by opening /dev/null.
+#[cfg(unix)]
 #[test]
 fn descriptor_exhaustion_closes_only_the_session_and_releases_partial_allocations() {
     let name = concat!(

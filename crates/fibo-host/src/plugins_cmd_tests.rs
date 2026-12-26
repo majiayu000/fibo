@@ -139,6 +139,8 @@ fn the_guides_examples_all_load() {
 /// An Agent copies the guide's hook example as it stands, and event text comes from the
 /// conversation: with a stand-in `osascript`, that text must arrive as an argument and
 /// never inside the script it runs.
+/// Exercises the guide's /bin/sh command with a POSIX executable as osascript.
+#[cfg(unix)]
 #[test]
 fn the_guides_hook_example_keeps_event_text_out_of_the_script() {
     for (lang, guide) in [

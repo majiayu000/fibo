@@ -751,10 +751,10 @@ mod socket_tests {
         assert_eq!((client, left), ("client", 0));
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_temporarily_blocked_public_name_can_be_published() {
-        let root = std::env::temp_dir().join(format!("fb-{}", uuid::Uuid::new_v4().simple()));
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let root = std::env::temp_dir().join(format!("fb-{}", &id[..12]));
         fs::create_dir(&root).unwrap();
         let pending = root.join(".sock-start");
         let public = root.join("workbench.sock");
@@ -776,8 +776,9 @@ mod socket_tests {
             Duration::ZERO,
         );
         assert_eq!(attempts, 2);
-        let _client = local::Stream::connect(&public).unwrap();
-        let _peer = listener.accept().unwrap();
+        let client = local::Stream::connect(&public).unwrap();
+        let peer = listener.accept().unwrap();
+        drop((client, peer, listener));
         fs::remove_dir_all(root).unwrap();
     }
 }
