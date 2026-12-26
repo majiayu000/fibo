@@ -128,6 +128,39 @@ fn a_new_conversation_is_asked_for_twice(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_second_window_resumes_the_manager_started_by_the_first(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, stepped(1));
+    view.update(cx, |w, cx| {
+        let running = managed(ProcessState::Running, None, true);
+        w.overview.manager.talk.starting = Some("second".into());
+        w.settle_manager_start(
+            "second",
+            Some("here"),
+            Ok(Reply::Workspace(running.clone())),
+            cx,
+        );
+        assert!(w.overview.manager.talk.starting.is_none());
+        assert_eq!(w.talk_terminal(), Some("m"));
+
+        w.apply_workspace(managed(ProcessState::Exited, Some(0), true), cx);
+        assert!(w.overview.manager.talk.starting.is_none());
+        w.start_manager(Some(Agent::Claude), cx);
+        let next = w.overview.manager.talk.starting.clone().unwrap();
+        w.settle_manager_start("second", Some("here"), Ok(Reply::Workspace(running)), cx);
+        w.settle_manager_start(
+            "second",
+            Some("here"),
+            Err(std::io::Error::other("late")),
+            cx,
+        );
+        let talk = &w.overview.manager.talk;
+        assert_eq!(talk.starting.as_ref(), Some(&next));
+        assert!(talk.note.is_none());
+        assert_eq!(w.talk_terminal(), None);
+    });
+}
+
+#[gpui::test]
 fn never_started_it_says_what_it_is_for(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, stepped(1));
     assert!(!starting(&view, cx), "who it is to be is the user's to say");
