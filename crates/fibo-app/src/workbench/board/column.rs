@@ -189,6 +189,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Its lists are the board's of when it was last drawn: none is in sight on 总管.
+        if self.manager_shown() {
+            return;
+        }
         let columns = self.overview.columns.borrow();
         let cards: Vec<_> = Column::ALL
             .into_iter()

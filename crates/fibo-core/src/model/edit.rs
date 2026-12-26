@@ -115,6 +115,19 @@ pub enum Edit {
         task: String,
         due: Option<String>,
     },
+    /// Writes the named parts of a todo's step, adding the step when the todo has none of
+    /// that name. Sent only to a host that lists `Workspace::task_steps`.
+    SetTaskStep {
+        task: String,
+        step: String,
+        /// The conversation writing it, when it is one.
+        from: Option<String>,
+        changes: Vec<StepChange>,
+    },
+    RemoveTaskStep {
+        task: String,
+        step: String,
+    },
     /// A relative reminder stays relative on the wire, including on retries.
     SnoozeTask {
         id: String,

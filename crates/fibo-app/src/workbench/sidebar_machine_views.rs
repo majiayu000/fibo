@@ -702,12 +702,12 @@ impl Workbench {
             None if self.host.attached() => t!(
                 "{machine} · {len} 个空间 · {unfinished} 个没收尾",
                 machine = self.host.name(),
-                len = self.workspace.spaces.len(),
+                len = self.workspace.shown_spaces().count(),
                 unfinished
             ),
             None => t!(
                 "{len} 个空间 · {unfinished} 个没收尾",
-                len = self.workspace.spaces.len(),
+                len = self.workspace.shown_spaces().count(),
                 unfinished
             ),
         }

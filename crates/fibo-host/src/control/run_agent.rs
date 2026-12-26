@@ -45,7 +45,10 @@ pub(super) fn run_agent(a: Args) -> io::Result<()> {
     let worktree = a
         .has("worktree")
         .then(|| a.value("worktree").unwrap_or(&task));
-    let opened = open(&a, &parent, &[agent.command()], !a.has("split"), worktree)?;
+    let opened = match super::open_space::asked(&before, &a, &parent)? {
+        Some(space) => super::open_space::open(&a, &before, &space, agent, worktree)?,
+        None => open(&a, &parent, &[agent.command()], !a.has("split"), worktree)?,
+    };
     let report = if a.has("no-report") {
         false
     } else {
@@ -77,6 +80,19 @@ pub(super) fn run_agent(a: Args) -> io::Result<()> {
         }
     };
     if let Err(e) = hand_over(&a.socket, agent, &opened.id, &task, timeout) {
+        // No such command: what is left is an empty shell nobody asked for. A worktree made for
+        // it keeps its terminal, the one place that says where it is.
+        if e.kind() == io::ErrorKind::NotFound && opened.worktree.is_none() {
+            let close = Request::Edit {
+                request: Some(RequestId::fresh()),
+                edit: Edit::ClosePane {
+                    terminal: opened.id.clone(),
+                },
+            };
+            if deliver(&a.socket, &close, PATIENCE).into_result().is_ok() {
+                return Err(e);
+            }
+        }
         return Err(io::Error::other(t!(
             "{e}（终端 {id} 留着，fibo read {id} 看画面）",
             e,
@@ -100,6 +116,11 @@ pub(super) fn run_agent(a: Args) -> io::Result<()> {
         println!("{}", opened.id);
         let place = if opened.beside.is_some() {
             t!("开在旁边").to_owned()
+        } else if a.value("space").is_some() {
+            t!(
+                "开在空间「{space}」的新标签（不切换用户的画面）",
+                space = opened.tab_title
+            )
         } else {
             t!(
                 "开在「{tab}」标签（不切换用户的画面）",
@@ -149,7 +170,10 @@ fn hand_over(
             other => return Err(io::Error::other(format!("unexpected reply: {other:?}"))),
         };
         if command_missing(&tail) {
-            return Err(io::Error::other(t!("找不到这个 Agent 的命令，没有交任务")));
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                t!("找不到这个 Agent 的命令，没有交任务"),
+            ));
         }
         if tail == last {
             still += 1;

@@ -374,9 +374,9 @@ impl Workbench {
         cx.default_global::<worktree_form::AutoName>();
         cx.defer_in(window, |this, window, cx| this.reach_hosts(window, cx));
         // Skip spaces put aside when choosing where to start.
-        let space = (workspace.spaces.iter())
+        let space = (workspace.shown_spaces())
             .find(|s| !workspace.space_quiet(&s.id))
-            .or_else(|| workspace.spaces.first())
+            .or_else(|| workspace.shown_spaces().next())
             .map(|s| s.id.clone())
             .unwrap_or_default();
         let tab = workspace
@@ -581,6 +581,7 @@ impl Workbench {
                 card_focus: cx.focus_handle(),
                 keyboard_card: None,
                 column_scroll: gpui::ScrollHandle::new(),
+                manager: Default::default(),
                 #[cfg(feature = "visual-test")]
                 toggle_at: None,
             },

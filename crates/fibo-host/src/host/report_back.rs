@@ -20,6 +20,8 @@ use std::sync::Arc;
 const LONGEST: usize = 6000;
 /// Reports for a starter that never goes idle; past this the oldest goes.
 const QUEUE: usize = 20;
+/// A report held back by half-typed words in its starter's input is tried again this often.
+pub(super) const DRAFT_AGAIN: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[derive(Default)]
 pub(super) struct ReportBack {

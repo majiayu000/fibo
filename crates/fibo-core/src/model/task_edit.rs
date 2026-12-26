@@ -60,6 +60,9 @@ impl Workspace {
         if !self.spaces.iter().any(|s| s.id == task.space) {
             return Err(t!("空间不存在").into());
         }
+        if task.space == MANAGER_SPACE {
+            return Err(t!("总管自己的空间不放待办，记到那件事所在的空间").into());
+        }
         if task.title.trim().is_empty() {
             return Err(t!("待办标题不能为空").into());
         }

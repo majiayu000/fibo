@@ -76,8 +76,8 @@ pub(super) enum HostEvent {
     NextWaiting,
     /// 回到刚才 (⌘⇧J): back to where the window's last jump left from.
     Back,
-    /// 鸟瞰: the window's board, every machine's sessions on it.
-    Overview,
+    /// 鸟瞰, every machine's sessions on it; `true` for this computer's 总管.
+    Overview(bool),
     /// A remote review finished over the window's existing board.
     BackToBoard,
 }
@@ -134,7 +134,7 @@ impl Workbench {
             HostEvent::ChooseSidebarPreset(id) => this.choose_sidebar_preset(id, cx),
             HostEvent::NextWaiting => this.next_waiting(window, cx),
             HostEvent::Back => this.go_back(window, cx),
-            HostEvent::Overview => this.show_overview(cx),
+            HostEvent::Overview(manager) => this.show_board_or_manager(*manager, cx),
             HostEvent::BackToBoard => {
                 this.leave_host(cx);
                 this.go(Navigate::BackToBoard, cx);

@@ -55,6 +55,7 @@ pub mod state_file;
 pub mod status;
 pub mod status_group;
 pub mod subagents;
+pub mod task_flow;
 #[cfg(feature = "terminal")]
 pub mod terminal;
 pub mod text_search;

@@ -30,7 +30,7 @@ pub fn spaces(w: &Workspace) -> (Vec<rp::Space>, Vec<rp::Space>) {
         cwd: s.cwd.clone(),
         waiting: None,
     };
-    let (quiet, spaces): (Vec<_>, Vec<_>) = w.spaces.iter().partition(|s| w.space_quiet(&s.id));
+    let (quiet, spaces): (Vec<_>, Vec<_>) = w.shown_spaces().partition(|s| w.space_quiet(&s.id));
     (
         spaces.into_iter().map(space).collect(),
         quiet.into_iter().map(space).collect(),

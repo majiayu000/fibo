@@ -8,6 +8,7 @@ fn spot(space: &str, focused: &str) -> Spot {
         page: (space.into(), Some(format!("{space}-tab")), false, None),
         focused: Some(focused.into()),
         here: None,
+        manager: false,
     }
 }
 
