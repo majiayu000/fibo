@@ -21,14 +21,17 @@ fn mine() -> &'static str {
 }
 /// Fibo's own commands 总管 works with. Its CLI runs them without asking each time, in this
 /// folder only; `close`, `split`, `key` and `send` still ask as that CLI is set to.
-const COMMANDS: [&str; 9] = [
-    "spaces", "list", "read", "wait", "events", "step", "todo", "run", "prompt",
+const COMMANDS: [&str; 8] = [
+    "spaces", "list", "read", "wait", "events", "step", "todo", "run",
 ];
 /// How to write them, for a CLI that asks before a command it was not told of.
 const HELP: [&str; 3] = ["--help", "--skill", "--version"];
 
 fn claude_settings() -> String {
-    let allow: Vec<String> = (COMMANDS.iter().chain(&HELP))
+    let allow: Vec<String> = COMMANDS
+        .into_iter()
+        .chain(["prompt"])
+        .chain(HELP)
         .map(|c| format!("Bash(fibo {c}:*)"))
         .collect();
     let settings = serde_json::json!({
@@ -40,7 +43,18 @@ fn claude_settings() -> String {
 fn codex_rules() -> String {
     let commands: Vec<&str> = COMMANDS.into_iter().chain(HELP).collect();
     let commands = serde_json::json!(commands);
-    format!("prefix_rule(\n    pattern = [\"fibo\", {commands}],\n    decision = \"allow\",\n)\n")
+    // A prefix cannot cover --force at every position after an arbitrary terminal id.
+    format!(
+        r#"prefix_rule(
+    pattern = ["fibo", {commands}],
+    decision = "allow",
+)
+prefix_rule(
+    pattern = ["fibo", "prompt"],
+    decision = "prompt",
+)
+"#
+    )
 }
 
 /// Writes 总管's folder in the runtime directory `root`; its real path. Its rules are written
@@ -93,7 +107,15 @@ mod tests {
         let allow = settings["permissions"]["allow"].as_array().unwrap();
         assert!(allow.iter().any(|a| a == "Bash(fibo run:*)"));
         assert!(!allow.iter().any(|a| a.as_str().unwrap().contains("close")));
-        assert!(read(".codex/rules/fibo.rules").contains(r#"["fibo", ["spaces","list","#));
+        assert!(allow.iter().any(|a| a == "Bash(fibo prompt:*)"));
+        assert_eq!(settings["permissions"]["ask"][0], "Bash(fibo * --force*)");
+        let codex = read(".codex/rules/fibo.rules");
+        let allowed = codex
+            .lines()
+            .find(|line| line.contains(r#"["fibo", ["spaces","list","#))
+            .unwrap();
+        assert!(!allowed.contains(r#""prompt""#));
+        assert!(codex.contains("pattern = [\"fibo\", \"prompt\"],\n    decision = \"prompt\""));
 
         std::fs::write(folder.join("AGENTS.md"), "an older Fibo's").unwrap();
         std::fs::write(folder.join(MINE), "只用 Codex 改代码").unwrap();
