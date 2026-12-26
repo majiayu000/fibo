@@ -74,6 +74,22 @@ impl Source {
     }
 
     fn claim(&self, banner: &Banner, approval: bool) -> std::io::Result<Reply> {
+        // Only the transition into a new event schedules a banner. Give a short
+        // disconnect one more chance, keeping the same host and receipt key.
+        // Never bypass a duplicate or stale verdict, even after a lost reply.
+        let start = std::time::Instant::now();
+        let first = self.try_claim(banner, approval);
+        if let Err(e) = &first
+            && start.elapsed() < Duration::from_secs(2)
+        {
+            log::debug!("retrying desktop notification claim: {e}");
+            std::thread::sleep(Duration::from_millis(250));
+            return self.try_claim(banner, approval);
+        }
+        first
+    }
+
+    fn try_claim(&self, banner: &Banner, approval: bool) -> std::io::Result<Reply> {
         let request = |desktop| Request::ClaimNotification {
             session: banner.session.clone(),
             key: banner.key.clone(),
@@ -86,6 +102,28 @@ impl Source {
         let id = receiver(&remote.desktop)?;
         fibo_core::delivery::attempt_on(&self.socket, &remote.instance, &request(Some(id)))
             .into_result()
+    }
+
+    fn missed(&self, error: &std::io::Error, cx: &mut App) {
+        let host = self.remote.as_ref().map_or(t!("本机"), |r| r.name.as_str());
+        log::warn!("desktop notification claim failed ({host}): {error}");
+        // A missed event is not a persistent connection fault. Leave other
+        // diagnostics alone, including ones that arrive while this is visible.
+        if cx.try_global::<Status>().is_some_and(|s| !s.0.is_empty()) {
+            return;
+        }
+        // Both window layouts split the tooltip from the label at this separator.
+        let message = format!("{}{}{host} · {error}", t!("本次桌面提醒未送达"), '：');
+        cx.set_global(Status(message.clone()));
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(Duration::from_secs(8)).await;
+            cx.update(|cx| {
+                if cx.global::<Status>().0 == message {
+                    cx.set_global(Status::default());
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) async fn post(
@@ -123,7 +161,7 @@ impl Source {
                     (subject, Some(self.route(&token)))
                 }
                 Err(e) => {
-                    cx.set_global(Status(t!("通知去重记录失败：{e}", e)));
+                    self.missed(&e, cx);
                     return;
                 }
                 _ => return,
@@ -154,6 +192,57 @@ impl Source {
 mod tests {
     use super::*;
 
+    fn banner() -> Banner {
+        Banner {
+            session: "session".into(),
+            key: "question".into(),
+            title: "title".into(),
+            body: "body".into(),
+            urgent: true,
+            approval: false,
+        }
+    }
+
+    #[test]
+    fn a_dropped_greeting_does_not_lose_the_notification() {
+        let dir = std::env::temp_dir().join(format!("fb-note-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("s");
+        let listener = fibo_platform::local::Listener::bind(&socket).unwrap();
+        let host = std::thread::spawn(move || {
+            let mut first = listener.accept().unwrap();
+            receive::<Request>(&mut first).unwrap();
+            drop(first);
+            for claimed in [true, false] {
+                let mut stream = listener.accept().unwrap();
+                receive::<Request>(&mut stream).unwrap();
+                send(
+                    &mut stream,
+                    CONTROL,
+                    &Reply::Hello {
+                        major: MAJOR,
+                        instance: "home".into(),
+                        build: Default::default(),
+                    },
+                )
+                .unwrap();
+                let request = receive::<Request>(&mut stream).unwrap();
+                assert!(
+                    matches!(request, Request::ClaimNotification { session, key, desktop: None, approval: false }
+                    if session == "session" && key == "question")
+                );
+                send(&mut stream, CONTROL, &Reply::NotificationClaimed(claimed)).unwrap();
+            }
+        });
+        let source = Source::primary(&socket);
+        for expected in [true, false] {
+            let reply = source.claim(&banner(), false).unwrap();
+            assert!(matches!(reply, Reply::NotificationClaimed(got) if got == expected));
+        }
+        host.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn notification_clicks_and_allow_once_carry_the_issuing_instance() {
         let here = Source::primary(Path::new("home"));
@@ -171,6 +260,33 @@ mod tests {
             assert_ne!(route, there("replacement").route(target));
             assert_eq!(routed(&here.route(target)), None);
         }
+    }
+
+    #[cfg(feature = "visual-test")]
+    #[gpui::test]
+    fn a_missed_banner_expires_without_erasing_other_diagnostics(cx: &mut gpui::TestAppContext) {
+        let source = Source::embedded(
+            Path::new("remote"),
+            "host".into(),
+            "studio".into(),
+            Path::new("home"),
+        );
+        let miss = |cx: &mut App| source.missed(&std::io::Error::other("offline"), cx);
+        let status = |cx: &mut App| cx.global::<Status>().0.clone();
+        cx.update(miss);
+        cx.run_until_parked();
+        assert!(cx.update(status).contains("studio · offline"));
+        cx.background_executor.advance_clock(Duration::from_secs(9));
+        cx.run_until_parked();
+        assert!(cx.update(status).is_empty());
+
+        cx.update(miss);
+        cx.run_until_parked();
+        cx.update(|cx| cx.set_global(Status("other".into())));
+        cx.update(miss);
+        cx.background_executor.advance_clock(Duration::from_secs(9));
+        cx.run_until_parked();
+        assert_eq!(cx.update(status), "other");
     }
 
     #[cfg(feature = "visual-test")]
