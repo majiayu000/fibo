@@ -45,3 +45,7 @@ MOORING_UNLINKED_CLICK_EVIDENCE=1 bash scripts/remote-sidebar-evidence.sh
 ## More Information
 
 补充 [操作跟随工作台](2026-12-13-workbench-command-owner.md)。更新 [电脑下面是空间](2026-11-07-machines-hold-spaces.md) 关于单空间可见性和远端搁置的决定。若以后接入只提供摘要、没有完整工作台的只读连接，再核对其可用操作。
+
+## 2026-12-26　按所属主机选择和启动 Agent
+
+只知道命令名无法区分两台电脑上同名 Agent 的启动参数。挂接窗口从所属后台读取候选和启动命令。旧后台无法提供这些信息时提示更新，停止这次启动。见[跨电脑操作的原目标](2026-12-26-workbench-targets.md)。

@@ -76,3 +76,7 @@ MOORING_EVIDENCE_TMP="$(mktemp -d /tmp/fibo-alias.XXXXXX)" bash scripts/remote-b
 点通知时，窗口只向目标连接请求刷新。目标尚未出现时保留当前焦点和返回点。用户先改选了另一项、后台实例已经更换，或目标已经消失，都不能让旧通知改写现在的高亮。存活但尚无标签的终端仍可建立标签。
 
 用 `cargo test -p fibo-app --features visual-test --bin fibo-app -- workbench::nav` 检查本机后台提问、同名会话、连接替换、焦点竞争和两次 Esc。
+
+## 2026-12-26　保留已经选中的工作树
+
+分支查询没回话时，已勾选的工作树开关仍可取消。保持勾选后启动，由所属后台创建或拒绝。明确查到普通目录时仍按普通目录启动。见[跨电脑操作的原目标](2026-12-26-workbench-targets.md)。
