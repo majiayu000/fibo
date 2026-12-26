@@ -151,7 +151,9 @@ impl Workbench {
             .flex()
             .flex_col()
             .gap(px(T::S6))
-            .child(muted(entry.start_words(now(), host_time)?));
+            .child(muted(
+                entry.start_words(now(), host_time, |a| self.host.agent_name(a))?,
+            ));
         if !entry.missed() {
             return Some(line);
         }

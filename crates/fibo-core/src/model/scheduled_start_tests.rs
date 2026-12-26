@@ -104,16 +104,21 @@ fn waiting_and_missed_starts_show_the_hosts_calendar_across_midnight() {
     entry.due = here - 12 * 3600;
     assert_eq!(
         entry
-            .start_words(entry.due - 60, Some(when.clone()))
+            .start_words(entry.due - 60, Some(when.clone()), |agent| {
+                assert_eq!(agent, Agent::Codex);
+                "Far CLI".into()
+            })
             .unwrap(),
-        format!("{when} 用 Codex 开工")
+        format!("{when} 用 Far CLI 开工")
     );
     entry.step = Step::Waiting {
         hold: Some(Hold::Missed),
         again: 0,
         tried: None,
     };
-    let missed = entry.start_words(here, Some(when.clone())).unwrap();
+    let missed = entry
+        .start_words(here, Some(when.clone()), |_| unreachable!())
+        .unwrap();
     assert!(
         missed.starts_with(&format!("错过了 {when} 的开工")),
         "{missed}"

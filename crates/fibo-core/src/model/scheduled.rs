@@ -112,7 +112,7 @@ impl Scheduled {
     }
     /// One line for the card: what will happen or what came of it.
     pub fn words(&self, now: u64) -> String {
-        if let Some(words) = self.start_words(now, None) {
+        if let Some(words) = self.start_words(now, None, |a| a.name().to_owned()) {
             return words;
         }
         let when = |at| crate::time::upcoming(at, now);

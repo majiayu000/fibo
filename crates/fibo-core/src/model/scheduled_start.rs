@@ -47,9 +47,14 @@ impl Scheduled {
             }
         )
     }
-    /// A window on another computer supplies the time on the executing host's calendar.
-    pub fn start_words(&self, now: u64, host_time: Option<String>) -> Option<String> {
-        let agent = self.start_with()?.agent.name();
+    /// Both the calendar and the Agent label belong to the executing computer.
+    pub fn start_words(
+        &self,
+        now: u64,
+        host_time: Option<String>,
+        name: impl FnOnce(Agent) -> String,
+    ) -> Option<String> {
+        let agent = self.start_with()?.agent;
         Some(match self.step {
             Step::Waiting {
                 hold: Some(Hold::Missed),
@@ -60,7 +65,7 @@ impl Scheduled {
             ),
             Step::Waiting { .. } if self.due > now => {
                 let when = host_time.unwrap_or_else(|| crate::time::upcoming(self.due, now));
-                t!("{when} 用 {agent} 开工", when, agent)
+                t!("{when} 用 {agent} 开工", when, agent = name(agent))
             }
             Step::Waiting { .. } | Step::Acting { .. } => t!("正在开工").into(),
             Step::Done { at } => t!("已自动开工 · {ago}", ago = crate::time::ago(at, now)),
