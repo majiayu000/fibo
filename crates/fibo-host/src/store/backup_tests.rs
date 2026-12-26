@@ -5,7 +5,7 @@ use fibo_core::protocol::RequestId;
 
 /// Every table that is copied. A new one is copied too unless `LEFT_OUT` names it: say here
 /// that it should be, or there that it is rebuilt or must not come back.
-const COPIED: [&str; 35] = [
+const COPIED: [&str; 36] = [
     "addspace_requests",
     "agent_bindings",
     "agent_launch",
@@ -39,6 +39,7 @@ const COPIED: [&str; 35] = [
     "task_criteria",
     "task_logs",
     "task_outcomes",
+    "task_steps",
     "tasks",
     "terminals",
 ];

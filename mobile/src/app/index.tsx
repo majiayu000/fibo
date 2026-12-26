@@ -403,7 +403,7 @@ export default function Inbox() {
             </Pressable>
           );
         case 'more-ended':
-          return <Text style={[s.emptyText, { color: t.dim, paddingVertical: 12 }]}>{tr('还有 {n} 个更早的，在电脑上看', { n: row.count })}</Text>;
+          return <Text style={[s.emptyText, { color: t.dim, paddingVertical: 12 }]}>{tr('还有 {n} 个会话，在电脑上看', { n: row.count })}</Text>;
         case 'cached':
           return <Row m={row.item.m} c={row.item.c} named={named} onPress={() => open(row.item.m, row.item.c)} />;
         case 'nothing':

@@ -110,7 +110,7 @@ impl Workbench {
         // sidebar's. `Codex ~/…/tools/mooring`; a plain shell names its program.
         let agent = self.pane_agent(id);
         let who = match agent {
-            Some(agent) => agent.name().to_owned(),
+            Some(agent) => self.host.agent_name(agent),
             None => pane
                 .read(cx)
                 .program_title()

@@ -222,6 +222,7 @@ fn samples() -> Vec<(&'static str, Workspace, Link)> {
         phase: RecognitionPhase::Interrupted,
         error: Some("Connection refused (os error 61)".into()),
         since: now() - 1800,
+        prompts: Default::default(),
     };
     let mut many = needs.clone();
     for i in 0..4 {
@@ -516,4 +517,53 @@ fn the_first_permission_banner_claims_an_action_before_the_http_overlay() {
         expected("provider-approval:turn:7:second", true)
     );
     assert_eq!(entered(&next, &next, None), Vec::<Banner>::new());
+}
+
+#[test]
+fn menu_counts_first_prompt() {
+    let mut w = fibo_core::sample::every_state();
+    w.agent_sessions.retain(|s| s.id == "review");
+    let session = w.agent_sessions.pop().unwrap();
+    let mut link = Link::fresh(RecognitionPhase::Healthy);
+    let initial = link.clone();
+    let mut seen = RecognitionStatus::default();
+    seen.terminal_trust.insert(
+        "pty-review".into(),
+        TrustPrompt {
+            instance: "test".into(),
+            agent: Agent::Claude,
+            question: "Trust folder?".into(),
+            folder: "/project".into(),
+        },
+    );
+    link.observe_prompts(&seen);
+    assert!(link_changed(&initial, &link));
+    let panel = value(&w, &link);
+    assert_eq!(panel["badge"], "1");
+    assert_eq!(panel["heading"], "1 项要你处理");
+    assert_eq!(panel["rows"][0]["id"], "terminal-first:pty-review");
+    assert_eq!(panel["rows"][0]["summary"], "Trust folder?");
+    w.agent_sessions.push(session);
+    seen.terminal_trust.clear();
+    seen.terminal_hooks.insert(
+        "pty-review".into(),
+        HooksPrompt {
+            instance: "test".into(),
+            agent: Agent::Claude,
+            question: "Review hooks?".into(),
+        },
+    );
+    link.observe_prompts(&seen);
+    let resumed = value(&w, &link);
+    assert_eq!(resumed["needs"], 1);
+    assert_eq!(resumed["counts"]["waiting"], 1);
+    assert_eq!(resumed["counts"]["review"], 0);
+    assert_eq!(resumed["rows"][0]["summary"], "Review hooks?");
+    w.quiet_spaces.insert("space".into());
+    assert_eq!(value(&w, &link)["needs"], 0);
+    w.quiet_spaces.clear();
+    link.observe_prompts(&RecognitionStatus::default());
+    let answered = value(&w, &link);
+    assert_eq!(answered["counts"]["review"], 1);
+    assert_eq!(answered["rows"][0]["id"], "review");
 }

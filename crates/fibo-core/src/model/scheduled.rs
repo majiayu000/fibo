@@ -112,8 +112,8 @@ impl Scheduled {
     }
     /// One line for the card: what will happen or what came of it.
     pub fn words(&self, now: u64) -> String {
-        if let Work::Start { with, .. } = &self.work {
-            return self.start_words(with, now);
+        if let Some(words) = self.start_words(now, None, |a| a.name().to_owned()) {
+            return words;
         }
         let when = |at| crate::time::upcoming(at, now);
         match self.step {
@@ -224,7 +224,7 @@ impl Workspace {
                 terminal,
                 turn,
             } => (session, terminal, turn),
-            Work::Start { task, .. } => return self.start_refusal(task),
+            Work::Start { task, .. } => return self.start_refusal(task, crate::time::now()),
         };
         let Some(s) = self.agent_sessions.iter().find(|s| &s.id == session) else {
             return Some(Dropped::Moved);

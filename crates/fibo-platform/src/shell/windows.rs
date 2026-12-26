@@ -138,6 +138,15 @@ pub fn run_then_stay(shell: &str, command: &str, argument: Option<&str>) -> Vec<
     ]
 }
 
+pub fn run(shell: &str, command: &str) -> Vec<String> {
+    vec![
+        shell.into(),
+        "-NoLogo".into(),
+        "-Command".into(),
+        format!("{command}; exit $LASTEXITCODE"),
+    ]
+}
+
 /// Windows builds an account's environment from the registry, and no shell profile rebuilds it
 /// later, so this asks for the same thing: dropping to a list of names would lose whatever the
 /// account set for itself. What says where this account's files go still passes, as `HOME` does

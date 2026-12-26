@@ -4,6 +4,18 @@ use super::*;
 use gpui::relative;
 
 impl Workbench {
+    pub(in crate::workbench) fn dismiss_drawer(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.overview.drawer.take().is_none() {
+            return false;
+        }
+        if self.nav.drawer_over_board {
+            self.leave_overview(cx);
+        } else {
+            cx.notify();
+        }
+        true
+    }
+
     pub(in crate::workbench) fn drawer_view(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
         let (column, s) = self.drawer_session()?;
         let at = now();
@@ -79,8 +91,7 @@ impl Workbench {
                 small("drawer-close", "✕")
                     .aria_label(t!("关闭"))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.overview.drawer = None;
-                        cx.notify();
+                        this.dismiss_drawer(cx);
                     })),
             );
         let primary = gpui::SharedString::from(match (group == Status::Waiting, live) {
@@ -223,7 +234,7 @@ impl Workbench {
             prop(
                 "Agent",
                 agent_mark(s.runtime, T::color(T::secondary())),
-                s.runtime.name().to_owned(),
+                self.host.agent_name(s.runtime),
             ),
             prop(
                 t!("空间"),
@@ -317,8 +328,7 @@ impl Workbench {
                 .size_full()
                 .bg(T::color(T::scrim()).opacity(T::BOARD_SCRIM))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.overview.drawer = None;
-                    cx.notify();
+                    this.dismiss_drawer(cx);
                 }))
                 .child(drawer)
                 .into_any_element(),

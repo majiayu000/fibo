@@ -2,6 +2,36 @@
 //! host chooses a directory, not the state of the parent shell at retry time.
 use super::*;
 
+/// Resolve once before a desktop launch, so a retry with the same terminal id
+/// carries exactly the same argv even for templates with a fresh UUID.
+pub(in crate::host::client) fn agent_command(
+    workspace: &Workspace,
+    agent: fibo_core::agent::Agent,
+    resume: Option<&str>,
+) -> io::Result<Reply> {
+    let revision = fibo_core::agent::generation();
+    if agent.spec().is_none() {
+        return Err(io::Error::other(t!("这个 Agent 已经不在了，没有启动")));
+    }
+    let command = match resume {
+        None => agent.command(),
+        Some(id) => {
+            let session = workspace
+                .agent_sessions
+                .iter()
+                .find(|s| s.runtime == agent && s.id == id)
+                .ok_or_else(|| io::Error::other(t!("Agent 会话不存在")))?;
+            workspace.resume_command(session)
+        }
+    };
+    if fibo_core::agent::generation() != revision {
+        return Err(io::Error::other(t!("Agent 声明已更新，请重新选择")));
+    }
+    let argv =
+        fibo_platform::shell::run_then_stay(&fibo_platform::shell::interactive(), &command, None);
+    Ok(Reply::AgentCommand { command, argv })
+}
+
 pub(super) fn placement(
     place: Edit,
     tab: String,

@@ -49,6 +49,11 @@ jobs:
             crates/fibo-relay/**
             crates/fibo-plugin-host/**
             mobile/src/remote/**
+            mobile/src/ui/inbox.ts
+            mobile/src/ui/status.ts
+            mobile/src/ui/others.ts
+            mobile/src/ui/todos.ts
+            mobile/test/consistency.ts
             mobile/test/phone-e2e.ts
             mobile/package.json
             mobile/bun.lock
@@ -122,6 +127,9 @@ jobs:
       - name: Install the real phone client's dependencies
         working-directory: mobile
         run: bun install --frozen-lockfile
+
+      - name: Compare host output with phone groups and todo order
+        run: cargo test -p fibo-host --bin fibo remote::consistency_tests::host_and_phone -- --ignored --exact --nocapture
 
       - name: Phone client through a real host and relay
         run: cargo test -p fibo-host --test managed_session phone::the_js_phone_client_chats_through_a_real_relay -- --ignored --exact --nocapture

@@ -12,7 +12,11 @@ use fibo_core::{
 /// says so itself (`Edit::SetOutcome`'s `seen`); the workspace revision moves with every
 /// line an Agent writes and is never a precondition. A named edit takes effect once: a
 /// resend gets the first outcome back, the workspace now if it was applied.
-pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> io::Result<Reply> {
+pub(in crate::host) fn edit(
+    shared: &Shared,
+    edit: Edit,
+    request: Option<RequestId>,
+) -> io::Result<Reply> {
     let request = request
         .as_ref()
         .map(|id| NamedWrite::new(id, ("edit", &edit)))
@@ -24,14 +28,17 @@ pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> i
         | Edit::ClosePane { .. }
         | Edit::AcceptReview { .. }
         | Edit::CloseCompleted { .. }
-        | Edit::RemoveSpace { .. } => launch_gate::ready(shared, None)?,
+        | Edit::CloseTaskPane { .. }
+        | Edit::DeleteSpace(_) => launch_gate::ready(shared, None)?,
         _ => lock(shared)?,
     };
     if let Some(answer) = replay(&mut host, request)? {
         return Ok(answer);
     }
     let run = match &edit {
-        Edit::AcceptReview { run: Some(run), .. } | Edit::CloseCompleted { run, .. } => Some(run),
+        Edit::AcceptReview { run: Some(run), .. }
+        | Edit::CloseCompleted { run, .. }
+        | Edit::CloseTaskPane { run, .. } => Some(run),
         _ => None,
     };
     let owner = if let Some(run) = run {
@@ -99,6 +106,7 @@ pub(super) fn decide_outcome(
         Edit::SetTaskOutcome {
             id, seen: Some(_), ..
         }
+        | Edit::CompleteLinkedTodo { id, .. }
         | Edit::SnoozeTask { id, .. } => w.task_outcome_version(id),
         _ => None,
     };
@@ -108,6 +116,9 @@ pub(super) fn decide_outcome(
             .iter()
             .find(|s| &s.id == id)
             .map(|s| s.outcome.clone()),
+        Edit::SetTaskOutcome { id, .. } | Edit::CompleteLinkedTodo { id, .. } => {
+            w.task_outcomes.get(id).cloned()
+        }
         _ => None,
     };
     let replay = |host: &Host| -> io::Result<Option<Reply>> {
@@ -316,16 +327,13 @@ fn apply(
     let stopped = match &edit {
         Edit::CloseTab { id, .. } => host.workspace.tab_terminals(id),
         Edit::ClosePane { terminal } => vec![terminal.clone()],
-        Edit::AcceptReview { run: Some(run), .. } | Edit::CloseCompleted { run, .. } => {
+        Edit::AcceptReview { run: Some(run), .. }
+        | Edit::CloseCompleted { run, .. }
+        | Edit::CloseTaskPane { run, .. } => {
             vec![run.terminal.clone()]
         }
-        Edit::RemoveSpace { id } => host
-            .workspace
-            .tabs
-            .iter()
-            .filter(|t| &t.space == id)
-            .flat_map(|t| host.workspace.tab_terminals(&t.id))
-            .collect(),
+        // The model checks these exact targets before we capture any stop plan.
+        Edit::DeleteSpace(removal) => removal.tabs.values().flatten().cloned().collect(),
         _ => Vec::new(),
     };
     // Nothing may enter this PTY after its input count has been checked.
@@ -344,7 +352,9 @@ fn apply(
     };
     let snapshot = match &edit {
         Edit::AcceptReview { run, .. } => Some(host.review_snapshot(run.as_ref())?),
-        Edit::CloseCompleted { run, .. } => Some(host.review_snapshot(Some(run))?),
+        Edit::CloseCompleted { run, .. } | Edit::CloseTaskPane { run, .. } => {
+            Some(host.review_snapshot(Some(run))?)
+        }
         _ => None,
     };
     let mut next = host.workspace.clone();

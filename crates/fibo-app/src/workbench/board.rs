@@ -20,7 +20,7 @@ pub(super) mod heading;
 mod motion;
 mod order;
 pub(in crate::workbench) use motion::{BoardBodyView, BoardMarks, BoardMotionView};
-use order::{card_tier, order_indexed};
+use order::order_indexed;
 mod pill;
 pub(super) mod remote;
 use pill::{name_pill, pill};
@@ -151,12 +151,15 @@ const HEAD_ICON: f32 = T::BOARD_HEAD_ICON;
 /// The CLI's mark: in its own color when it has one (`Agent::brand_color`), else in
 /// `color`; its initial when it has no mark.
 pub(super) fn agent_mark(agent: Agent, color: Hsla) -> gpui::AnyElement {
+    named_mark(agent, agent.name(), color)
+}
+pub(super) fn named_mark(agent: Agent, name: &str, color: Hsla) -> gpui::AnyElement {
     let color = agent.brand_color().map(T::color).unwrap_or(color);
-    agent_mark_in(agent, color, MARK)
+    agent_mark_in(agent, name, color, MARK)
 }
 
 /// The CLI's mark at `size`, all in `color`, its own color or not.
-pub(super) fn agent_mark_in(agent: Agent, color: Hsla, size: f32) -> gpui::AnyElement {
+pub(super) fn agent_mark_in(agent: Agent, name: &str, color: Hsla, size: f32) -> gpui::AnyElement {
     match agent_icon(agent) {
         Some(path) => svg()
             .path(path)
@@ -171,7 +174,7 @@ pub(super) fn agent_mark_in(agent: Agent, color: Hsla, size: f32) -> gpui::AnyEl
             .text_size(px(T::CHIP_SIZE))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(color)
-            .child(agent.name().chars().next().unwrap_or('?').to_string())
+            .child(name.chars().next().unwrap_or('?').to_string())
             .into_any_element(),
     }
 }
@@ -350,18 +353,52 @@ impl Workbench {
         if c == Column::Needs {
             list.sort_by_key(|s| {
                 (
-                    needs_order(status_of(&self.workspace, s)),
+                    needs_order(self.jump_status(s)),
                     self.session_updated(s),
+                    &s.id,
                 )
             });
         } else {
-            list.sort_by_key(|s| {
-                (
-                    std::cmp::Reverse(board_time(&self.workspace, s, c)),
-                    (c == Column::Running).then_some(&s.id),
-                )
-            });
+            list.sort_by_key(|s| (std::cmp::Reverse(board_time(&self.workspace, s, c)), &s.id));
         }
+    }
+    fn board_column_items(
+        &self,
+        c: Column,
+        list: &[(usize, &AgentSession)],
+        remote: &[remote::RemoteCard],
+    ) -> (Vec<String>, Vec<Option<usize>>, usize) {
+        let (ids, indices, active) = self.mixed_ids_indexed(c, list, remote);
+        // Detached machines leave visible copies, never part of a live column count.
+        // Only conversations can match the content-change filter.
+        if c != Column::Done || self.overview.changed_only {
+            return (ids, indices, active);
+        }
+        let mut done: Vec<(usize, &Task)> = self
+            .workspace
+            .tasks
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, t)| {
+                self.workspace.task_outcomes.get(&t.id) == Some(&Outcome::Completed)
+                    && self.overview.includes_local_space(&t.space)
+            })
+            .collect();
+        done.sort_by_key(|(_, t)| {
+            let log = self.workspace.task_logs.get(&t.id);
+            std::cmp::Reverse(log.and_then(|l| l.closed).unwrap_or(0))
+        });
+        let count = active + done.len();
+        let mut next_ids = Vec::with_capacity(done.len() + ids.len());
+        let mut next_indices = Vec::with_capacity(done.len() + indices.len());
+        for (ws_idx, t) in done {
+            next_ids.push(format!("todo:{}", t.id));
+            next_indices.push(Some(ws_idx));
+        }
+        next_ids.extend(ids);
+        next_indices.extend(indices);
+        (next_ids, next_indices, count)
     }
     pub(super) fn board_view(
         &self,
@@ -382,7 +419,7 @@ impl Workbench {
                 };
                 (body, Some(motion_view.into_any_element()))
             }
-            None => (self.board_body_content(window, cx).into_any_element(), None),
+            None => (self.overview_body(window, cx).into_any_element(), None),
         };
         div()
             .id("overview-scroll")
@@ -418,15 +455,16 @@ impl Workbench {
         let mut stale = 0usize;
         for (idx, s) in self.workspace.agent_sessions.iter().enumerate() {
             let s = &**s;
-            if !self.matches_filter(s) || self.session_hidden(s).is_some() {
+            if !self.matches_filter(s) {
                 continue;
             }
-            if s.outcome.needs_review(at) {
+            let Some(col) = column_of(&self.workspace, s, at) else {
+                continue;
+            };
+            if col.unfinished() {
                 count_agent(s.runtime);
             }
-            if self.overview.agent.is_none_or(|a| a == s.runtime)
-                && let Some(col) = column_of(&self.workspace, s, at)
-            {
+            if self.overview.agent.is_none_or(|a| a == s.runtime) {
                 if col == Column::Stale {
                     stale += 1;
                 }
@@ -474,35 +512,7 @@ impl Workbench {
             if c == Column::Running && !list.is_empty() {
                 self.tick_turn(cx);
             }
-            let (mut ids, mut indices, active) = self.mixed_ids_indexed(c, &list, &remote);
-            if c == Column::Done {
-                let mut done: Vec<(usize, &Task)> = self
-                    .workspace
-                    .tasks
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .filter(|(_, t)| {
-                        self.workspace.task_outcomes.get(&t.id) == Some(&Outcome::Completed)
-                            && self.overview.includes_local_space(&t.space)
-                    })
-                    .collect();
-                done.sort_by_key(|(_, t)| {
-                    let log = self.workspace.task_logs.get(&t.id);
-                    std::cmp::Reverse(log.and_then(|l| l.closed).unwrap_or(0))
-                });
-                let done_len = done.len();
-                let mut next_ids = Vec::with_capacity(done_len + ids.len());
-                let mut next_indices = Vec::with_capacity(done_len + indices.len());
-                for (ws_idx, t) in done {
-                    next_ids.push(format!("todo:{}", t.id));
-                    next_indices.push(Some(ws_idx));
-                }
-                next_ids.append(&mut ids);
-                next_indices.append(&mut indices);
-                ids = next_ids;
-                indices = next_indices;
-            }
+            let (ids, indices, count) = self.board_column_items(c, &list, &remote);
             // Only this column's own sessions are read, on frames that already draw them.
             let review = (c == Column::Needs).then(|| {
                 (
@@ -510,10 +520,6 @@ impl Workbench {
                     remote.as_slice(),
                 )
             });
-            let count = match c {
-                Column::Running | Column::Needs => active,
-                _ => ids.len(),
-            };
             let column = self.column(
                 c,
                 count,
@@ -567,16 +573,21 @@ impl Workbench {
     }
     /// A filtered empty board offers the selected space's Agent. Without a filter
     /// it offers the Agent of the workbench Esc would return to.
-    fn board_agent(&self, cx: &gpui::App) -> Option<Agent> {
+    fn board_agent(&self, cx: &gpui::App) -> Option<(Agent, String)> {
         let host = match &self.overview.filter_space {
             Some(space) => space.host.as_deref(),
             None => self.hosts.behind_board.as_deref(),
         };
-        Some(self.sidebar_source(host, cx)?.first_agent())
+        let owner = self.sidebar_source(host, cx)?;
+        let first = owner.first_agent();
+        owner
+            .host
+            .has_agent(first)
+            .then(|| (first, owner.host.agent_name(first)))
     }
 
     pub(crate) fn enter_board_start_space(&mut self, cx: &mut Context<Self>) -> Option<Agent> {
-        let first = self.board_agent(cx)?;
+        let (first, _) = self.board_agent(cx)?;
         if let Some(space) = self.overview.filter_space.clone() {
             self.show_space(&space, cx);
         } else {
@@ -590,50 +601,49 @@ impl Workbench {
         open: heading::Unfinished,
         stale: usize,
         empty: bool,
-        mut agents: Vec<(Agent, usize)>,
+        agents: Vec<(Agent, usize)>,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        agents.sort_by_key(|(a, _)| a.name());
-        let chips = agents.into_iter().map(|(agent, n)| {
-            let on = self.overview.agent == Some(agent);
-            let dim = self.overview.agent.is_some() && !on;
-            div()
-                .id(gpui::SharedString::from(format!(
-                    "agent-filter-{}",
-                    agent.key()
-                )))
-                .role(gpui::accesskit::Role::Button)
-                .aria_label(gpui::SharedString::from(t!(
-                    "只看 {name}",
-                    name = agent.name()
-                )))
-                .h(px(T::SEGMENT_HEIGHT))
-                .pl(px(T::S6))
-                .pr(px(T::S8))
-                .flex()
-                .items_center()
-                .gap(px(T::S6))
-                .rounded(px(T::SEGMENT_RADIUS))
-                .border(px(T::BORDER_WIDTH))
-                .border_color(T::color(if on { T::control() } else { T::card_border() }))
-                .when(on, |d| d.bg(T::color(T::raised())))
-                .when(dim, |d| d.opacity(0.5))
-                .text_size(px(T::SMALL))
-                .text_color(T::color(if on { T::primary() } else { T::body() }))
-                .cursor_pointer()
-                .hover(|s| s.border_color(T::color(T::control())))
-                .child(agent_mark(agent, T::color(T::secondary())))
-                .child(agent.name())
-                .child(div().text_color(T::color(T::muted())).child(n.to_string()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.overview.agent = if this.overview.agent == Some(agent) {
-                        None
-                    } else {
-                        Some(agent)
-                    };
-                    cx.notify();
-                }))
-        });
+        let chips = self
+            .agent_filters(agents, cx)
+            .into_iter()
+            .map(|(agent, n, name)| {
+                let on = self.overview.agent == Some(agent);
+                let dim = self.overview.agent.is_some() && !on;
+                div()
+                    .id(gpui::SharedString::from(format!(
+                        "agent-filter-{}",
+                        agent.key()
+                    )))
+                    .role(gpui::accesskit::Role::Button)
+                    .aria_label(gpui::SharedString::from(t!("只看 {name}", name)))
+                    .h(px(T::SEGMENT_HEIGHT))
+                    .pl(px(T::S6))
+                    .pr(px(T::S8))
+                    .flex()
+                    .items_center()
+                    .gap(px(T::S6))
+                    .rounded(px(T::SEGMENT_RADIUS))
+                    .border(px(T::BORDER_WIDTH))
+                    .border_color(T::color(if on { T::control() } else { T::card_border() }))
+                    .when(on, |d| d.bg(T::color(T::raised())))
+                    .when(dim, |d| d.opacity(0.5))
+                    .text_size(px(T::SMALL))
+                    .text_color(T::color(if on { T::primary() } else { T::body() }))
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(T::color(T::control())))
+                    .child(named_mark(agent, &name, T::color(T::secondary())))
+                    .child(name)
+                    .child(div().text_color(T::color(T::muted())).child(n.to_string()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.overview.agent = if this.overview.agent == Some(agent) {
+                            None
+                        } else {
+                            Some(agent)
+                        };
+                        cx.notify();
+                    }))
+            });
         let link = |id: &'static str, text: String| {
             button(id, text)
                 .h(px(T::SEGMENT_HEIGHT))
@@ -668,11 +678,11 @@ impl Workbench {
                 })
                 .text_color(T::color(T::muted())),
             )
-            .when_some(empty.then(|| self.board_agent(cx)).flatten(), |d, first| {
+            .when_some(empty.then(|| self.board_agent(cx)).flatten(), |d, (_, name)| {
                 d.child(div().w(px(T::S8))).child(
                     link(
                         "board-start",
-                        t!("开一个 {name}", name = first.name()),
+                        t!("开一个 {name}", name),
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         let Some(first) = this.enter_board_start_space(cx) else { return; };
@@ -717,7 +727,7 @@ impl Workbench {
     }
 }
 
-fn card_frame(id: gpui::SharedString) -> gpui::Stateful<gpui::Div> {
+pub(super) fn card_frame(id: gpui::SharedString) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .role(gpui::accesskit::Role::Button)

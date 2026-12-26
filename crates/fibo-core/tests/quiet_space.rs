@@ -137,7 +137,7 @@ fn one_space_always_stays_attended_to() {
     set(&mut w, "other", true).unwrap();
     assert!(set(&mut w, "nope", true).is_err());
     // Removing the last attended space would leave only quiet ones.
-    let refused = w.clone().edit(Edit::RemoveSpace { id: "space".into() });
+    let refused = w.clone().edit(Edit::DeleteSpace(w.space_removal("space")));
     assert!(refused.is_err(), "{refused:?}");
 }
 
@@ -145,7 +145,7 @@ fn one_space_always_stays_attended_to() {
 fn removing_a_space_put_aside_forgets_it() {
     let mut w = two_spaces();
     set(&mut w, "other", true).unwrap();
-    w.edit(Edit::RemoveSpace { id: "other".into() }).unwrap();
+    w.edit(Edit::DeleteSpace(w.space_removal("other"))).unwrap();
     assert!(w.quiet_spaces.is_empty());
 }
 

@@ -30,7 +30,7 @@ pub fn spaces(w: &Workspace) -> (Vec<rp::Space>, Vec<rp::Space>) {
         cwd: s.cwd.clone(),
         waiting: None,
     };
-    let (quiet, spaces): (Vec<_>, Vec<_>) = w.spaces.iter().partition(|s| w.space_quiet(&s.id));
+    let (quiet, spaces): (Vec<_>, Vec<_>) = w.shown_spaces().partition(|s| w.space_quiet(&s.id));
     (
         spaces.into_iter().map(space).collect(),
         quiet.into_iter().map(space).collect(),
@@ -167,8 +167,9 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
             .map(|c| c.turn_key.clone())
             .filter(|t| !t.is_empty()),
         outcome: session.map(|s| outcome_key(&s.outcome).to_owned()),
-        reminder_due: status == Some(status::Status::Review)
-            && session.is_some_and(|s| status::reminder_due(w, s)),
+        reminder_due: session
+            .zip(status)
+            .is_some_and(|(s, state)| review_reminder(w, s, state, now)),
         outcome_seen: session.map(|s| serde_json::json!(&s.outcome)),
         outcome_version: session.and_then(|s| w.session_outcome_version(&s.id)),
         updated: session.map(|s| w.session_updated(s)),
@@ -279,6 +280,16 @@ pub(crate) fn asked(c: &crate::content::Content) -> Option<String> {
     Some(format!("{question}\n{}", options.join("\n")))
 }
 
+/// The review can return between the deadline and the host persisting its expiry.
+pub(crate) fn review_reminder(
+    w: &Workspace,
+    s: &AgentSession,
+    state: status::Status,
+    now: u64,
+) -> bool {
+    state == status::Status::Review && status::reminded_at(w, s, now).is_some()
+}
+
 pub(crate) fn outcome_key(o: &Outcome) -> &'static str {
     match o {
         Outcome::Open => "open",
@@ -291,6 +302,27 @@ pub(crate) fn outcome_key(o: &Outcome) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_cards_use_the_board_clock_and_leave_automation_off_the_board() {
+        let w = crate::sample::every_state();
+        let seen = RecognitionStatus::default();
+        let cards = cards(&w, &seen, crate::content::now());
+        let row = |id: &str| {
+            cards
+                .iter()
+                .find(|c| c.session.as_deref() == Some(id))
+                .unwrap()
+        };
+        let background = row("background");
+        assert!(background.column.is_some());
+        assert_eq!(
+            background.running_since,
+            Some(w.content["background"].clock_from())
+        );
+        assert!(row("hidden").column.is_none());
+        assert!(row("review").running_since.is_none());
+    }
 
     /// The phone turns numbered lines into buttons (`choices` in mobile/src/ui/parse.ts).
     #[test]
@@ -555,6 +587,7 @@ mod tests {
         let waiting = read(&w, at);
         assert_eq!(waiting.outcome.as_deref(), Some("deferred"));
         assert!(!waiting.reminder_due);
+        assert!(read(&w, at + 5).reminder_due);
         assert!(w.expire_outcomes(at + 5));
         let due = read(&w, at + 5);
         assert_eq!(due.outcome.as_deref(), Some("open"));

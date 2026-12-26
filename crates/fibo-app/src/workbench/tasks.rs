@@ -48,13 +48,11 @@ impl TaskUi {
         self.quick_save = None;
         self.quick_original = None;
     }
-    /// The login shell answered (or could not) for the commands `asked`. The asking is over
-    /// either way, so the next one can start; true when the Agents changed meanwhile (plugins
-    /// read again) and this answer is for a list that no longer holds: ask again.
+    /// A late answer belongs to the old registry. End that probe and ask again.
     pub(super) fn probe_answered(
         &mut self,
-        asked: &[String],
-        now: &[String],
+        asked: u64,
+        now: u64,
         found: Option<HashSet<String>>,
     ) -> bool {
         self.probing = false;
@@ -111,19 +109,20 @@ impl Workbench {
         let agent = self
             .current_agent(&terminal)
             .map(|s| s.runtime)
+            .or_else(|| self.workspace.agent_starts.get(&terminal).map(|s| s.agent))
             .unwrap_or(task.agent);
         let message = match state {
             HandoffState::Waiting => t!(
                 "为待办「{title}」启动 {agent}，就绪后发送待办内容",
                 title = &task.title,
-                agent = agent.name()
+                agent = self.host.agent_name(agent)
             ),
             HandoffState::Placed => t!("已放入待办内容，检查后在 Agent 里按回车发送").to_owned(),
             HandoffState::Sending => t!("正在发送待办内容").to_owned(),
             HandoffState::NotReady => t!("Agent 还没准备好，内容没有发送").to_owned(),
             HandoffState::Missing => t!(
                 "找不到 {agent} 命令，内容没有发送。先安装它或把它加进 PATH，再点「再试一次」",
-                agent = agent.name()
+                agent = self.host.agent_name(agent)
             ),
         };
         let stuck = matches!(state, HandoffState::NotReady | HandoffState::Missing);
@@ -237,12 +236,11 @@ impl Workbench {
         if self.tasks.picking.as_ref().map(|(t, _)| t.as_str()) != Some(task) {
             return None;
         }
-        let first = self
-            .tasks
-            .last_agent
-            .unwrap_or(self.workspace.settings.default_agent);
-        let order =
-            std::iter::once(first).chain(Agent::all().into_iter().filter(move |a| *a != first));
+        let first = self.first_agent();
+        let mut order = self.host.agents();
+        if let Some(index) = order.iter().position(|a| *a == first) {
+            order[..=index].rotate_right(1);
+        }
         let mut row = div()
             .flex()
             .flex_wrap()
@@ -271,8 +269,11 @@ impl Workbench {
         for agent in order {
             row = row.child(
                 button(
-                    gpui::SharedString::from(format!("pick-{}-{task}", agent.executable())),
-                    agent.name(),
+                    gpui::SharedString::from(format!(
+                        "pick-{}-{task}",
+                        self.host.agent_executable(agent)
+                    )),
+                    self.host.agent_name(agent),
                 )
                 .h(px(T::ICON_HEIGHT))
                 .px(px(T::S6))
@@ -333,6 +334,8 @@ impl Workbench {
             self.overview.closed_only = false;
             self.overview.show_closed = false;
             self.overview.show_hidden = false;
+            // A todo is written in the board's first column.
+            self.show_overview(cx);
             self.nav.task_detail = None;
             self.open_board_quick(window, cx);
             return;

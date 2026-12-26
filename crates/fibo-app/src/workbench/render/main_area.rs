@@ -109,101 +109,104 @@ impl Workbench {
                 .get(self.overview.cleanup_index)
                 .and_then(|id| self.workspace.agent_sessions.iter().find(|s| &s.id == id))
                 .map(|s| self.queue_completion(s));
-            main = main.child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .track_focus(&self.overview.focus)
-                    .when(self.nav.overview(), |area| {
-                        area.tab_group()
-                            .focus_visible(super::session_keys::focus_ring)
-                    })
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            if !this.search.is_open() {
-                                window.focus(&this.overview.focus, cx);
-                            }
-                        }),
-                    )
-                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                        let k = &event.keystroke;
-                        if this.reply_typing(window, cx) {
-                            return;
+            // 总管's conversation stands beside it, outside: what is typed there is no page key.
+            let page = div()
+                .id("overview-page")
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .track_focus(&self.overview.focus)
+                .when(self.nav.overview(), |area| {
+                    area.tab_group()
+                        .focus_visible(super::session_keys::focus_ring)
+                })
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        if !this.search.is_open() {
+                            window.focus(&this.overview.focus, cx);
                         }
-                        if this.review_changes_view().is_some() && !k.modifiers.modified() {
-                            if k.key == "escape" {
-                                this.close_review_changes(cx);
-                            }
-                            cx.stop_propagation();
-                            return;
-                        }
-                        if this.review_output_open() && !k.modifiers.modified() {
-                            if k.key == "escape" {
-                                this.close_review_output(window, cx);
-                                cx.stop_propagation();
-                            }
-                            return;
-                        }
-                        if !k.modifiers.modified()
-                            && this.cleanup_key(&k.key, completion.as_ref(), window, cx)
-                        {
-                            cx.stop_propagation();
-                            return;
-                        }
-                        // The text about to be sent is over the drawer: only Esc reaches it.
-                        if this.ci_fix_open(cx) && !k.modifiers.modified() {
-                            if k.key == "escape" {
-                                this.dismiss_ci_fix(cx);
-                            }
-                            cx.stop_propagation();
-                            return;
-                        }
-                        // The board's drawer walks its column with j/k or the arrows.
-                        if this.overview.drawer.is_some() && !k.modifiers.modified() {
-                            let by = match k.key.as_str() {
-                                "j" | "down" => 1,
-                                "k" | "up" => -1,
-                                _ => 0,
-                            };
-                            if by != 0 {
-                                this.step_drawer(by, cx);
-                                cx.stop_propagation();
-                                return;
-                            }
-                        }
-                        if k.key == "n"
-                            && !k.modifiers.modified()
-                            && this.nav.task_detail.is_none()
-                            && !this.search.is_open()
-                            && this.tasks.board_quick.is_none()
-                        {
-                            this.show_quick_task(window, cx);
-                            cx.stop_propagation();
-                            return;
-                        }
-                        if k.key != "escape" || k.modifiers.modified() {
-                            return;
-                        }
-                        // A card's menu closes first, then the drawer; 逐个清理 steps back
-                        // to the overview.
-                        if this.tasks.picking.take().is_some()
-                            || this.overview.card_menu.take().is_some()
-                            || this.overview.drawer.take().is_some()
-                            || this.nav.task_detail.take().is_some()
-                        {
-                        } else if !this.overview.cleanup.is_empty() {
-                            this.go(Navigate::BackToBoard, cx);
-                        } else {
-                            this.leave_overview(cx);
+                    }),
+                )
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    let k = &event.keystroke;
+                    if this.reply_typing(window, cx) {
+                        return;
+                    }
+                    if this.review_changes_view().is_some() && !k.modifiers.modified() {
+                        if k.key == "escape" {
+                            this.close_review_changes(cx);
                         }
                         cx.stop_propagation();
-                        cx.notify();
-                    }))
-                    .child(page),
-            );
+                        return;
+                    }
+                    if this.review_output_open() && !k.modifiers.modified() {
+                        if k.key == "escape" {
+                            this.close_review_output(window, cx);
+                            cx.stop_propagation();
+                        }
+                        return;
+                    }
+                    if !k.modifiers.modified()
+                        && this.cleanup_key(&k.key, completion.as_ref(), window, cx)
+                    {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    // The text about to be sent is over the drawer: only Esc reaches it.
+                    if this.ci_fix_open(cx) && !k.modifiers.modified() {
+                        if k.key == "escape" {
+                            this.dismiss_ci_fix(cx);
+                        }
+                        cx.stop_propagation();
+                        return;
+                    }
+                    // The board's drawer walks its column with j/k or the arrows.
+                    if this.overview.drawer.is_some() && !k.modifiers.modified() {
+                        let by = match k.key.as_str() {
+                            "j" | "down" => 1,
+                            "k" | "up" => -1,
+                            _ => 0,
+                        };
+                        if by != 0 {
+                            this.step_drawer(by, cx);
+                            cx.stop_propagation();
+                            return;
+                        }
+                    }
+                    if k.key == "n"
+                        && !k.modifiers.modified()
+                        && this.nav.task_detail.is_none()
+                        && !this.search.is_open()
+                        && this.tasks.board_quick.is_none()
+                    {
+                        this.show_quick_task(window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if k.key != "escape" || k.modifiers.modified() {
+                        return;
+                    }
+                    // A card's menu closes first, then the drawer; 逐个清理 steps back
+                    // to the overview.
+                    if this.tasks.picking.take().is_some()
+                        || this.overview.card_menu.take().is_some()
+                        || this.dismiss_drawer(cx)
+                        || this.nav.task_detail.take().is_some()
+                        || this.close_step()
+                    {
+                    } else if !this.overview.cleanup.is_empty() {
+                        this.go(Navigate::BackToBoard, cx);
+                    } else {
+                        this.leave_overview(cx);
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
+                .child(page);
+            main = main.child(self.beside_talk(page, window, cx));
         } else if let Some(task) = self.open_task_detail() {
             main = main.child(self.task_detail_view(task, cx));
         } else {

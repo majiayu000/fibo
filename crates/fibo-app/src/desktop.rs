@@ -26,6 +26,8 @@ impl Global for Status {}
 const MENUBAR_FAILED: &str = tk!("菜单栏连接失败：");
 /// The route the panel's 查看诊断 sends; session ids never take this form.
 pub const DIAGNOSTICS: &str = "diagnostics:";
+/// Routes for prompts without a session go to a terminal, not to the conversation list.
+pub const FIRST_PROMPT: &str = "terminal-first:";
 pub enum NativeEvent {
     Route(String),
     AllowNotification(String),
@@ -125,7 +127,7 @@ pub(crate) fn entered(
         .filter(|s| watching.is_none() || s.terminal.as_deref() != watching)
         // Taking a space back is not news: what waited there comes back as counts, without
         // a burst of banners; its next new fact is a banner again.
-        .filter(|s| !before.session_quiet(s))
+        .filter(|s| !before.session_quiet(s) || before.is_manager(s))
         .filter_map(|s| {
             let (key, group, c) = fact(after, s)?;
             // The sound alone only speaks for what blocks the Agent.
@@ -143,14 +145,23 @@ pub(crate) fn entered(
                 d if d.is_empty() => short(&after.session_title(s), 72),
                 d => d,
             };
-            let body = match space_name(after, s) {
+            // 总管 is one thing with one place: its name says both.
+            let manager = after.is_manager(s);
+            let body = match space_name(after, s).filter(|_| !manager) {
                 Some(space) => format!("{space} · {detail}"),
                 None => detail,
             };
             Some(Banner {
                 session: s.id.clone(),
                 key,
-                title: banner_title(s.runtime.name(), group),
+                title: banner_title(
+                    if manager {
+                        t!("总管")
+                    } else {
+                        s.runtime.name()
+                    },
+                    group,
+                ),
                 body,
                 urgent: group.blocked(),
                 approval: group == State::Waiting
@@ -192,6 +203,8 @@ fn space_name(w: &Workspace, s: &AgentSession) -> Option<String> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Link {
     phase: RecognitionPhase,
+    /// A trust, update or Hooks prompt can change without a workspace revision.
+    prompts: std::collections::BTreeMap<String, (Agent, String)>,
     /// The last refresh's failure, while the host cannot be reached.
     error: Option<String>,
     /// When the current state began: connected since, or, while the host cannot be
@@ -202,9 +215,31 @@ impl Link {
     fn fresh(phase: RecognitionPhase) -> Self {
         Self {
             phase,
+            prompts: Default::default(),
             error: None,
             since: now(),
         }
+    }
+    fn observe_prompts(&mut self, status: &RecognitionStatus) {
+        // One row per terminal, with the same precedence as its card.
+        self.prompts = status
+            .terminal_hooks
+            .iter()
+            .map(|(id, p)| (id, p.agent, &p.question))
+            .chain(
+                status
+                    .terminal_update
+                    .iter()
+                    .map(|(id, p)| (id, p.agent, &p.question)),
+            )
+            .chain(
+                status
+                    .terminal_trust
+                    .iter()
+                    .map(|(id, p)| (id, p.agent, &p.question)),
+            )
+            .map(|(id, agent, question)| (id.clone(), (agent, question.clone())))
+            .collect();
     }
     fn phase(&self) -> &'static str {
         match (&self.error, self.phase) {
@@ -234,7 +269,34 @@ fn panel_at(w: &Workspace, link: &Link, at: u64) -> String {
     let mut stale = 0;
     let mut waiting = 0;
     let mut errors = 0;
+    for (terminal, (agent, question)) in &link.prompts {
+        if !status::first_ask_visible(w, terminal) {
+            continue;
+        }
+        let name = w.terminal_tab_title(terminal);
+        waiting += 1;
+        rows.push((
+            (false, true, std::cmp::Reverse(at)),
+            json!({
+                "id": format!("{FIRST_PROMPT}{terminal}"),
+                "title": short(&name, 24),
+                "summary": short(question, 40),
+                "age": "",
+                "kind": "wait",
+                "meta": agent.name(),
+            }),
+        ));
+    }
     for s in &w.agent_sessions {
+        // The terminal's question takes precedence over its previous turn.
+        if !link.prompts.is_empty()
+            && s.current
+            && s.terminal
+                .as_ref()
+                .is_some_and(|id| link.prompts.contains_key(id) && status::first_ask_visible(w, id))
+        {
+            continue;
+        }
         let Some(c) = w.content.get(&s.id) else {
             continue;
         };
@@ -415,7 +477,10 @@ fn wanted(status: u64, have: u64, ready: bool, unsure: bool) -> Option<Option<u6
 }
 /// Whether a status update with no workspace change still changes the panel's connection state.
 fn link_changed(before: &Link, after: &Link) -> bool {
-    before.phase() != after.phase() || before.error != after.error || before.since != after.since
+    before.phase() != after.phase()
+        || before.error != after.error
+        || before.since != after.since
+        || before.prompts != after.prompts
 }
 // Age labels are minute-grained, and the live host still publishes state deadlines.
 const PANEL_CLOCK_REFRESH: Duration = Duration::from_secs(60);
@@ -485,6 +550,9 @@ pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiv
             let status: RecognitionStatus = crate::connection::StatusLink::into_status(status);
             let prev_link = link.clone();
             link.phase = status.phase;
+            if !lost {
+                link.observe_prompts(&status);
+            }
             relinked |= lost;
             let want = wanted(
                 status.workspace_revision,
@@ -493,7 +561,7 @@ pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiv
                 link.error.is_some() || relinked,
             );
             // Most statuses are recognition news on an unchanged workspace: skip the full
-            // session scan & JSON serialization unless the rendered link state changed.
+            // session scan & JSON serialization unless link state or a first prompt changed.
             let Some(at_least) = want else {
                 if link_changed(&prev_link, &link) {
                     let bg_before = before.clone();
@@ -621,6 +689,7 @@ mod link_change_tests {
             phase: RecognitionPhase::Healthy,
             error: None,
             since: 100,
+            prompts: Default::default(),
         };
         let b = a.clone();
         assert!(!link_changed(&a, &b));

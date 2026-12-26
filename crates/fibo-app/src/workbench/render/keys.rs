@@ -102,7 +102,11 @@ impl Workbench {
                 return true;
             }
             Action::Overview => {
-                self.toggle_overview(self.overview_active(), cx);
+                self.toggle_overview(self.overview_active() && !self.manager_open(), cx);
+                return true;
+            }
+            Action::Manager => {
+                self.toggle_manager(window, cx);
                 return true;
             }
             Action::NewTodo => {
@@ -197,6 +201,7 @@ impl Workbench {
         }
     }
     fn focus_pane(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.reveal_workbench(cx);
         self.nav.zoomed = None;
         self.nav.focused = Some(id.clone());
         self.sync_panes(cx);

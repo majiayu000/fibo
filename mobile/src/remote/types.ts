@@ -145,6 +145,7 @@ export type Other = {
   status: string;
   status_label: string;
   needs_you?: boolean;
+  reminder_due?: boolean;
   /** What it asks, what it does, or how it ended and what it stopped on. */
   detail?: string;
   updated: number;

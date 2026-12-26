@@ -61,6 +61,13 @@ pub struct Workspace {
     /// None: a host that does none of it, whose windows do not offer it.
     #[serde(default, deserialize_with = "scheduled::read_schedule")]
     pub scheduled: Option<Schedule>,
+    /// Due day -> Unix time of 9:00 on the host that will open the session.
+    /// Only in client snapshots. The stored task log keeps the calendar day alone.
+    #[serde(default)]
+    pub due_start_times: std::collections::BTreeMap<String, u64>,
+    /// The steps todos are cut into (`model/task_steps.rs`). None: a host from before them.
+    #[serde(default, deserialize_with = "task_steps::read_steps")]
+    pub task_steps: Option<TaskSteps>,
     /// A manually linked branch session ID and its parent session ID.
     #[serde(default)]
     pub review_branches: std::collections::BTreeMap<String, String>,
@@ -422,7 +429,10 @@ impl Workspace {
             hook::Event,
             status::{self, Status},
         };
-        if !session.managed() || !self.needs_you(session, at) {
+        // 总管 is in no list and no count, but what it asks or says is for you all the same.
+        let yours = self.needs_you(session, at)
+            || status::asks_for_you(self, session, at) && self.is_manager(session);
+        if !session.managed() || !yours {
             return None;
         }
         let content = self.content.get(&session.id)?;
@@ -554,6 +564,7 @@ impl Workspace {
     /// the words and keeps the tail whole. The two always join to `session_title`.
     pub fn session_title_parts(&self, s: &AgentSession) -> (String, String) {
         if s.name.trim().is_empty()
+            && !self.is_manager(s)
             && let Some((name, _)) = self.automatic_naming(s)
         {
             let tail = self.distinct_tail(s, &name);
@@ -614,6 +625,10 @@ impl Workspace {
     /// The name every surface shows: `session_name`, else the latest ask of a
     /// conversation read only from its tail, else its CLI and directory.
     pub fn session_title(&self, s: &AgentSession) -> String {
+        // Named by what it is: its last ask is one of many things it looks after.
+        if s.name.trim().is_empty() && self.is_manager(s) {
+            return crate::t!("总管").into();
+        }
         if let Some(name) = self.session_name(s) {
             return name;
         }
@@ -672,13 +687,15 @@ impl Workspace {
 mod agent_start;
 mod content_map;
 mod history;
+mod manager;
 mod outcome_versions;
 pub use agent_start::{AgentStart, EndedStart};
 pub use content_map::ContentMap;
 pub use history::History;
+pub use manager::{MANAGER_RULES, MANAGER_SPACE, Manager};
 pub use outcome_versions::OutcomeVersions;
 mod edit;
-pub use edit::{AgentRun, Edit, RunStamp, SeenSession, Setting};
+pub use edit::{AgentRun, Edit, RunStamp, SeenSession, Setting, SpaceRemoval};
 mod pins;
 mod scheduled;
 pub use scheduled::{Dropped, Hold, Schedule, Scheduled, Step, Work};
@@ -696,6 +713,10 @@ pub use task_log::{NOTE_LIMIT, TaskLog, TaskNote, short_id};
 mod tab_names;
 mod tabs;
 mod task_names;
+mod task_steps;
+pub use task_steps::{
+    STEP_NAME_LIMIT, StepChange, StepMark, StepRef, StepSession, TaskStep, TaskSteps,
+};
 #[cfg(test)]
 mod task_names_tests;
 #[cfg(test)]

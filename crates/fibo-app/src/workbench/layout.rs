@@ -54,14 +54,16 @@ pub(super) struct LayoutState {
     pub(super) changes_seen: u64,
     /// Wait for the owning workspace to list a new row before focusing it.
     pub(super) name_after_add: Option<SpaceFilter>,
-    pub(super) renaming_space: Option<(SpaceFilter, Entity<Field>, [gpui::Subscription; 2])>,
+    /// The field keeps the name it opened with across workspace refreshes.
+    pub(super) renaming_space:
+        Option<(SpaceFilter, Entity<Field>, String, [gpui::Subscription; 2])>,
     /// Window layers keep the original machine even when another tab is in front.
     pub(super) space_menu: Option<(SpaceFilter, gpui::Point<gpui::Pixels>)>,
     /// The space menu was opened from the dense presets' space line: it lists the spaces
     /// to switch to and a new one above the shown space's own entries.
     pub(super) space_switch: bool,
-    /// 删除空间 was pressed once in the open space menu; the second press removes it.
-    pub(super) space_removing: bool,
+    /// The first press freezes what the second press will ask the host to close.
+    pub(super) space_removing: Option<SpaceRemoval>,
     /// The space whose empty tab has 「换目录」 open.
     pub(super) choosing_dir: Option<String>,
     /// A path being typed under 「换目录」 on another computer.
@@ -96,7 +98,7 @@ pub(super) struct LayoutState {
     pub(super) completing: HashMap<String, super::complete::Run>,
     pub(super) completing_seq: u64,
     /// Completion decision receipts still due, even if the user kept the pane.
-    pub(super) pending_marks: HashMap<RequestId, Option<(String, u64)>>,
+    pub(super) pending_marks: HashMap<RequestId, requests::PendingMark>,
     /// Where panes and sidebar rows were drawn, for the run's overlay to fly between.
     pub(super) spots: super::complete::SharedSpots,
 }

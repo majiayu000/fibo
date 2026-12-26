@@ -770,7 +770,7 @@ impl Workbench {
     }
     /// The executable of the Agent an empty tab offers first.
     pub fn visual_first_agent(&self) -> String {
-        self.first_agent().executable().to_owned()
+        self.host.agent_executable(self.first_agent())
     }
     /// The empty tab's 「运行 X」 button, pressed.
     pub fn visual_run_agent(&mut self, executable: &str, cx: &mut Context<Self>) {

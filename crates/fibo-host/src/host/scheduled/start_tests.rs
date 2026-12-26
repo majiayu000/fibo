@@ -61,6 +61,61 @@ fn missed(shared: &Shared) -> bool {
 }
 
 #[test]
+fn the_hosts_due_times_survive_whole_and_incremental_replies() {
+    use fibo_core::workspace_delta::{apply, diff};
+
+    let (shared, root, due) = ticked();
+    edit(
+        &shared,
+        Edit::StartTaskWhenDue {
+            task: "todo".into(),
+            start: None,
+        },
+    );
+    let snapshot = || lock(&shared).unwrap().snapshot();
+    let (first, index) = diff(snapshot(), None, true).unwrap();
+    let held = apply(first, None).unwrap();
+    assert_eq!(held.workspace.shown_start_offer("todo", due - 1), Some(due));
+    assert!(lock(&shared).unwrap().workspace.due_start_times.is_empty());
+
+    edit(
+        &shared,
+        Edit::SetTaskDue {
+            task: "todo".into(),
+            due: Some(day_from_now(3)),
+        },
+    );
+    let (changed, index) = diff(snapshot(), Some(&index), true).unwrap();
+    let held = apply(changed, Some(&held)).unwrap();
+    assert_eq!(held.workspace.due_start_times.len(), 1, "old day removed");
+    let moved = held.workspace.shown_start_offer("todo", due).unwrap();
+    assert!(moved > due);
+    assert_eq!(fibo_platform::clock::local(moved).hour, 9);
+    edit(
+        &shared,
+        Edit::SetTaskOutcome {
+            id: "todo".into(),
+            outcome: Outcome::Completed,
+            seen: None,
+        },
+    );
+    let (closed, index) = diff(snapshot(), Some(&index), true).unwrap();
+    let held = apply(closed, Some(&held)).unwrap();
+    assert_eq!(held.workspace.shown_start_offer("todo", due), None);
+    edit(
+        &shared,
+        Edit::SetTaskDue {
+            task: "todo".into(),
+            due: None,
+        },
+    );
+    let (cleared, _) = diff(snapshot(), Some(&index), true).unwrap();
+    let held = apply(cleared, Some(&held)).unwrap();
+    assert!(held.workspace.due_start_times.is_empty());
+    gone(shared, root);
+}
+
+#[test]
 fn it_starts_once_when_its_moment_comes() {
     let (shared, root, due) = ticked();
     let world = Fake::at(due - 5);

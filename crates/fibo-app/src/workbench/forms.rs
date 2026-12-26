@@ -6,6 +6,96 @@ mod card;
 mod criteria;
 mod preview;
 
+#[derive(Clone, Copy)]
+pub(super) enum FormKind {
+    Task,
+    Defer,
+    TaskDefer,
+    Cleanup,
+}
+
+/// The user decided on the item visible when opening the form. Saving the
+/// draft after a refresh must not adopt a new turn, outcome or host instance.
+pub(super) enum DeferTarget {
+    Session {
+        id: String,
+        seen: SeenSession,
+        version: String,
+    },
+    Task {
+        id: String,
+        seen: Outcome,
+        version: String,
+    },
+    Cleanup {
+        id: String,
+        seen: SeenSession,
+    },
+}
+
+impl DeferTarget {
+    fn capture(w: &Workbench, kind: FormKind) -> Option<Self> {
+        let ws = &w.workspace;
+        match kind {
+            FormKind::Task => None,
+            FormKind::TaskDefer => {
+                let id = w.nav.task_detail.as_ref()?;
+                Some(Self::Task {
+                    id: id.clone(),
+                    seen: ws.task_outcomes.get(id).cloned().unwrap_or_default(),
+                    version: ws.task_outcome_version(id)?,
+                })
+            }
+            FormKind::Defer | FormKind::Cleanup => {
+                let id = w.overview.here.as_ref()?;
+                let session = ws.agent_sessions.iter().find(|s| &s.id == id)?;
+                let seen = ws.seen_session(session);
+                Some(if matches!(kind, FormKind::Cleanup) {
+                    Self::Cleanup {
+                        id: id.clone(),
+                        seen,
+                    }
+                } else {
+                    Self::Session {
+                        id: id.clone(),
+                        seen,
+                        version: ws.session_outcome_version(id)?,
+                    }
+                })
+            }
+        }
+    }
+
+    fn decision(&self, outcome: Outcome) -> (Edit, Option<String>) {
+        match self {
+            Self::Session { id, seen, version } => (
+                Edit::SetOutcome {
+                    id: id.clone(),
+                    seen: Some(seen.clone()),
+                    outcome,
+                },
+                Some(version.clone()),
+            ),
+            Self::Task { id, seen, version } => (
+                Edit::SetTaskOutcome {
+                    id: id.clone(),
+                    seen: Some(seen.clone()),
+                    outcome,
+                },
+                Some(version.clone()),
+            ),
+            Self::Cleanup { id, seen } => (
+                Edit::CleanupSession {
+                    id: id.clone(),
+                    seen: seen.clone(),
+                    outcome,
+                },
+                None,
+            ),
+        }
+    }
+}
+
 /// One acceptance criterion line in the todo form. `id` stays with the line while its
 /// text is edited or moved, so evidence already attached to it is kept.
 pub(super) struct CriterionRow {
@@ -166,13 +256,19 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let defer = DeferTarget::capture(self, kind);
+        if !matches!(kind, FormKind::Task) && defer.is_none() {
+            self.error = Some(t!("这次看到的结局已变，请刷新后再操作").into());
+            cx.notify();
+            return;
+        }
         self.cancel_pending_notice(cx);
         // Draw the form in the workbench that opened it, including from the window's sidebar.
         self.leave_host(cx);
         // A form owns the keyboard while the queue remains underneath it.
         self.go(Navigate::OpenForm, cx);
         let fields = match kind {
-            FormKind::Defer | FormKind::TaskDefer => vec![
+            FormKind::Defer | FormKind::TaskDefer | FormKind::Cleanup => vec![
                 cx.new(|cx| Field::new(t!("为什么稍后再看（必填）"), "", cx)),
                 cx.new(|cx| Field::new(t!("多少小时后再看（必填）"), "24", cx)),
             ],
@@ -192,8 +288,7 @@ impl Workbench {
             .collect();
         window.focus(&fields[0].focus_handle(cx), cx);
         self.tasks.form = Some(Form {
-            kind,
-            cleanup_session: None,
+            defer,
             original: None,
             fields,
             agent: self.workspace.settings.default_agent,
@@ -213,31 +308,56 @@ impl Workbench {
         if self.tasks.found.is_some() || self.tasks.probing {
             return;
         }
+        let host = self.host.clone();
+        let instance = self.store.instance().map(str::to_owned);
+        if host.attached() && instance.is_none() {
+            return;
+        }
         self.tasks.probing = true;
-        let names: Vec<String> = Agent::all()
-            .into_iter()
-            .map(|a| a.executable().to_owned())
-            .collect();
+        let asked = self.host.agent_revision();
+        let expected = instance.clone();
         let socket = self.store.socket().to_owned();
         cx.spawn(async move |this, cx| {
-            use fibo_core::protocol::{Reply, Request, rpc};
-            let asked = names;
-            let found = cx
+            let answer = cx
                 .background_spawn(async move {
-                    match rpc(&socket, &Request::AgentCommands) {
-                        Ok(Reply::AgentCommands(Some(names))) => Some(names.into_iter().collect()),
-                        // An old host or unsupported shell cannot tell us what's missing.
-                        _ => None,
+                    if host.attached() {
+                        host.ask_agent(
+                            instance.as_deref().unwrap_or_default(),
+                            &Request::AgentChoices,
+                        )
+                    } else {
+                        rpc(&socket, &Request::AgentCommands)
                     }
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let now: Vec<String> = Agent::all()
-                    .into_iter()
-                    .map(|a| a.executable().to_owned())
-                    .collect();
-                if this.tasks.probe_answered(&asked, &now, found) {
+                if this.host.attached() && expected.as_deref() != this.store.instance() {
+                    this.tasks.probing = false;
                     this.probe_agents(cx);
+                    return;
+                }
+                let (agents, found, error) = match answer {
+                    Ok(Reply::AgentChoices { agents, found }) => (Some(agents), found, None),
+                    Ok(Reply::AgentCommands(found)) if !this.host.attached() => (None, found, None),
+                    Err(e) if this.host.attached() => (None, None, Some(e.to_string())),
+                    _ => (None, None, None),
+                };
+                if this.tasks.probe_answered(
+                    asked,
+                    this.host.agent_revision(),
+                    found.map(|names| names.into_iter().collect()),
+                ) {
+                    this.probe_agents(cx);
+                } else if let Some(e) = error {
+                    this.error = Some(e);
+                } else if let Some(agents) = agents {
+                    this.host.set_agents(agents);
+                    if this.hosts.embedded {
+                        cx.emit(hosts::HostEvent::AgentsChanged);
+                    }
+                    if let Some(view) = &this.settings {
+                        view.update(cx, |_, cx| cx.notify());
+                    }
                 }
                 cx.notify();
             });
@@ -375,8 +495,8 @@ impl Workbench {
             return;
         };
         let mut defer_fields = None;
-        let edit = match form.kind {
-            FormKind::Defer | FormKind::TaskDefer => {
+        let (edit, version) = match &form.defer {
+            Some(target) => {
                 let values: Vec<String> = form
                     .fields
                     .iter()
@@ -397,33 +517,9 @@ impl Workbench {
                     reason: values[0].clone(),
                     until: now() + hours.unwrap() * 3600,
                 };
-                if matches!(form.kind, FormKind::TaskDefer) {
-                    let Some(id) = self.nav.task_detail.clone() else {
-                        return;
-                    };
-                    Edit::SetTaskOutcome {
-                        id,
-                        outcome,
-                        seen: None,
-                    }
-                } else if let Some((id, seen)) = &form.cleanup_session {
-                    Edit::CleanupSession {
-                        id: id.clone(),
-                        seen: seen.clone(),
-                        outcome,
-                    }
-                } else {
-                    let Some(id) = self.overview.here.clone() else {
-                        return;
-                    };
-                    Edit::SetOutcome {
-                        id,
-                        outcome,
-                        seen: None,
-                    }
-                }
+                target.decision(outcome)
             }
-            FormKind::Task => {
+            None => {
                 let checks = self.form_checks(&form, cx);
                 if checks.title_missing || (start && checks.dir_missing) {
                     form.tried = true;
@@ -431,10 +527,13 @@ impl Workbench {
                     cx.notify();
                     return;
                 }
-                task_save::Save::task_edit(Self::task_draft(&form, cx), form.original.as_ref())
+                (
+                    task_save::Save::task_edit(Self::task_draft(&form, cx), form.original.as_ref()),
+                    None,
+                )
             }
         };
-        let mut save = self.submit_save(edit, start, cx);
+        let mut save = self.submit_form_save(edit, version, start, cx);
         save.defer_fields = defer_fields;
         form.sending = Some(save);
         self.tasks.form = Some(form);
@@ -445,7 +544,7 @@ impl Workbench {
         window: &Window,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        if !matches!(form.kind, FormKind::Task) {
+        if form.defer.is_some() {
             return self.defer_panel(form, cx);
         }
         let checks = self.form_checks(form, cx);

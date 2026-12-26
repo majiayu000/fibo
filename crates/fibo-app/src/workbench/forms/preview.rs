@@ -106,7 +106,11 @@ impl Workbench {
                                     .items_center()
                                     .gap(px(T::S4))
                                     .child(t!("运行"))
-                                    .child(code(agent.command()))
+                                    .child(code(if self.host.attached() {
+                                        self.host.agent_executable(agent)
+                                    } else {
+                                        agent.command()
+                                    }))
                                     .child(t!("，等它的输入框出现"))
                                     .into_any_element(),
                             ))
@@ -118,7 +122,7 @@ impl Workbench {
                                     .flex_wrap()
                                     .child(t!(
                                         "把下面这段放进 {agent} 的输入框，",
-                                        agent = agent.name()
+                                        agent = self.host.agent_name(agent)
                                     ))
                                     .child(
                                         div()

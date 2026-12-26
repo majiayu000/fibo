@@ -230,16 +230,17 @@ export function buildHomeRows(input: HomeRowInput): HomeList {
   }
 
   // No terminal of their own: under everything that has one.
+  const more = shelf.filter === null ? machines.reduce((n, m) => n + (m.othersMore ?? 0), 0) : 0;
   for (const [group, open, items] of [['ended', endedOpen, shelf.ended], ['external', externalOpen, shelf.external]] as const) {
-    if (!items.length) continue;
-    pushSticky({ kind: 'group', key: `g-${group}`, group, count: items.length, open, sticky: true });
-    if (!open) continue;
-    items.forEach((item) => {
-      rows.push({ kind: 'ended', key: itemKey(item), item });
-    });
-    // Counted over all spaces, so said only while all show.
-    const more = machines.reduce((n, m) => n + (m.othersMore ?? 0), 0);
-    if (group === 'ended' && more > 0 && shelf.filter === null) rows.push({ kind: 'more-ended', key: 'more-ended', count: more });
+    if (items.length) {
+      pushSticky({ kind: 'group', key: `g-${group}`, group, count: items.length, open, sticky: true });
+      if (!open) continue;
+      items.forEach((item) => {
+        rows.push({ kind: 'ended', key: itemKey(item), item });
+      });
+    }
+    // A full page of live conversations can leave no ended group to expand.
+    if (group === 'ended' && more > 0) rows.push({ kind: 'more-ended', key: 'more-ended', count: more });
   }
 
   rows.push({ kind: 'quiet', key: 'quiet' });

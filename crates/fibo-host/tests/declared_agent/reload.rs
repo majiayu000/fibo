@@ -184,3 +184,80 @@ fn an_older_reload_cannot_publish_over_a_new_quota_source() {
     );
     assert_eq!(during, before);
 }
+
+/// This process has no such CLI. Only the target's declaration changes,
+/// including the case where the key and executable stay exactly the same.
+#[test]
+fn desktop_agent_choices_and_commands_follow_the_target_across_reload() {
+    let h = Host::start(declaration(true));
+    let fake = Agent::from_key("fake");
+    assert!(fake.spec().is_none());
+    let choices = || {
+        let Reply::AgentChoices { agents, .. } = h.call(Request::AgentChoices).unwrap() else {
+            panic!("missing target declarations")
+        };
+        agents.into_iter().find(|a| a.agent == fake)
+    };
+    assert_eq!(choices().unwrap().name, "Fake CLI");
+    let resolve = |id: Option<&str>| {
+        h.call(Request::AgentCommand {
+            agent: fake,
+            resume: id.map(str::to_owned),
+        })
+    };
+    assert!(
+        matches!(resolve(None).unwrap(), Reply::AgentCommand {command, ..} if command == "fake-cli")
+    );
+    assert!(resolve(Some("missing")).is_err());
+
+    let row = serde_json::json!({"sid":"earlier","cwd":"/tmp","role":"user","content":"old ask"});
+    fs::write(h.root.join("logs/fake/old.jsonl"), format!("{row}\n")).unwrap();
+    h.wait("no conversation to resume", |h| {
+        h.workspace()
+            .agent_sessions
+            .iter()
+            .any(|s| s.runtime == fake && s.cli_session_id == "earlier")
+    });
+    let session = h
+        .workspace()
+        .agent_sessions
+        .into_iter()
+        .find(|s| s.runtime == fake && s.cli_session_id == "earlier")
+        .unwrap();
+    let file = h.root.join("agents/fake.json");
+    let mut spec: serde_json::Value = serde_json::from_str(&declaration(true)(&h.root)).unwrap();
+    spec["api"] = 2.into();
+    spec["name"] = "Updated CLI".into();
+    spec["input_hint"] = serde_json::json!(["Ask the target"]);
+    spec["start"] = "fake-cli --target {uuid}".into();
+    spec["resume"] = "fake-cli --target-resume {id}".into();
+    fs::write(&file, spec.to_string()).unwrap();
+    assert!(matches!(h.call(Request::ReloadPlugins).unwrap(), Reply::Ok));
+
+    let choice = choices().unwrap();
+    assert_eq!(choice.name, "Updated CLI");
+    assert_eq!(choice.executable, "fake-cli");
+    assert_eq!(choice.input_hint, ["Ask the target"]);
+    assert!(!serde_json::to_string(&choice).unwrap().contains("--target"));
+    let Reply::AgentCommand { command, argv } = resolve(None).unwrap() else {
+        panic!("missing command")
+    };
+    let uuid = command.strip_prefix("fake-cli --target ").unwrap();
+    uuid::Uuid::parse_str(uuid).unwrap();
+    assert!(argv.iter().any(|arg| arg.contains(&command)));
+    let Reply::AgentCommand { command, argv } = resolve(Some(&session.id)).unwrap() else {
+        panic!("missing resume")
+    };
+    assert_eq!(
+        command,
+        format!("fake-cli --target-resume {}", shell_quote("earlier"))
+    );
+    assert!(argv.iter().any(|arg| arg.contains(&command)));
+
+    fs::remove_file(file).unwrap();
+    assert!(matches!(h.call(Request::ReloadPlugins).unwrap(), Reply::Ok));
+    assert!(choices().is_none());
+    assert!(resolve(None).is_err());
+    assert!(resolve(Some(&session.id)).is_err());
+    assert!(h.workspace().terminals.is_empty());
+}

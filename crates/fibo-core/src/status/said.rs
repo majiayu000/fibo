@@ -43,9 +43,12 @@ pub fn quiet_space_waiting(w: &Workspace, space: &str, now: u64) -> usize {
 
 /// The conversations working on a todo that need you, as its card on the board counts them.
 pub fn todo_waiting<'a>(w: &'a Workspace, task: &str, now: u64) -> Vec<&'a AgentSession> {
-    (w.agent_sessions.iter().map(|s| &**s))
+    let mut waiting: Vec<_> = (w.agent_sessions.iter().map(|s| &**s))
         .filter(|s| s.task.as_deref() == Some(task) && needs_you(w, s, now))
-        .collect()
+        .collect();
+    // The first reachable one is the todo's target, regardless of its terminal.
+    waiting.sort_by_key(|s| crate::status_group::needs_order(of(w, s, now)));
+    waiting
 }
 
 /// `2 个要你处理`, on a todo's card here and on a phone's row.

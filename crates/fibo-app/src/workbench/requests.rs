@@ -9,6 +9,8 @@ use std::time::SystemTime;
 mod launch_wait_tests;
 #[cfg(test)]
 mod retry_tests;
+mod todo_close;
+pub(super) use todo_close::TodoClose;
 
 /// The decision a button or an open menu actually showed. A later frame can
 /// replace its handler but cannot lend this one a newer turn or execution.
@@ -16,6 +18,7 @@ mod retry_tests;
 pub(super) struct ShownSession {
     pub(super) id: String,
     pub(super) seen: SeenSession,
+    pub(super) closed_task: Option<String>,
     version: Option<String>,
     pub(super) terminal: Option<String>,
     pub(super) run: Option<AgentRun>,
@@ -28,6 +31,10 @@ impl ShownSession {
         Self {
             id: s.id.clone(),
             seen: w.seen_session(s),
+            closed_task: s
+                .task
+                .clone()
+                .filter(|_| fibo_core::status::task_closed(w, s)),
             version: w.session_outcome_version(&s.id),
             terminal: live_terminal(w, s).map(|t| t.id.clone()),
             run: w.session_run(s),
@@ -62,7 +69,11 @@ impl ShownSession {
                 .find(|s| s.id == self.id)
                 .map(|s| &**s),
         };
-        if current.is_none_or(|s| s.id != self.id || w.seen_session(s) != self.seen) {
+        if current.is_none_or(|s| {
+            s.id != self.id
+                || w.seen_session(s) != self.seen
+                || fibo_core::status::task_closed(w, s)
+        }) {
             return Err(t!("卡片已变化，请看过当前内容再操作").into());
         }
         let edit = Edit::SetOutcome {
@@ -93,6 +104,13 @@ impl ShownSession {
     }
 }
 
+/// What this decision may do once its own save is confirmed.
+pub(super) enum PendingMark {
+    Record,
+    Animation(String, u64),
+    Todo(TodoClose),
+}
+
 /// Retrying a board action also needs its owning workbench and the original
 /// undo context. A later request must not inherit either.
 pub(super) enum Retry {
@@ -111,7 +129,8 @@ fn queued_save_retry(
     let Some((words, Retry::Save(saved))) = pending else {
         return false;
     };
-    error == Some(words) && matches!(next, Request::Edit {request:Some(id), ..} if id==saved)
+    error == Some(words)
+        && matches!(next, Request::Edit {request:Some(id), ..} | Request::DecideOutcome {request:Some(id), ..} if id==saved)
 }
 
 /// A window can keep showing a previous error while this request succeeds.
@@ -119,7 +138,7 @@ fn queued_save_retry(
 pub(super) struct Receipt {
     pub(super) id: Option<RequestId>,
     pub(super) error: Option<String>,
-    /// A confirmed write whose current workspace could not be read.
+    /// A confirmed write whose refresh or follow-up could not be completed.
     pub(super) notice: Option<String>,
     pub(super) unknown: bool,
     /// First attempt that may have arrived. None when definitely unsent.
@@ -294,27 +313,7 @@ impl Workbench {
                 }
                 let save = this.tasks.uncertain_save(&receipt);
                 let id = receipt.id.clone();
-                let mark = id
-                    .as_ref()
-                    .and_then(|id| this.layout.pending_marks.remove(id));
-                if let Some(animation) = &mark
-                    && let Some(version) = &receipt.applied
-                {
-                    if let Some((terminal, seq)) = animation
-                        && let Some(animation) = this
-                            .layout
-                            .completing
-                            .get_mut(terminal)
-                            .filter(|r| r.seq == *seq)
-                    {
-                        animation.applied = Some(version.clone());
-                    }
-                    if let Request::DecideOutcome { edit, .. }
-                    | Request::DecideRunOutcome { edit, .. } = &request
-                    {
-                        this.offer_completed_session(edit, cx);
-                    }
-                }
+                let marked = this.settle_mark(&request, &mut receipt, cx);
                 let confirmed_revision = match &settled {
                     Settled::Confirmed(Reply::Workspace(w)) if current => Some(w.revision),
                     _ => None,
@@ -331,7 +330,7 @@ impl Workbench {
                         None
                     } else if let Some(id) = save {
                         Some(Retry::Save(id))
-                    } else if (!decision || mark.is_some())
+                    } else if (!decision || marked)
                         && !matches!(
                             request,
                             Request::Edit {
@@ -351,7 +350,7 @@ impl Workbench {
                         && matches!(
                             &request,
                             Request::Edit {
-                                edit: Edit::CloseCompleted { .. },
+                                edit: Edit::CloseCompleted { .. } | Edit::CloseTaskPane { .. },
                                 ..
                             }
                         )
@@ -486,7 +485,9 @@ impl Workbench {
         };
         self.layout.pending_marks.insert(
             id,
-            animation.map(|(terminal, seq)| (terminal.to_owned(), seq)),
+            animation.map_or(PendingMark::Record, |(terminal, seq)| {
+                PendingMark::Animation(terminal.to_owned(), seq)
+            }),
         );
         self.request(request, cx);
         true
@@ -543,7 +544,7 @@ impl Workbench {
                             Retry::Save(id) => this.retry_save(&id, cx),
                             Retry::Request(request, previous) => {
                                 // Keep the same outcome receipt and retry affordance.
-                                // A late reply must never restart the animation.
+                                // A late reply must never restart an animation or close panes.
                                 if let Request::DecideOutcome {
                                     request: Some(id), ..
                                 }
@@ -551,7 +552,9 @@ impl Workbench {
                                     request: Some(id), ..
                                 } = &request
                                 {
-                                    this.layout.pending_marks.insert(id.clone(), None);
+                                    this.layout
+                                        .pending_marks
+                                        .insert(id.clone(), PendingMark::Record);
                                 }
                                 this.request_after(request, previous, cx);
                             }

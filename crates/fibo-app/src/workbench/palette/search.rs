@@ -186,8 +186,9 @@ impl Workbench {
             if group.is_none() {
                 let mut actions = vec![Hit::NewSession];
                 actions.extend(worktree_hit(worktree, None));
-                if !self.needs_you().is_empty() {
-                    actions.push(Hit::NextWaiting);
+                let waiting = self.wants().0;
+                if waiting > 0 {
+                    actions.push(Hit::NextWaiting(waiting));
                 }
                 sections.push(Section {
                     title: None,
@@ -230,6 +231,10 @@ impl Workbench {
             })
             .collect();
         // 「视图」 or 「左栏」 lists every view; a view's own name finds it too.
+        let active = self
+            .hosts
+            .window_preset
+            .unwrap_or_else(|| self.sidebar.preset().id.as_str());
         let views: Vec<Hit> = self
             .sidebar_presets()
             .filter(|p| {
@@ -241,7 +246,10 @@ impl Workbench {
                     fibo_core::i18n::say(&p.name)
                 ))
             })
-            .map(|p| Hit::View(p.id.clone()))
+            .map(|p| Hit::View {
+                id: p.id.clone(),
+                active: p.id == active,
+            })
             .collect();
         let tools: Vec<Hit> = needle
             .matches(&format!(
@@ -304,6 +312,42 @@ impl Workbench {
             sections.push(self.section(title, remote.len().to_string(), remote));
         }
         sections
+    }
+
+    pub(super) fn remote_message_request(
+        &self,
+        route: &str,
+        query: &str,
+        cx: &gpui::App,
+    ) -> Option<(Entity<Self>, Request)> {
+        let view = self.remote_search_view(route, cx)?;
+        // The selected alias owns the request and the jump, but another online
+        // alias of this same instance may already know about newer sessions.
+        let instance = view.read(cx).store.workspace_instance()?;
+        let latest = self
+            .hosts
+            .views
+            .iter()
+            .map(|(_, view)| view.read(cx))
+            .filter(|w| {
+                w.store.workspace_instance() == Some(instance)
+                    && hosts::embedded_link(&w.store) == crate::machines::Link::Online
+            })
+            .max_by_key(|w| w.workspace.revision)?;
+        let sessions = latest
+            .searchable()
+            .into_iter()
+            .map(|s| s.id.clone())
+            .collect();
+        Some((
+            view,
+            Request::SearchMessages {
+                query: query.to_owned(),
+                sessions,
+                before: None,
+                redacted: false,
+            },
+        ))
     }
 
     pub(super) fn search_messages(&mut self, query: &str, cx: &mut Context<Self>) {
@@ -489,14 +533,14 @@ impl Workbench {
             }
             return;
         }
-        if !matches!(&hit, Hit::Message(_)) {
+        if !matches!(&hit, Hit::Message(_) | Hit::RemoteMessage { .. }) {
             self.search.hide();
         }
         match hit {
             Hit::NewSession => self.launch(false, None, cx),
             Hit::NewWorktree => self.new_worktree(window.modifiers().shift, window, cx),
-            Hit::NextWaiting => self.next_waiting(window, cx),
-            Hit::View(id) => self.choose_sidebar_preset(&id, cx),
+            Hit::NextWaiting(_) => self.next_waiting(window, cx),
+            Hit::View { id, .. } => self.choose_sidebar_preset(&id, cx),
             Hit::Machine(index) => self.switch_machine_quiet(index, cx),
             Hit::Space(id) => self.switch_space_quiet(&id, cx),
             Hit::Diagnostics => self.show_diagnostics(window, cx),
@@ -516,8 +560,12 @@ impl Workbench {
                 self.open_search_message(hit, cx);
                 return;
             }
-            Hit::RemoteMessage { host, hit } => {
-                self.open_remote_message(host, hit, window, cx);
+            Hit::RemoteMessage {
+                host,
+                instance,
+                hit,
+            } => {
+                self.open_remote_message(host, &instance, hit, window, cx);
                 return;
             }
             Hit::Session { id, .. } => {
@@ -549,11 +597,7 @@ impl Workbench {
         }
         match self.selected_hit(cx) {
             Some(hit) => self.open_hit(hit, window, cx),
-            None if self.search.branch_parent.is_none()
-                && self.search.message_search.is_none()
-                && !self.search.message_failed
-                && !self.search_query(cx).is_empty() =>
-            {
+            None if self.can_launch_from_empty(&self.search_query(cx)) => {
                 self.open_hit(Hit::NewSession, window, cx)
             }
             None => {}
@@ -695,4 +739,39 @@ mod tests {
             assert!(this.search.sessions.borrow().is_none());
         });
     }
+}
+#[cfg(all(test, feature = "visual-test"))]
+#[gpui::test]
+fn audit_parity_no_default_new_session_while_remote_is_pending(cx: &mut gpui::TestAppContext) {
+    use crate::workbench::tests::bench;
+    let cx = cx.add_empty_window();
+    let local = bench(cx, "here", Workspace::default());
+    let far = bench(cx, "other", Workspace::default());
+    local.update_in(cx, |w, window, cx| {
+        w.hosts.views.push(("far".into(), far));
+        w.open_palette(window, cx);
+        let query = "samplefindtext967803test";
+        w.search.observed_query = query.to_owned();
+        w.set_query(query, cx);
+        w.search.message_result = Some(MessagePage {
+            query: query.to_owned(),
+            hits: vec![],
+            trail: vec![],
+            next: None,
+        });
+        w.search_remote_messages(query, cx);
+        assert_eq!(w.search.remote_searches.len(), 1);
+        assert!(w.search.message_search.is_none() && !w.search.message_failed);
+        assert!(w.selected_hit(cx).is_none());
+        w.store.begin_busy(None);
+        w.open_selected_hit(window, cx);
+        w.end_busy();
+        let queued = w.store.next_launch().is_some();
+        assert!(
+            w.search.is_open() && !queued,
+            "search open={}, remaining remote tasks={}, local launch queued={queued}",
+            w.search.is_open(),
+            w.search.remote_searches.len()
+        );
+    });
 }

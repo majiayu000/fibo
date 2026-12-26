@@ -269,12 +269,23 @@ impl SettingsView {
                 )
                 .into_any_element(),
             );
-            devices.push(self.path_row(
-                false,
-                t!("操作记录"),
-                self.runtime.as_ref().map(|r| r.join("remote-log.jsonl")),
-                cx,
-            ));
+            let title = t!("操作记录");
+            devices.push(match self.runtime() {
+                about::Runtime::Here(dir) => self.path_row(
+                    false,
+                    title,
+                    dir.map(|r| r.join("remote-log.jsonl")),
+                    cx,
+                ),
+                about::Runtime::There(host) => self.row(
+                    false,
+                    title,
+                    &t!("操作记录保存在「{host}」上，本机无法直接打开。导出诊断包可查看最近的脱敏记录。", host),
+                    secondary("export-remote-log", t!("导出诊断包")).on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(SettingsAction::ExportDiagnostics)),
+                    ),
+                ).into_any_element(),
+            });
         }
         let machines = if self.shows(Page::Phones, t!("其他电脑"), cx) {
             self.machine_rows(cx)
@@ -284,7 +295,7 @@ impl SettingsView {
         self.cards(vec![
             (t!("连接"), link),
             (t!("远程设备"), devices),
-            (t!("其他电脑"), machines),
+            (t!("其他电脑（本机）"), machines),
         ])
     }
     /// 其他电脑: each saved machine with 移除, then a field to add one. Looked at only
@@ -388,7 +399,11 @@ impl SettingsView {
             self.row(
                 false,
                 t!("经中继配对的电脑"),
-                t!("在那台上运行 fibo remote pair --computer，再在这台上 join：只是这台能看那台。要那台也看这台，在它那一行点「也配反方向」。join 时会顺便试 ssh，连得上就两条路自动选快的"),
+                if self.machine_owner(cx).is_some() {
+                    t!("在那台上运行 fibo remote pair --computer，再在这台上 join：只是这台能看那台。要那台也看这台，在它那一行点「也配反方向」。join 时会顺便试 ssh，连得上就两条路自动选快的")
+                } else {
+                    t!("请在本机窗口的「设置 › 手机与远程」里配反方向。")
+                },
                 div(),
             )
             .into_any_element(),

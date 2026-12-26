@@ -75,6 +75,13 @@ pub(in crate::host::client) fn none_left(host: &Host, id: &str) -> io::Result<()
     }
 }
 
+/// Words someone has not sent yet are why it was not typed.
+pub(in crate::host) fn held(e: &io::Error) -> bool {
+    e.get_ref()
+        .and_then(|inner| inner.downcast_ref::<NotTyped>())
+        .is_some_and(|refused| refused.draft.is_some())
+}
+
 pub(super) fn none_in(host: &Host, id: &str, live: &Live) -> io::Result<()> {
     let agent = (host.workspace.current_agent(id).map(|s| s.runtime))
         .or_else(|| host.recognition.terminal_agents.get(id).copied());

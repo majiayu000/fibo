@@ -82,20 +82,22 @@ impl Workbench {
                         Some(t!("开始时还能改")),
                         None,
                     ))
-                    .child(Agent::all().into_iter().fold(segments(), |row, agent| {
+                    .child(self.host.agents().into_iter().fold(segments(), |row, agent| {
+                        let name = self.host.agent_name(agent);
+                        let executable = self.host.agent_executable(agent);
                         row.child(
                             segment(
-                                gpui::SharedString::from(format!("agent-{}", agent.executable())),
+                                gpui::SharedString::from(format!("agent-{executable}")),
                                 form.agent == agent,
                             )
-                            .aria_label(agent.name())
-                            .child(agent.name())
+                            .aria_label(name.clone())
+                            .child(name)
                             .child(
                                 div()
                                     .font(T::mono(cx))
                                     .text_size(px(T::META))
                                     .text_color(T::color(T::muted()))
-                                    .child(agent.executable()),
+                                    .child(executable),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(f) = &mut this.tasks.form {
@@ -109,7 +111,7 @@ impl Workbench {
                         d.child(
                             hint(t!(
                                 "找不到 {cmd} 命令：开始后会停在「找不到命令」。先安装或加进 PATH，或换一个 Agent",
-                                cmd = form.agent.executable()
+                                cmd = self.host.agent_executable(form.agent)
                             ))
                             .text_color(error),
                         )
@@ -176,7 +178,7 @@ impl Workbench {
             .unwrap_or_default();
         let mut row = segments();
         // A todo already there can stay; a new one does not go where nothing shows it.
-        let offered = (self.workspace.spaces.iter())
+        let offered = (self.workspace.shown_spaces())
             .filter(|s| !self.workspace.space_quiet(&s.id) || s.id == form.space);
         for space in offered {
             let sid = space.id.clone();

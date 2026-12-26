@@ -16,6 +16,14 @@ pub struct AgentRun {
     pub token: String,
 }
 
+/// The tabs and panes the user agreed to close, independent of their order
+/// and split ratios. Sorted keys also keep named retries identical.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpaceRemoval {
+    pub id: String,
+    pub tabs: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+}
+
 /// A control submits the single field it displayed, even if the workspace was
 /// refreshed while a menu was open. Other fields belong to their own controls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,8 +62,18 @@ pub enum Edit {
     Settings(Settings),
     SetSetting(Setting),
     AddSpace(Space),
-    /// Rename a space or point it at another directory.
-    UpdateSpace(Space),
+    /// Only the name shown when the editor opened can be replaced.
+    RenameSpace {
+        id: String,
+        seen: String,
+        name: String,
+    },
+    /// The pinned folder when the picker opened, even if empty.
+    SetSpaceDir {
+        id: String,
+        seen: String,
+        cwd: String,
+    },
     AddTask(Task),
     /// A phone submits the user's words. Resolve the new ID and default Agent
     /// on first application, never while reconstructing a retry.
@@ -97,6 +115,19 @@ pub enum Edit {
         task: String,
         due: Option<String>,
     },
+    /// Writes the named parts of a todo's step, adding the step when the todo has none of
+    /// that name. Sent only to a host that lists `Workspace::task_steps`.
+    SetTaskStep {
+        task: String,
+        step: String,
+        /// The conversation writing it, when it is one.
+        from: Option<String>,
+        changes: Vec<StepChange>,
+    },
+    RemoveTaskStep {
+        task: String,
+        step: String,
+    },
     /// A relative reminder stays relative on the wire, including on retries.
     SnoozeTask {
         id: String,
@@ -113,6 +144,12 @@ pub enum Edit {
         /// `Workspace::stamp` fills it from the sender's copy. Scripts may leave it out.
         #[serde(default)]
         seen: Option<Outcome>,
+    },
+    /// A delayed "complete together" must still refer to this session's todo.
+    CompleteLinkedTodo {
+        id: String,
+        session: String,
+        seen: Outcome,
     },
     SetPendingTask {
         terminal: String,
@@ -210,6 +247,17 @@ pub enum Edit {
         failed_at: Option<u64>,
         version: String,
     },
+    /// Keep the session's own outcome when closing on a todo receipt. A
+    /// distinct wire name makes an older host refuse the conditional close.
+    CloseTaskPane {
+        task: String,
+        task_version: String,
+        run: AgentRun,
+        input: u64,
+        turn: String,
+        failed_at: Option<u64>,
+        version: String,
+    },
     AssignTask {
         id: String,
         task: Option<String>,
@@ -228,11 +276,8 @@ pub enum Edit {
         id: String,
         before: Option<String>,
     },
-    /// Removes a space and closes its tabs; the host stops the terminals they held.
-    /// Refused while it is the only space or still has unsettled tasks.
-    RemoveSpace {
-        id: String,
-    },
+    /// A distinct wire name keeps older hosts from ignoring the confirmed tabs.
+    DeleteSpace(SpaceRemoval),
     /// 先不管 or 接着管 a space. Refused for the last space still attended to.
     SetSpaceQuiet {
         id: String,

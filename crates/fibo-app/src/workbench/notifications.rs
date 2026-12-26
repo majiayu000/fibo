@@ -101,9 +101,14 @@ impl Workbench {
             return false;
         };
 
+        let space = target.workspace.session_space(&session).map(str::to_owned);
+        let index = owner
+            .as_ref()
+            .and_then(|(host, _)| self.machine_index(host));
         let from = self.spot(cx);
         let here = self.here_key(cx);
         self.close_peek(cx);
+        self.reveal_machine(index, space.as_deref());
         if let Some((host, view)) = owner {
             self.show_host(host, None, window, cx);
             view.update(cx, |w, cx| {
@@ -164,11 +169,8 @@ impl Workbench {
         {
             return;
         }
-        let settings = &w.workspace.settings;
-        if !settings.notifications && !settings.sound {
-            self.hosts.notices.remove(instance);
-            return;
-        }
+        // Keep the baseline even when alerts are muted. Existing notifications
+        // still need withdrawing when their session no longer asks for attention.
         if self
             .hosts
             .notices
@@ -200,7 +202,13 @@ impl Workbench {
             let (after, withdrawn, banners) = cx
                 .background_spawn(async move {
                     let withdrawn = desktop::left(&before, &after);
-                    let banners = desktop::entered(&before, &after, watching.as_deref());
+                    let mut banners = desktop::entered(&before, &after, watching.as_deref());
+                    // Another computer's 总管 has no page in this window for a click to open.
+                    banners.retain(|b| {
+                        (after.agent_sessions.iter())
+                            .find(|s| s.id == b.session)
+                            .is_none_or(|s| !after.is_manager(s))
+                    });
                     (after, withdrawn, banners)
                 })
                 .await;
@@ -245,4 +253,33 @@ impl Workbench {
         })
         .detach();
     }
+}
+
+#[cfg(all(test, feature = "visual-test"))]
+#[gpui::test]
+fn a_muted_machine_advances_its_baseline_and_withdraws_resolved_questions(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::tests::bench;
+    use crate::machines::{Remote, Spec};
+    let cx = cx.add_empty_window();
+    let here = bench(cx, "here", Workspace::default());
+    let before = fibo_core::sample::every_state();
+    let mut after = before.clone();
+    after.revision += 1;
+    after.settings.notifications = false;
+    after.settings.sound = false;
+    after.agent_sessions.retain(|s| s.id != "waiting");
+    assert!(desktop::entered(&before, &after, None).is_empty());
+    assert_eq!(desktop::left(&before, &after), ["waiting"]);
+    let far = bench(cx, "far", after);
+    here.update(cx, |w, cx| {
+        w.machines.push(Remote::new(Spec::new("far".into())));
+        w.hosts.notices.insert("far".into(), Arc::new(before));
+        w.notify_machine("far", &far, cx);
+        assert_eq!(
+            w.hosts.notices["far"].revision,
+            far.read(cx).workspace.revision
+        );
+    });
 }

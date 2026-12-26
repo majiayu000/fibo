@@ -137,6 +137,36 @@ pub fn file_uri(uri: &str) -> Option<std::path::PathBuf> {
         .flatten()
 }
 
+/// A terminal forwarded from another machine doesn't forward its web servers.
+/// Use the browser's URL parsing for credentials, IPv4 shorthand and IPv6.
+pub fn remote_service(uri: &str, attached: bool) -> bool {
+    use gpui::http_client::{Host, Url};
+    if !attached {
+        return false;
+    }
+    let Ok(url) = Url::parse(uri) else {
+        return false;
+    };
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    match url.host() {
+        Some(Host::Domain(name)) => {
+            let name = name.trim_end_matches('.');
+            name == "localhost" || name.ends_with(".localhost")
+        }
+        Some(Host::Ipv4(ip)) => ip.is_loopback() || ip.is_unspecified(),
+        Some(Host::Ipv6(ip)) => {
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || ip
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| v4.is_loopback() || v4.is_unspecified())
+        }
+        None => false,
+    }
+}
+
 /// Only explicitly clicked OSC 8 links reach the OS. No OSC callback opens URLs.
 pub fn allowed_link(uri: &str) -> bool {
     if uri.len() > 8192 || uri.chars().any(|c| c.is_control() || c.is_whitespace()) {

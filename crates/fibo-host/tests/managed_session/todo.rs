@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "todo_complete.rs"]
+mod complete;
+
 fn cli(h: &Host, args: &[&str]) -> (bool, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_fibo"))
         .args(args)

@@ -64,7 +64,7 @@ const DONE_FOR: u64 = 86_400;
 
 /// Which column an open or just-finished session belongs in; `None` keeps it off the board.
 pub fn column(w: &Workspace, s: &AgentSession, now: u64) -> Option<Column> {
-    if w.session_quiet(s) {
+    if !shown(w, s) || w.session_quiet(s) {
         return None;
     }
     match status::of(w, s, now) {
@@ -118,9 +118,6 @@ pub fn unfinished(w: &Workspace, s: &AgentSession, now: u64) -> bool {
 
 /// The board column an unfinished session is in (`unfinished`), for counts split by column.
 pub fn unfinished_column(w: &Workspace, s: &AgentSession, now: u64) -> Option<Column> {
-    if !shown(w, s) {
-        return None;
-    }
     column(w, s, now).filter(|c| c.unfinished())
 }
 

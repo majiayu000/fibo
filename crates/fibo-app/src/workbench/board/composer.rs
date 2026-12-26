@@ -439,7 +439,7 @@ impl Workbench {
         if q.choosing_space {
             let mut chips = div().flex().flex_wrap().gap(px(T::S4));
             let attended =
-                (self.workspace.spaces.iter()).filter(|s| !self.workspace.space_quiet(&s.id));
+                (self.workspace.shown_spaces()).filter(|s| !self.workspace.space_quiet(&s.id));
             for space in attended {
                 let sid = space.id.clone();
                 chips = chips.child(
@@ -562,38 +562,6 @@ impl Workbench {
                     })),
                 ),
             )
-    }
-    /// You closed the todo, so what was left open for it goes too: a session that has
-    /// stopped can be resumed from its card. One still working, or asking you something,
-    /// keeps its terminal: ending it is not what 完成 says, and a note says it stayed.
-    pub(in crate::workbench) fn complete_todo(&mut self, task: &str, cx: &mut Context<Self>) {
-        if self.tasks.picking.as_ref().is_some_and(|(t, _)| t == task) {
-            self.tasks.picking = None;
-        }
-        self.set_todo_outcome(task, Outcome::Completed, cx);
-        let mut terminals: Vec<String> = (self.task_sessions(task).into_iter())
-            .filter_map(|s| live_terminal(&self.workspace, s))
-            .map(|t| t.id.clone())
-            .collect();
-        terminals.sort_unstable();
-        terminals.dedup();
-        let mut kept = 0;
-        for terminal in terminals {
-            let closing = Closing::Pane(terminal);
-            if interrupts(&self.running_agents(&closing)) {
-                kept += 1;
-            } else {
-                self.close_now(closing, cx);
-            }
-        }
-        if kept > 0 {
-            self.show_toast(
-                t!("待办完成了；还有 {kept} 个 Agent 没停，终端留着", kept),
-                None,
-                false,
-                cx,
-            );
-        }
     }
     pub(super) fn set_todo_outcome(&mut self, task: &str, to: Outcome, cx: &mut Context<Self>) {
         self.edit(

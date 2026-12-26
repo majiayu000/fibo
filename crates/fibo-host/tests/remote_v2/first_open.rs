@@ -373,7 +373,7 @@ fn a_slow_worktree_checkout_does_not_block_ordinary_launch_or_cleanup() {
             ));
             h.call(Request::Edit {
                 request: None,
-                edit: Edit::RemoveSpace { id: "slow".into() },
+                edit: Edit::DeleteSpace(h.workspace().space_removal("slow")),
             })
             .unwrap();
             send.send(()).unwrap();

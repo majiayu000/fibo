@@ -135,12 +135,12 @@ impl Workbench {
             QueueAction::InspectChanges => self.open_review_changes(s, window, cx),
             QueueAction::Defer => {
                 self.overview.here = Some(s.id.clone());
-                self.show_form(FormKind::Defer, window, cx);
-                if !self.overview.cleanup_review
-                    && let Some(form) = &mut self.tasks.form
-                {
-                    form.cleanup_session = Some((s.id.clone(), self.workspace.seen_session(s)));
-                }
+                let kind = if self.overview.cleanup_review {
+                    FormKind::Defer
+                } else {
+                    FormKind::Cleanup
+                };
+                self.show_form(kind, window, cx);
             }
         }
         cx.notify();
@@ -328,7 +328,7 @@ impl Workbench {
                 .child(
                     label(format!(
                         "{} · {} · {}",
-                        s.runtime.executable(),
+                        self.host.agent_executable(s.runtime),
                         if s.terminal.is_none() {
                             t!("外部·只读")
                         } else {

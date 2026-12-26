@@ -258,9 +258,29 @@ impl Workbench {
         div().h(px(T::S14)).into_any_element()
     }
     /// Closed sessions past the ones listed under 更早: one line that opens them in 鸟瞰.
-    pub(super) fn flat_closed_more(&self, count: usize, cx: &Context<Self>) -> gpui::AnyElement {
+    pub(super) fn flat_closed_more(
+        &self,
+        host: Option<String>,
+        count: usize,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let note = t!("还有 {count} 个已关闭 · 在鸟瞰里找", count);
+        let note = if self.machine_layout() == fibo_core::sidebar::Machines::Mixed
+            && self.machine_scope().is_none()
+            && self.space_filter().is_none()
+        {
+            let machine = host.as_deref().map_or_else(
+                || self.host.name(),
+                |h| super::sidebar_machines::machine_label(h).to_owned(),
+            );
+            t!("{machine} · {note}", machine, note)
+        } else {
+            note
+        };
         div()
-            .id("sidebar-closed-sessions")
+            .id(Self::closed_button_id(host.as_deref()))
+            .role(gpui::accesskit::Role::Button)
+            .aria_label(note.clone())
             .mx(px(F::ROW_EDGE))
             .px(px(F::ROW_PAD))
             .py(px(F::ONE_PAD_Y))
@@ -271,8 +291,12 @@ impl Workbench {
             .text_size(px(F::SUB))
             .line_height(px(F::SUB_LINE))
             .text_color(ink(F::third()))
-            .child(t!("还有 {count} 个已关闭 · 在鸟瞰里找", count))
-            .on_click(cx.listener(|this, _, _, cx| this.show_closed(cx)))
+            .child(note)
+            .on_click(
+                cx.listener(move |this, _, window, cx| {
+                    this.show_closed(host.as_deref(), window, cx)
+                }),
+            )
             .into_any_element()
     }
     /// One session: its state, its title, its space and its time; what it asks you, when
@@ -291,7 +315,6 @@ impl Workbench {
         end: End,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let open = session.clone();
         let key = there.map_or(session.id.as_str(), |r| r.key()).to_owned();
         let selected = there.map_or(current == Some(session.id.as_str()), |r| r.shown);
         let quiet = there.is_some_and(|r| r.quiet());
@@ -342,22 +365,15 @@ impl Workbench {
                     .text_color(ink(title_ink)),
             ),
         };
-        // Narrowed to one space, every row's space is the same and goes unsaid.
-        let narrowed = match there {
-            None => self.space_filter().is_some(),
-            Some(_) => self
-                .sidebar
-                .machine_scope
-                .as_deref()
-                .is_some_and(|h| self.sidebar.filtered_space(Some(h)).is_some()),
-        };
         let session_space = from.workspace.session_space(session);
         let space = session_space
-            .filter(|_| !narrowed)
-            .and_then(|id| from.workspace.spaces.iter().find(|s| s.id == id))
-            .map(|s| match there {
-                Some(r) => self.there_tag(r, &s.id, &s.name),
-                None => self.space_tag(&s.id, &s.name),
+            .and_then(|id| self.row_space_tag(there, id))
+            .map(|(name, mesh)| {
+                if quiet {
+                    super::sidebar_machines::quiet::quiet_tag(name)
+                } else {
+                    Self::space_tag(mesh, name)
+                }
             });
         let time = match end {
             _ if dropped => t!("断开").to_owned(),
@@ -501,36 +517,7 @@ impl Workbench {
                     (None, None) => d,
                 }
             });
-        let row = row.when(!quiet && !dropped, |row| {
-            row.on_mouse_down(
-                gpui::MouseButton::Right,
-                self.open_session_menu(there.map(|r| r.host.clone()), session, cx),
-            )
-        });
-        let key_click = key.clone();
-        let row = row.when(!dropped, |d| {
-            d.on_click(
-                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                    if event.click_count() == 2 {
-                        this.dispatch_session_action(
-                            host.as_deref(),
-                            &open.id,
-                            &SessionAction::Rename,
-                            window,
-                            cx,
-                        );
-                    } else {
-                        this.click_row(
-                            host.as_deref(),
-                            &open,
-                            done.then_some(&key_click),
-                            window,
-                            cx,
-                        );
-                    }
-                }),
-            )
-        });
+        let row = self.session_interactions(row, there, session, done.then_some(key), cx);
         match there.filter(|r| r.quiet()) {
             Some(r) => self.machine_menu_on(row, r.index, cx),
             None => row,
@@ -567,10 +554,8 @@ impl Workbench {
             })
             .unwrap_or_else(|| t!("没有留下回复").into());
         let id = session.id.clone();
-        let undo = SessionAction::Settle(
-            Outcome::Open,
-            Box::new(ShownSession::capture(&from.workspace, session)),
-        );
+        let (label, undo) =
+            ShownSession::capture(&from.workspace, session).ending_action(t!("撤销完成"));
         let action = |id: String, text: &'static str| {
             div()
                 .id(gpui::SharedString::from(id))
@@ -624,21 +609,13 @@ impl Workbench {
                             }),
                         ),
                     )
-                    .child(
-                        action(format!("done-undo-{}", session.id), t!("撤销完成")).on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.layout.done_open = None;
-                                this.dispatch_session_action(
-                                    host.as_deref(),
-                                    &id,
-                                    &undo,
-                                    window,
-                                    cx,
-                                );
-                            }),
-                        ),
-                    ),
+                    .child(action(format!("done-undo-{}", session.id), label).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.layout.done_open = None;
+                            this.dispatch_session_action(host.as_deref(), &id, &undo, window, cx);
+                        }),
+                    )),
             )
     }
     /// The key to the next session that needs you.
@@ -674,8 +651,7 @@ impl Workbench {
     }
     /// The foot: this machine and what it lists; the space's todos, the view, pairing a
     /// phone and settings.
-    pub(super) fn flat_foot(&self, cx: &Context<Self>) -> gpui::Div {
-        let todos = self.space_todos().0.len();
+    pub(super) fn flat_foot(&self, todos: Option<usize>, cx: &Context<Self>) -> gpui::Div {
         let todos_open = self.tasks.todos_open;
         let view_open = self.sidebar.view_menu.is_some();
         let icon = |id, path, name| self.flat_icon(id, path, name);
@@ -701,31 +677,33 @@ impl Workbench {
                     .truncate()
                     .child(self.column_foot(cx)),
             )
-            .child(
-                div()
-                    .id("todos-toggle")
-                    .role(gpui::accesskit::Role::Button)
-                    .aria_label(if todos_open {
-                        t!("收起待办")
-                    } else {
-                        t!("展开待办")
-                    })
-                    .h(px(F::ICON_BUTTON))
-                    .px(px(T::S6))
-                    .flex()
-                    .items_center()
-                    .rounded(px(F::ROW_RADIUS))
-                    .cursor_pointer()
-                    .when(todos_open, |d| {
-                        d.bg(ink(F::selected())).text_color(ink(F::bright()))
-                    })
-                    .hover(|s| s.bg(ink(F::selected())))
-                    .child(t!("待办 {todos}", todos))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.tasks.todos_open = !this.tasks.todos_open;
-                        cx.notify();
-                    })),
-            )
+            .when_some(todos, |d, todos| {
+                d.child(
+                    div()
+                        .id("todos-toggle")
+                        .role(gpui::accesskit::Role::Button)
+                        .aria_label(if todos_open {
+                            t!("收起待办")
+                        } else {
+                            t!("展开待办")
+                        })
+                        .h(px(F::ICON_BUTTON))
+                        .px(px(T::S6))
+                        .flex()
+                        .items_center()
+                        .rounded(px(F::ROW_RADIUS))
+                        .cursor_pointer()
+                        .when(todos_open, |d| {
+                            d.bg(ink(F::selected())).text_color(ink(F::bright()))
+                        })
+                        .hover(|s| s.bg(ink(F::selected())))
+                        .child(t!("待办 {todos}", todos))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.tasks.todos_open = !this.tasks.todos_open;
+                            cx.notify();
+                        })),
+                )
+            })
             .child(
                 icon("sidebar-foot-view", "icons/sliders.svg", t!("选择视图"))
                     .when(view_open, |d| d.bg(ink(F::selected())))

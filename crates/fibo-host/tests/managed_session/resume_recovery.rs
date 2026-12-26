@@ -2,8 +2,6 @@
 //! enclosing CLI can still own the resume that opened that pane.
 use super::{restart_binding::take_over, *};
 use std::fs::{self, OpenOptions};
-#[path = "../support/running.rs"]
-mod running;
 
 fn launch(h: &Host, terminal: &str, script: &str, resume: &str) -> Request {
     launch_with_start(

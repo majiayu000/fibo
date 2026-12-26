@@ -8,12 +8,17 @@ impl Agent {
     /// A declared hint decides alone: an arrow in such a CLI's output is not its input box.
     pub fn input_ready(self, tail: &str) -> bool {
         let hints = self.spec().map_or(&[][..], |s| s.input_hint.as_slice());
-        if hints.is_empty() {
-            return agent_input_ready(tail);
-        }
-        let tail = tail.to_lowercase();
-        hints.iter().any(|h| tail.contains(&h.to_lowercase()))
+        input_ready(hints, tail)
     }
+}
+
+/// The hints come from the Agent's own host, including for an attached pane.
+pub fn input_ready(hints: &[String], tail: &str) -> bool {
+    if hints.is_empty() {
+        return agent_input_ready(tail);
+    }
+    let tail = tail.to_lowercase();
+    hints.iter().any(|h| tail.contains(&h.to_lowercase()))
 }
 
 /// For an Agent started by hand, which nothing here names: any registered CLI's box counts.

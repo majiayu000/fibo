@@ -53,8 +53,8 @@ impl BoardMarks {
     }
 }
 
-/// Cached board columns and header: rebuilds only on workbench updates, window activation,
-/// or column list scrolling, never on 50 ms motion ticks.
+/// Cached board columns and header (or 总管, in their place): rebuilds only on workbench
+/// updates, window activation, or column list scrolling, never on 50 ms motion ticks.
 pub(in crate::workbench) struct BoardBodyView {
     workbench: gpui::WeakEntity<Workbench>,
     marks: Rc<BoardMarks>,
@@ -89,7 +89,7 @@ impl Render for BoardBodyView {
         }
         self.marks.clear();
         self.workbench
-            .update(cx, |w, cx| w.board_body_content(window, cx))
+            .update(cx, |w, cx| w.overview_body(window, cx))
             .map(IntoElement::into_any_element)
             .unwrap_or_else(|_| gpui::Empty.into_any_element())
     }

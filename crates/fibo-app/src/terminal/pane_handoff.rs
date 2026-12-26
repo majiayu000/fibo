@@ -6,7 +6,6 @@ use crate::ui::{
     widgets::{button, label},
 };
 use fibo_core::agent::Agent;
-use fibo_core::agent_input::any_input_ready;
 use fibo_core::terminal::command_missing;
 use fibo_core::terminal::libghostty_vt::terminal::Mode;
 use gpui::{ClipboardItem, Context, Div, div, prelude::*, px};
@@ -20,33 +19,37 @@ impl Pane {
     /// Nothing is ever typed into the shell but the command.
     pub fn start_agent(
         &mut self,
-        command: &str,
+        agent: Option<Agent>,
+        command: String,
         text: Option<String>,
-        already_launched: Option<Agent>,
+        already_launched: bool,
+        instance: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let agent = already_launched.or_else(|| {
-            Agent::all()
-                .into_iter()
-                .find(|a| command.starts_with(&a.command()))
-        });
-        self.start_handoff(
-            agent,
-            command.to_owned(),
-            text,
-            true,
-            already_launched.is_some(),
-            cx,
-        );
+        self.start_handoff(agent, (command, instance), text, true, already_launched, cx);
     }
     /// Give the new conversation a draft, leaving its first submission to the user.
-    pub fn start_reply_draft(&mut self, agent: Agent, text: String, cx: &mut Context<Self>) {
-        self.start_handoff(Some(agent), agent.command(), Some(text), false, false, cx);
+    pub fn start_reply_draft(
+        &mut self,
+        agent: Agent,
+        command: String,
+        text: String,
+        instance: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_handoff(
+            Some(agent),
+            (command, instance),
+            Some(text),
+            false,
+            false,
+            cx,
+        );
     }
     fn start_handoff(
         &mut self,
         agent: Option<Agent>,
-        command: String,
+        (command, instance): (String, Option<String>),
         text: Option<String>,
         submit: bool,
         already_launched: bool,
@@ -54,6 +57,7 @@ impl Pane {
     ) {
         self.handoff = Some(Handoff {
             agent,
+            owner: instance.map(|id| (id, self.host().agent_revision())),
             command: Some(command),
             text,
             stage: if already_launched {
@@ -77,6 +81,7 @@ impl Pane {
         }
         self.handoff = Some(Handoff {
             agent: None,
+            owner: None,
             command: None,
             text: Some(text),
             stage: Stage::Agent,
@@ -135,7 +140,7 @@ impl Pane {
             Stage::NotReady => t!("Agent 还没准备好，内容没有发送").to_owned(),
             Stage::Missing => t!(
                 "找不到 {agent} 命令，内容没有发送。先安装它或把它加进 PATH，再点「再试一次」",
-                agent = handoff.agent?.name()
+                agent = crate::attach::Host::of(&self.socket).agent_name(handoff.agent?)
             ),
         };
         Some(
@@ -201,6 +206,9 @@ impl Pane {
         cx.notify();
     }
     fn step_handoff(&mut self, cx: &mut Context<Self>) {
+        if !self.handoff_current(cx) {
+            return;
+        }
         let Some(h) = self.handoff.as_mut() else {
             return;
         };
@@ -249,13 +257,8 @@ impl Pane {
                     h.still = 0;
                     let mut bytes = command.into_bytes();
                     bytes.push(b'\r');
-                    self.input(bytes, cx);
-                    if self
-                        .handoff
-                        .as_ref()
-                        .is_some_and(|h| h.stage == Stage::Placed)
-                    {
-                        // A resume has no text to place; the bar has nothing more to say.
+                    let done = h.stage == Stage::Placed;
+                    if !self.send_handoff(bytes, cx) || done {
                         self.handoff = None;
                     }
                 } else if elapsed.as_secs() >= HANDOFF_LIMIT {
@@ -276,13 +279,12 @@ impl Pane {
                 } else if h.released
                     && bracketed
                     && h.still >= 2
-                    && h.agent
-                        .map_or_else(|| any_input_ready(&h.tail), |a| a.input_ready(&h.tail))
+                    && crate::attach::Host::of(&self.socket).agent_input_ready(h.agent, &h.tail)
                 {
                     let text = h.text.clone().unwrap_or_default();
                     let submit = h.submit;
                     h.stage = Stage::Placed;
-                    let placed = self.prefill(&text, cx);
+                    let placed = self.prefill_text(&text, true, cx);
                     match (placed, submit) {
                         (true, true) => self.submit_handoff(cx),
                         (true, false) => (),
@@ -310,8 +312,9 @@ impl Pane {
                     .handoff
                     .as_ref()
                     .is_some_and(|h| h.submit && h.stage == Stage::Placed)
+                    && pane.handoff_current(cx)
                 {
-                    pane.input(b"\r".to_vec(), cx);
+                    pane.send_handoff(b"\r".to_vec(), cx);
                     pane.handoff = None;
                     cx.notify();
                 }
@@ -319,8 +322,60 @@ impl Pane {
         })
         .detach();
     }
+    /// Shell startup, a missing-command retry and the final Enter are delayed.
+    /// Drop a stale command instead of mixing it with a new host or declaration.
+    fn handoff_current(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(handoff) = &self.handoff else {
+            return false;
+        };
+        let Some((instance, revision)) = &handoff.owner else {
+            return true;
+        };
+        let host = self.host();
+        let same = {
+            let state = crate::sync::lock(&self.connection.state);
+            // An initial attach has no greeting yet. A pending Enter, however,
+            // was for a pane that had already greeted and accepted its text.
+            if state.instance.is_none() && handoff.stage != Stage::Placed {
+                return false;
+            }
+            state.instance.as_ref() == Some(instance)
+        };
+        if !same || !host.attached() {
+            self.local_error = Some(t!("后台连接已更换，请重新打开后再试").into());
+        } else if host.agent_revision() != *revision {
+            self.local_error = Some(t!("Agent 声明已更新，请重新选择").into());
+        } else {
+            return true;
+        }
+        self.handoff = None;
+        cx.notify();
+        false
+    }
+    /// The normal keyboard path can reconnect and replay held bytes. Never
+    /// put a remote command, its text or the delayed Enter into that queue.
+    fn send_handoff(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) -> bool {
+        if self.handoff.as_ref().is_none_or(|h| h.owner.is_none()) {
+            return self.input_sent(bytes, cx);
+        }
+        if let Err(e) = self.connection.send(fibo_core::protocol::Request::Input {
+            bytes,
+            lossy: false,
+        }) {
+            self.local_error = Some(e);
+        } else {
+            self.local_error = None;
+            cx.emit(super::PaneEvent::Typed);
+            return true;
+        }
+        cx.notify();
+        false
+    }
     /// Whether the text went out.
     pub fn prefill(&mut self, command: &str, cx: &mut Context<Self>) -> bool {
+        self.prefill_text(command, false, cx)
+    }
+    fn prefill_text(&mut self, command: &str, handoff: bool, cx: &mut Context<Self>) -> bool {
         let bracketed = self.bracketed();
         if !bracketed && (command.contains('\n') || command.contains('\r')) {
             self.local_error = Some(t!("终端尚未启用安全粘贴；请等待 shell 就绪后重试").into());
@@ -337,7 +392,11 @@ impl Pane {
         } else {
             command.as_bytes().to_vec()
         };
-        self.input_sent(bytes, cx)
+        if handoff {
+            self.send_handoff(bytes, cx)
+        } else {
+            self.input_sent(bytes, cx)
+        }
     }
 }
 #[cfg(test)]

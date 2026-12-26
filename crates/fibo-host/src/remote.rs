@@ -22,6 +22,8 @@ mod agents;
 mod asks;
 mod cards;
 mod chat;
+#[cfg(test)]
+mod consistency_tests;
 mod diff;
 mod diff_summary;
 mod dirs;

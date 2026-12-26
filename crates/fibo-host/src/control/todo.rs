@@ -44,7 +44,7 @@ pub(super) fn own_terminal(w: &Workspace) -> Option<String> {
         .or_else(fibo_host::terminal_env)
 }
 /// The conversation running the caller, if there is one.
-fn own_session(w: &Workspace) -> Option<String> {
+pub(super) fn own_session(w: &Workspace) -> Option<String> {
     if let Some(session) = calling_session(w) {
         return Some(session.id.clone());
     }
@@ -52,7 +52,7 @@ fn own_session(w: &Workspace) -> Option<String> {
 }
 /// `--task`: a todo's id, the start of it, or its exact title. Without it, the todo the
 /// calling terminal works for.
-fn pick<'a>(w: &'a Workspace, a: &Args) -> io::Result<&'a Task> {
+pub(super) fn pick<'a>(w: &'a Workspace, a: &Args) -> io::Result<&'a Task> {
     let Some(needle) = a.value("task") else {
         return own_terminal(w)
             .and_then(|term| w.terminal_task(&term))
@@ -62,6 +62,9 @@ fn pick<'a>(w: &'a Workspace, a: &Args) -> io::Result<&'a Task> {
                 ))
             });
     };
+    todo_named(w, needle)
+}
+pub(super) fn todo_named<'a>(w: &'a Workspace, needle: &str) -> io::Result<&'a Task> {
     // A blank --task is not an omitted flag or a prefix for the only todo.
     if needle.trim().is_empty() {
         return Err(io::Error::other(t!("--{name} 需要一个值", name = "task")));
@@ -81,7 +84,7 @@ fn pick<'a>(w: &'a Workspace, a: &Args) -> io::Result<&'a Task> {
         ))),
     }
 }
-fn space_name<'a>(w: &'a Workspace, id: &'a str) -> &'a str {
+pub(super) fn space_name<'a>(w: &'a Workspace, id: &'a str) -> &'a str {
     w.spaces
         .iter()
         .find(|s| s.id == id)
@@ -89,56 +92,61 @@ fn space_name<'a>(w: &'a Workspace, id: &'a str) -> &'a str {
 }
 /// The space whose folder holds `cwd`, the deepest when they nest.
 fn space_at<'a>(w: &'a Workspace, cwd: &Path) -> Option<&'a Space> {
-    w.spaces
-        .iter()
+    w.shown_spaces()
         .filter(|s| !s.cwd.is_empty() && cwd.starts_with(&s.cwd))
         .max_by_key(|s| s.cwd.len())
 }
+/// The space `--space` names: its whole id, else its name when no other has it.
+pub(super) fn space_named(w: &Workspace, needle: &str) -> io::Result<String> {
+    let not_found = || io::Error::other(t!("没有这个空间：{needle}", needle));
+    if needle.trim().is_empty() {
+        return Err(not_found());
+    }
+    // A display name can also be another space's ID.
+    if w.shown_spaces().any(|s| s.id == needle) {
+        return Ok(needle.to_owned());
+    }
+    let ids: Vec<&str> = (w.shown_spaces())
+        .filter(|s| s.name == needle)
+        .map(|s| s.id.as_str())
+        .collect();
+    match ids.as_slice() {
+        [] => Err(not_found()),
+        [id] => Ok((*id).to_owned()),
+        many => Err(io::Error::other(t!(
+            "空间「{needle}」重名，请用 --space 指定一个编号：{ids}",
+            needle,
+            ids = many.join(t!("、"))
+        ))),
+    }
+}
+pub(super) fn space_names(w: &Workspace) -> String {
+    let names: Vec<&str> = w.shown_spaces().map(|s| s.name.as_str()).collect();
+    names.join(t!("、"))
+}
 /// `--space`, else the calling terminal's space, else the one this folder is in, else the
-/// only space there is.
+/// only space there is. 总管 has to say: what it notes belongs to somebody else's space.
 fn pick_space(w: &Workspace, a: &Args) -> io::Result<String> {
     if let Some(needle) = a.value("space") {
-        let not_found = || io::Error::other(t!("没有这个空间：{needle}", needle));
-        if needle.trim().is_empty() {
-            return Err(not_found());
-        }
-        // A display name can also be another space's ID.
-        if w.spaces.iter().any(|s| s.id == needle) {
-            return Ok(needle.to_owned());
-        }
-        let ids: Vec<&str> = w
-            .spaces
-            .iter()
-            .filter(|s| s.name == needle)
-            .map(|s| s.id.as_str())
-            .collect();
-        return match ids.as_slice() {
-            [] => Err(not_found()),
-            [id] => Ok((*id).to_owned()),
-            many => Err(io::Error::other(t!(
-                "空间「{needle}」重名，请用 --space 指定一个编号：{ids}",
-                needle,
-                ids = many.join(t!("、"))
-            ))),
-        };
+        return space_named(w, needle);
     }
-    if let Some(tab) = own_terminal(w).and_then(|term| w.terminal_tab(&term).cloned()) {
+    if let Some(tab) = own_terminal(w)
+        .and_then(|term| w.terminal_tab(&term).cloned())
+        .filter(|tab| tab.space != MANAGER_SPACE)
+    {
         return Ok(tab.space);
     }
     let here = std::env::current_dir().ok();
     if let Some(space) = here.and_then(|cwd| space_at(w, &cwd)) {
         return Ok(space.id.clone());
     }
-    match w.spaces.as_slice() {
-        [only] => Ok(only.id.clone()),
-        spaces => {
-            let names: Vec<&str> = spaces.iter().map(|s| s.name.as_str()).collect();
-            let sep = t!("、");
-            Err(io::Error::other(t!(
-                "不在 Fibo 终端里，用 --space <空间> 说记到哪：{spaces}",
-                spaces = names.join(sep)
-            )))
-        }
+    let mut spaces = w.shown_spaces();
+    match (spaces.next(), spaces.next()) {
+        (Some(only), None) => Ok(only.id.clone()),
+        _ => Err(io::Error::other(t!(
+            "用 --space <空间> 说记到哪：{spaces}",
+            spaces = space_names(w)
+        ))),
     }
 }
 /// `--due`: None when not given, Some(None) for `none`. Checked before anything is sent.
@@ -147,14 +155,14 @@ fn due_flag(a: &Args) -> io::Result<Option<Option<String>>> {
         .map(|v| parse_due(v, time::now()).map_err(io::Error::other))
         .transpose()
 }
-fn deliver_edit(a: &Args, edit: Edit) -> io::Result<Reply> {
+pub(super) fn deliver_edit(a: &Args, edit: Edit) -> io::Result<Reply> {
     let request = Request::Edit {
         request: Some(RequestId::fresh()),
         edit,
     };
     deliver(&a.socket, &request, PATIENCE).into_result()
 }
-fn print_json(value: &serde_json::Value) -> io::Result<()> {
+pub(super) fn print_json(value: &serde_json::Value) -> io::Result<()> {
     println!(
         "{}",
         serde_json::to_string_pretty(value).map_err(io::Error::other)?

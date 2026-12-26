@@ -112,7 +112,7 @@ fn pane(h: &Host, id: &str, dir: &str) {
     .unwrap();
 }
 
-fn fixture() -> Host {
+pub(super) fn fixture() -> Host {
     let h = Host::start();
     h.setup();
     review_in(&h, "/tmp");
@@ -273,7 +273,7 @@ fn a_completed_session_worktree_is_listed_only_after_it_is_idle_merged_and_clean
     );
 }
 
-fn report(h: &Host, word: &str) {
+pub(super) fn report(h: &Host, word: &str) {
     h.call(Request::SendText {
         session: None,
         id: "first".into(),

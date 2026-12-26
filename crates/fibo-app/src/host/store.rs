@@ -39,6 +39,8 @@ pub struct Launch {
     /// folder, and the pane to split. A launch that replaces it replaces them as well, so a
     /// plain terminal asked for last opens no CLI.
     pub agent: Option<Agent>,
+    /// The attached host where this queued Agent was chosen.
+    pub agent_instance: Option<String>,
     pub run: Option<(String, String)>,
     pub beside: Option<(String, fibo_core::layout::Axis)>,
 }
@@ -46,7 +48,8 @@ pub struct Launch {
 /// A resume follows its queued launch even if the shown space or tab changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resume {
-    pub command: String,
+    /// The local command. An attached launch resolves by session id on its host.
+    pub command: Option<String>,
     pub cwd: String,
     pub session: String,
     pub start: AgentStart,
@@ -146,7 +149,7 @@ impl Store {
         matches!(
             self.in_flight,
             Some(Request::Edit {
-                edit: Edit::CloseCompleted { .. },
+                edit: Edit::CloseCompleted { .. } | Edit::CloseTaskPane { .. },
                 ..
             })
         )
@@ -449,6 +452,7 @@ impl Store {
         task: Option<String>,
         start_in: Option<String>,
         direct: bool,
+        agent_instance: Option<String>,
     ) -> impl Future<
         Output = (
             Option<String>,
@@ -484,8 +488,11 @@ impl Store {
             // Keep one private link through preparation, launch and placement.
             // Only direct launches hand it to a writer. A restored pane stays
             // read-only until the user types.
-            let remote = crate::attach::Host::of(&socket).attached();
-            let link = remote.then(|| fibo_core::delivery::LaunchLink::new(&socket));
+            let remote = agent_instance.is_some() || crate::attach::Host::of(&socket).attached();
+            let link = remote.then(|| match agent_instance {
+                Some(instance) => fibo_core::delivery::LaunchLink::pinned(&socket, instance),
+                None => fibo_core::delivery::LaunchLink::new(&socket),
+            });
             let deliver = |request| match &link {
                 Some(link) => feed.launch(request, brief, link),
                 None => feed.deliver(request, brief),
@@ -609,7 +616,7 @@ impl Store {
             if placed.is_err()
                 && let Some(terminal) = terminal
             {
-                stop_unplaced(&socket, terminal);
+                stop_unplaced(prepare, terminal);
             }
             (instance, placed, sync_error, None)
         }
@@ -620,12 +627,12 @@ impl Store {
 /// trying again starts another: it is stopped once the host shows it unplaced. When the
 /// host shows it placed after all (an edit whose reply was lost), or cannot be asked (a
 /// slow attached host), it keeps running. `Stop` is as old as `Launch`, so any host takes it.
-fn stop_unplaced(socket: &Path, terminal: String) {
-    match rpc(socket, &Request::Workspace) {
+fn stop_unplaced(ask: impl Fn(&Request) -> io::Result<Reply>, terminal: String) {
+    match ask(&Request::Workspace) {
         Ok(Reply::Workspace(w)) if w.terminal_tab(&terminal).is_none() => {}
         _ => return,
     }
-    if let Err(e) = rpc(socket, &Request::Stop { id: terminal }) {
+    if let Err(e) = ask(&Request::Stop { id: terminal }) {
         log::warn!("停下没放进画面的终端失败: {e}");
     }
 }

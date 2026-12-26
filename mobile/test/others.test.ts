@@ -6,7 +6,8 @@ import type { Remote } from '../src/remote/client';
 import { readSnapshot } from '../src/remote/snapshot';
 import type { Card, Machine, Other } from '../src/remote/types';
 import { buildHomeRows } from '../src/ui/homeRows';
-import { arrange, asksElsewhere, asksElsewhereLine, pulse, searchCards, shelve } from '../src/ui/inbox';
+import { arrange, asksElsewhere, asksElsewhereLine, pulse, searchCards, searchScope, shelve } from '../src/ui/inbox';
+import { shelveTodos } from '../src/ui/todos';
 import { chatParams, otherCard } from '../src/ui/others';
 import { rowDetail, stateLine, statusWord } from '../src/ui/status';
 
@@ -52,6 +53,13 @@ test('ended ones and ones in another program fold apart, with counts, and count 
   const open = layout(m, { endedOpen: true, externalOpen: true });
   expect(open.map((r) => r.key).slice(3)).toEqual(['g-ended', 'm/session:b', 'm/session:a', 'more-ended', 'g-external', 'm/session:x', 'quiet']);
   expect(open.find((r) => r.kind === 'more-ended')).toMatchObject({ count: 3 });
+});
+
+test('the count left on the computer is visible even without an ended group', () => {
+  const m = machine({ othersMore: 2, others: [asks] });
+  expect(layout(m).find((r) => r.kind === 'more-ended')).toMatchObject({ count: 2 });
+  const filtered = { ...shelve(arrange([m], []), null), filter: 'fibo' };
+  expect(layout(m, { shelf: filtered }).some((r) => r.kind === 'more-ended')).toBe(false);
 });
 
 test('an ended one says how it ended beside its state, not instead of it', () => {
@@ -101,4 +109,41 @@ test('one it cannot place asks for the whole list again', async () => {
   expect(read).toBeNull();
   const next = await readSnapshot(answering({ rev: 3, others_order: ['a'], others_changed: [other('a')], others_more: 2 }), ['cards'], 'Mac', { rev: 2, cards: [], others: [] });
   expect(next?.fields).toMatchObject({ others: [{ session: 'a' }], othersMore: 2 });
+});
+
+test('due_background_is_visible once after a patch and a fresh snapshot', () => {
+  const review = other('work', { kind: 'background', needs_you: true, detail: '' });
+  const before: Other = { ...review, needs_you: false, status: 'deferred', outcome: 'deferred' };
+  const due = { ...review, reminder_due: true };
+  const shelf = (others: Other[]) => shelve(arrange([machine({ others })], []), null);
+  expect(shelf([before]).later).toHaveLength(1);
+  for (const rows of [patchOthers([before], { others_changed: [due] })!, [due]]) {
+    const s = shelf(rows);
+    expect(s.ahead.map(i => i.c.session)).toEqual(['work']);
+    expect([s.review.length, s.later.length, s.waiting]).toEqual([0, 0, 1]);
+  }
+  expect(shelf([review]).review).toHaveLength(1);
+});
+
+test('stale_history_on_phone opens the ended session, not a synthetic terminal', () => {
+  const stale = other('old', { status: 'stale', status_label: '很久没动' });
+  const m = machine({ others: [stale, other('recent')] });
+  const shelf = shelveTodos([m], null);
+  expect(shelf.stale.map(i => i.c.session)).toEqual(['old']);
+  expect(chatParams(m.id, shelf.stale[0].c)).toEqual({ machine: 'm', session: 'old' });
+  expect(shelveTodos([machine({ others: [other('old')] })], null).stale).toEqual([]);
+});
+
+test('search_retains_history_scope when the last live session in a space ends', () => {
+  const m = machine({
+    spaces: { s: 'A', b: 'B', c: 'C' },
+    others: [asks, other('history', { space: 'b' }), other('outside', { kind: 'external', space: 'c' })],
+  });
+  const a = arrange([m], []);
+  const { filter, chips } = searchScope(a, 'B');
+  expect(chips.map(c => [c.name, c.count])).toEqual([[null, 3], ['A', 1], ['B', 1], ['C', 1]]);
+  expect(searchCards(a, 'Task', filter).map(i => i.c.session)).toEqual(['history']);
+  const empty = arrange([machine({ others: [asks] })], []);
+  expect(searchScope(empty, 'B').filter).toBe('B');
+  expect(searchCards(empty, 'Task', searchScope(empty, 'B').filter)).toEqual([]);
 });

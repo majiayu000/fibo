@@ -47,19 +47,25 @@ impl Scheduled {
             }
         )
     }
-    pub(super) fn start_words(&self, with: &TaskStart, now: u64) -> String {
-        let agent = with.agent.name();
-        let when = |at| crate::time::upcoming(at, now);
-        match self.step {
+    /// Both the calendar and the Agent label belong to the executing computer.
+    pub fn start_words(
+        &self,
+        now: u64,
+        host_time: Option<String>,
+        name: impl FnOnce(Agent) -> String,
+    ) -> Option<String> {
+        let agent = self.start_with()?.agent;
+        Some(match self.step {
             Step::Waiting {
                 hold: Some(Hold::Missed),
                 ..
             } => t!(
                 "错过了 {when} 的开工，那时电脑没开着或在睡眠",
-                when = moment_words(self.due)
+                when = host_time.unwrap_or_else(|| moment_words(self.due))
             ),
             Step::Waiting { .. } if self.due > now => {
-                t!("{when} 用 {agent} 开工", when = when(self.due), agent)
+                let when = host_time.unwrap_or_else(|| crate::time::upcoming(self.due, now));
+                t!("{when} 用 {agent} 开工", when, agent = name(agent))
             }
             Step::Waiting { .. } | Step::Acting { .. } => t!("正在开工").into(),
             Step::Done { at } => t!("已自动开工 · {ago}", ago = crate::time::ago(at, now)),
@@ -73,26 +79,55 @@ impl Scheduled {
                 Dropped::Settled => t!("没有自动开工：待办已收尾或先放下了"),
             }
             .into(),
-        }
+        })
     }
 }
 
 impl Workspace {
-    /// When a todo would start by itself, for one that may be ticked: due on a day whose
-    /// moment has not passed, and nobody on it yet.
-    pub fn start_offer(&self, task: &str, now: u64) -> Option<u64> {
-        self.scheduled.as_ref()?;
-        let at = task_due::moment(self.task_due(task)?, START_HOUR)?;
-        (at > now && self.start_refusal(task).is_none()).then_some(at)
+    /// On the host, once per distinct calendar day. Eligibility is checked only for
+    /// the todo being shown or saved, never for every todo in a snapshot.
+    pub fn project_due_start_times(&mut self) {
+        use std::collections::btree_map::Entry;
+        self.due_start_times.clear();
+        for day in self.task_logs.values().filter_map(|log| log.due.as_ref()) {
+            if let Entry::Vacant(slot) = self.due_start_times.entry(day.clone())
+                && let Some(at) = task_due::moment(day, START_HOUR)
+            {
+                slot.insert(at);
+            }
+        }
     }
-    pub(super) fn start_refusal(&self, task: &str) -> Option<Dropped> {
+    /// A window can cross the deadline without a new snapshot. An older host which
+    /// has not supplied its deadline cannot safely be scheduled from another zone.
+    pub fn shown_start_offer(&self, task: &str, now: u64) -> Option<u64> {
+        let at = *self.due_start_times.get(self.task_due(task)?)?;
+        self.start_offer_at(task, now, at)
+    }
+    /// The due date is already on that host's calendar. Never turn it into “today”
+    /// or translate its 9:00 through the window's own time zone.
+    pub fn remote_start_time(&self, task: &str, host: &str) -> Option<String> {
+        let day = self.task_due(task)?;
+        let time = format!("{START_HOUR:02}:00");
+        Some(t!("{day} {time}（{host} 时间）", day, time, host))
+    }
+    /// When a todo would start by itself, for one that may be ticked: due on a day whose
+    /// moment has not passed, and nobody on it yet. The host checks again on save.
+    pub fn start_offer(&self, task: &str, now: u64) -> Option<u64> {
+        let at = task_due::moment(self.task_due(task)?, START_HOUR)?;
+        self.start_offer_at(task, now, at)
+    }
+    fn start_offer_at(&self, task: &str, now: u64, at: u64) -> Option<u64> {
+        self.scheduled.as_ref()?;
+        (at > now && self.start_refusal(task, now).is_none()).then_some(at)
+    }
+    pub(super) fn start_refusal(&self, task: &str, now: u64) -> Option<Dropped> {
         let Some(t) = self.tasks.iter().find(|t| t.id == task) else {
             return Some(Dropped::Settled);
         };
         if self.task_terminal(task).is_some() {
             return Some(Dropped::Begun);
         }
-        match task_state(self, t, crate::time::now()) {
+        match task_state(self, t, now) {
             TaskState::NotStarted | TaskState::Noted | TaskState::Idle => None,
             TaskState::Working | TaskState::Settled | TaskState::Claimed | TaskState::Proven => {
                 Some(Dropped::Begun)

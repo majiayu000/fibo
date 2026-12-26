@@ -1,14 +1,15 @@
 //! 回到刚才 (#515): ⌘J and a notification note where they left from; the shortcut goes
 //! back there, and pressed again returns to where it was pressed.
 use super::super::*;
-use super::{HostedSpot, Spot};
+use super::{HostedSpot, PeekSpot, Spot};
 
 impl Workbench {
     /// Where the user is now, to come back to.
     pub(in crate::workbench) fn spot(&self, cx: &gpui::App) -> Spot {
-        let peek = self.peek.as_ref().and_then(|peek| {
-            let route = peek.remote.as_ref()?.machine.clone();
-            Some((route, peek.terminal.clone()))
+        let peek = self.peek.as_ref().map(|peek| PeekSpot {
+            host: peek.remote.as_ref().map(|r| r.machine.clone()),
+            terminal: peek.terminal.clone(),
+            session: peek.session.clone(),
         });
         Spot {
             host: self.hosts.showing.clone(),
@@ -27,6 +28,7 @@ impl Workbench {
             page: self.nav.page(),
             focused: self.nav.focused.clone(),
             here: self.overview.here.clone(),
+            manager: self.manager_open(),
         }
     }
     /// What is in front, as the key of the sidebar row standing for it: a peek (this
@@ -53,10 +55,12 @@ impl Workbench {
             return self.overview.here.clone();
         }
         let focused = self.nav.focused.as_ref()?;
-        Some(
-            self.current_agent(focused)
-                .map_or_else(|| focused.clone(), |s| s.id.clone()),
-        )
+        Some(self.local_terminal_key(focused))
+    }
+    /// First prompts can appear on an existing session, even when the session is deferred.
+    pub(in crate::workbench) fn local_terminal_key(&self, terminal: &str) -> String {
+        self.current_agent(terminal)
+            .map_or_else(|| terminal.to_owned(), |s| s.id.clone())
     }
     /// What the view is on, as ⌘J counts its place in the queue: what is in front, else
     /// the board's card.
@@ -85,27 +89,87 @@ impl Workbench {
             return;
         }
         let from = self.spot(cx);
-        let Some(to) = self.nav.trail.back(from) else {
+        let Some(mut to) = self.nav.trail.back(from) else {
             return;
         };
         self.cancel_host_pick();
-        self.close_peek(cx);
-        if let Some((host, key)) = &to.peek
-            && let Some((index, row)) = self.remote_row_with_key(host, key)
+        self.reveal_workbench(cx);
+        // Restore what Esc should uncover before giving the peek the keyboard.
+        let peek = to.peek.take();
+        if peek.is_none() || self.spot(cx) != to {
+            self.restore_page(to, window, cx);
+        }
+        if let Some(peek) = peek {
+            self.restore_peek(peek, window, cx);
+        }
+    }
+
+    fn restore_peek(&mut self, peek: PeekSpot, window: &mut Window, cx: &mut Context<Self>) {
+        let host = peek.host.as_deref();
+        if let Some(host) = host
+            && let Some((index, row)) = self.remote_row_with_key(host, &peek.terminal)
+            && row.card.session.as_deref().unwrap_or_default() == peek.session
         {
+            self.nav.pending_focus = false;
+            self.reveal_machine(Some(index), Some(&row.card.space));
             self.open_remote_peek(index, row.card, &row.host_name, window, cx);
             return;
         }
-        if let Some(host) = to
-            .host
-            .filter(|h| self.hosts.views.iter().any(|(v, _)| v == h))
+        // Local and quiet-space peeks may have no card. A reused terminal
+        // must never open a different conversation on the way back.
+        let Some(owner) = self.sidebar_source(host, cx) else {
+            return;
+        };
+        let Some(session) = owner
+            .workspace
+            .agent_sessions
+            .iter()
+            .find(|s| s.id == peek.session)
+        else {
+            return;
+        };
+        let Some(terminal) = owner.row_terminal(session) else {
+            return;
+        };
+        let key = match host.and_then(|h| self.machine_of(h)) {
+            Some(m) => super::super::machines::remote_key(&crate::sync::lock(&m.view), terminal),
+            None => terminal.to_owned(),
+        };
+        if key == peek.terminal {
+            let session = session.clone();
+            self.nav.pending_focus = false;
+            if host.is_none() {
+                // Restore the recorded overlay even if a new click would select the tab.
+                // The page beneath it (possibly a remote alias) stays in place for Esc.
+                self.open_peek(&session, peek.terminal, window, cx);
+            } else {
+                self.click_row(host, &session, None, window, cx);
+            }
+        }
+    }
+
+    fn restore_page(&mut self, to: Spot, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(host) = to.host
+            && let Some(view) = self.machine_view_by_host(&host)
+            && let Some(route) = self.machine_index(&host)
         {
+            let workspace = &view.read(cx).workspace;
+            let space = match &to.hosted {
+                Some(HostedSpot::Terminal(id)) => {
+                    workspace.terminal_tab(id).map(|tab| tab.space.as_str())
+                }
+                Some(HostedSpot::History(id)) => workspace
+                    .agent_sessions
+                    .iter()
+                    .find(|s| s.id == *id)
+                    .and_then(|s| workspace.session_space(s)),
+                None => None,
+            };
+            self.reveal_machine(Some(route), space);
             let go = match to.hosted {
                 Some(HostedSpot::Terminal(id)) => Some(id),
                 Some(HostedSpot::History(id)) => {
-                    if let Some(route) = self.machine_index(&host)
-                        && self.open_remote_board_session(route, &id, window, cx)
-                    {
+                    if self.open_remote_board_session(route, &id, window, cx) {
                         return;
                     }
                     None
@@ -116,6 +180,7 @@ impl Workbench {
             return;
         }
         let (space, tab, overview, detail) = to.page;
+        self.reveal_machine(None, Some(&space));
         if overview {
             self.leave_host(cx);
             self.nav.space = space;
@@ -123,7 +188,7 @@ impl Workbench {
             if let Some(tab) = tab.filter(|t| self.workspace.tabs.iter().any(|w| w.id == *t)) {
                 self.nav.tab = Some(tab);
             }
-            self.show_overview(cx);
+            self.show_board_or_manager(to.manager, cx);
             self.overview.here = to.here;
         } else if let Some(terminal) = to
             .focused

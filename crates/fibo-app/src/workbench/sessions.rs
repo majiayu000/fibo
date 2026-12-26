@@ -1,8 +1,48 @@
 //! Session grouping, the 「你在这里」 card, the "needs you" queue and navigation into a session.
+use super::board::Column;
+use super::board_drawer::SessionTarget;
 use super::*;
+use std::rc::Rc;
 
 mod here_card;
+#[cfg(all(test, feature = "visual-test"))]
+mod menu_tests;
 mod tip;
+
+/// Keep the exact decision shown when the menu opened, including the remote attachment.
+pub(super) enum CardMenu {
+    Local(ShownSession),
+    Remote(SessionTarget, Column),
+}
+
+enum CardAction {
+    Save,
+    Defer,
+    Settle(Outcome),
+}
+
+impl CardMenu {
+    fn entries(&self) -> Vec<(&'static str, &'static str, CardAction)> {
+        let seen = match self {
+            Self::Local(s) => &s.seen,
+            Self::Remote(s, _) => &s.seen,
+        };
+        let mut entries = vec![
+            ("card-save", t!("存为待办"), CardAction::Save),
+            ("card-defer", t!("稍后再看"), CardAction::Defer),
+        ];
+        for (key, label, outcome) in [
+            ("card-complete", t!("标记完成"), Outcome::Completed),
+            ("card-abandon", t!("放弃"), Outcome::Abandoned),
+            ("card-reopen", t!("撤销结局"), Outcome::Open),
+        ] {
+            if outcome != seen.outcome {
+                entries.push((key, label, CardAction::Settle(outcome)));
+            }
+        }
+        entries
+    }
+}
 
 /// Which finished turns the user has not looked at yet.
 pub(super) struct Attention {
@@ -32,6 +72,10 @@ impl Workbench {
         let Some(tab) = self.workspace.terminal_tab(terminal_id) else {
             return false;
         };
+        if tab.space == MANAGER_SPACE && !self.hosts.embedded {
+            self.show_manager(cx);
+            return true;
+        }
         self.nav.focused = Some(terminal_id.to_owned());
         self.nav.pending_focus = true;
         self.nav.zoomed = super::pane_sync::zoom_kept(self.nav.zoomed.take(), terminal_id);
@@ -128,14 +172,16 @@ impl Workbench {
     pub(super) fn session_line(&self, s: &AgentSession) -> String {
         session_line_in(&self.workspace, s)
     }
-    pub(super) fn save_session_task(&mut self, session: &AgentSession, cx: &mut Context<Self>) {
+    pub(super) fn save_session_task(
+        &mut self,
+        session: &AgentSession,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
         let Some(c) = self.workspace.content.get(&session.id) else {
-            return;
+            return Ok(());
         };
         if c.asks.is_empty() {
-            self.error = Some(t!("尾段没有用户原话，不能凭空建立待办").into());
-            cx.notify();
-            return;
+            return Err(t!("尾段没有用户原话，不能凭空建立待办"));
         }
         let task = Task {
             id: id(),
@@ -157,6 +203,7 @@ impl Workbench {
             },
             cx,
         );
+        Ok(())
     }
     /// A Fibo terminal ran it and is closed now; it resumes in a new pane.
     pub(super) fn session_closed(&self, s: &AgentSession) -> bool {
@@ -200,26 +247,48 @@ impl Workbench {
             cx.notify();
         }
     }
-    pub(super) fn toggle_card_menu(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn card_menu_for(
+        &self,
+        id: &str,
+        remote: Option<&SessionTarget>,
+    ) -> Option<&Rc<CardMenu>> {
+        self.overview
+            .card_menu
+            .as_ref()
+            .filter(|opened| match (opened.as_ref(), remote) {
+                (CardMenu::Local(s), None) => s.id == id,
+                (CardMenu::Remote(s, _), Some(target)) => s.same_remote_card(target),
+                _ => false,
+            })
+    }
+
+    pub(super) fn toggle_card_menu(
+        &mut self,
+        id: &str,
+        remote: Option<(&SessionTarget, Column)>,
+        cx: &mut Context<Self>,
+    ) {
         self.overview.here = None;
-        self.overview.card_menu = if self.overview.card_menu.as_ref().is_some_and(|s| s.id == id) {
+        self.overview.card_menu = if self.card_menu_for(id, remote.map(|(s, _)| s)).is_some() {
             None
+        } else if let Some((target, column)) = remote {
+            target
+                .menu_owner(self, cx)
+                .map(|_| Rc::new(CardMenu::Remote(target.clone(), column)))
         } else {
-            self.shown_session(id)
+            self.shown_session(id).map(|s| Rc::new(CardMenu::Local(s)))
         };
         cx.notify();
     }
 
     pub(super) fn session_actions(
         &self,
-        session: &AgentSession,
-        shown: &ShownSession,
+        id: &str,
+        opened: &Rc<CardMenu>,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let save = session.clone();
-        let defer = session.id.clone();
-        let mut menu = div()
-            .id(gpui::SharedString::from(format!("actions-{}", session.id)))
+        div()
+            .id(gpui::SharedString::from(format!("actions-{id}")))
             .w(px(T::MENU_WIDTH))
             .p(px(T::S6))
             .bg(T::color(T::raised()))
@@ -231,52 +300,104 @@ impl Workbench {
             .flex_col()
             .gap(px(T::S4))
             .on_click(|_, _, cx| cx.stop_propagation())
-            .child(button("card-save", t!("存为待办")).on_click(cx.listener(
-                move |this, _, _, cx| {
+            .children(opened.entries().into_iter().map(|(key, label, action)| {
+                let opened = opened.clone();
+                button(key, label).on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.overview.card_menu = None;
-                    this.save_session_task(&save, cx);
-                },
-            )))
-            .child(button("card-defer", t!("稍后再看")).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.overview.card_menu = None;
-                    this.overview.here = Some(defer.clone());
-                    this.show_form(FormKind::Defer, window, cx);
-                },
-            )));
-        for (key, label, outcome) in [
-            ("complete", t!("标记完成"), Outcome::Completed),
-            ("abandon", t!("放弃"), Outcome::Abandoned),
-            ("reopen", t!("撤销结局"), Outcome::Open),
-        ]
-        .into_iter()
-        .filter(|(_, _, o)| *o != shown.seen.outcome)
+                    this.run_card_action(&opened, &action, window, cx);
+                }))
+            }))
+    }
+
+    fn run_card_action(
+        &mut self,
+        opened: &Rc<CardMenu>,
+        action: &CardAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .overview
+            .card_menu
+            .take_if(|m| Rc::ptr_eq(m, opened))
+            .is_none()
         {
-            let settled = shown.clone();
-            menu = menu.child(
-                button(gpui::SharedString::from(format!("card-{key}")), label).on_click(
-                    cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.overview.card_menu = None;
-                        // 标记完成 on a session with its terminal open goes to that pane
-                        // and plays the animation there, as the pane's own button does.
-                        let focus = settled.terminal.as_ref().filter(|t| {
-                            outcome == Outcome::Completed
-                                && this.workspace.terminal_tab(t).is_some()
-                                && this.layout.panes.contains_key(*t)
-                        });
-                        if this.settle_session(&settled, outcome.clone(), focus.is_some(), cx)
-                            && let Some(t) = focus
-                        {
-                            this.focus_terminal(t, window, cx);
-                        }
-                    }),
-                ),
-            );
+            return;
         }
-        menu
+        cx.notify();
+        let changed = || t!("卡片已变化，请看过当前内容再操作").to_owned();
+        let (id, remote) = match opened.as_ref() {
+            CardMenu::Local(shown) => {
+                if let CardAction::Settle(outcome) = action {
+                    // A local completion can play on its open pane.
+                    let focus = shown.terminal.as_ref().filter(|t| {
+                        *outcome == Outcome::Completed
+                            && self.workspace.terminal_tab(t).is_some()
+                            && self.layout.panes.contains_key(*t)
+                    });
+                    if self.settle_session(shown, outcome.clone(), focus.is_some(), cx)
+                        && let Some(t) = focus
+                    {
+                        self.focus_terminal(t, window, cx);
+                    }
+                    return;
+                }
+                (&shown.id, None)
+            }
+            CardMenu::Remote(target, column) => {
+                let Some((host, view)) = target.menu_owner(self, cx) else {
+                    self.error = Some(changed());
+                    return;
+                };
+                if let CardAction::Settle(outcome) = action {
+                    // Like a drop, the window owns the receipt and undo. Never focus
+                    // or close a pane on a workbench behind the global board.
+                    if !self.submit_drop(
+                        target,
+                        *column,
+                        outcome.clone(),
+                        outcome_label(outcome),
+                        cx,
+                    ) {
+                        self.error = Some(changed());
+                    }
+                    return;
+                }
+                let owner = view.read(cx);
+                if !target.current(&owner.workspace, owner.store.instance(), *column) {
+                    self.error = Some(changed());
+                    return;
+                }
+                (&target.id, Some((host, view)))
+            }
+        };
+        let mut apply = |owner: &mut Self, cx: &mut Context<Self>| {
+            if matches!(action, CardAction::Defer) {
+                owner.overview.here = Some(id.clone());
+                owner.show_form(FormKind::Defer, window, cx);
+            } else if let Some(session) = owner
+                .workspace
+                .agent_sessions
+                .iter()
+                .find(|s| s.id == *id)
+                .cloned()
+            {
+                return owner.save_session_task(&session, cx);
+            }
+            Ok(())
+        };
+        let result = if let Some((host, view)) = remote {
+            let result = view.update(cx, apply);
+            if matches!(action, CardAction::Defer) {
+                self.show_sidebar_owner(Some(&host), window, cx);
+            }
+            result
+        } else {
+            apply(self, cx)
+        };
+        if let Err(reason) = result {
+            self.error = Some(reason.into());
+        }
     }
 }
 /// The card's receipts by kind: commands that exited 0, file changes, and failures.
@@ -357,10 +478,12 @@ pub(super) fn running_line_in(w: &Workspace, s: &AgentSession) -> Option<String>
     let doing = w.content.get(&s.id)?.doing_recorded()?;
     Some(t!("正在{d}", d = doing))
 }
-/// Why the window's lists, counts and board leave a session out: it is automation, or its
-/// space is put aside (先不管).
+/// Why the window's lists, counts and board leave a session out: it is automation or 总管,
+/// which has its own way in, or its space is put aside (先不管).
 pub(super) fn session_hidden_in<'a>(w: &'a Workspace, s: &AgentSession) -> Option<&'a str> {
-    automation_hidden_in(w, s).or_else(|| w.session_quiet(s).then_some(t!("先不管")))
+    automation_hidden_in(w, s)
+        .or_else(|| w.is_manager(s).then_some(t!("总管")))
+        .or_else(|| w.session_quiet(s).then_some(t!("先不管")))
 }
 /// Hidden as automation, whichever space it is in: the only hiding search looks past.
 pub(super) fn automation_hidden_in<'a>(w: &'a Workspace, s: &AgentSession) -> Option<&'a str> {

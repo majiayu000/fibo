@@ -82,6 +82,7 @@ impl Workbench {
             .enumerate()
         {
             let target = space.id.clone();
+            let seen = space.cwd.clone();
             let cwd = dir.clone();
             rows.push(
                 button(format!("empty-tab-dir-{n}"), home_relative(&self.host, dir))
@@ -91,7 +92,7 @@ impl Workbench {
                     .text_size(px(T::SMALL))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.layout.choosing_dir = None;
-                        this.set_space_dir(&target, cwd.clone(), cx);
+                        this.set_space_dir(&target, seen.clone(), cwd.clone(), cx);
                     }))
                     .into_any_element(),
             );

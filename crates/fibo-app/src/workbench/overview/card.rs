@@ -90,7 +90,7 @@ impl Workbench {
             } else {
                 t!("托管")
             },
-            session.runtime.executable(),
+            self.host.agent_executable(session.runtime),
             (self.workspace.session_space(&session))
                 .and_then(|id| self.workspace.spaces.iter().find(|s| s.id == id))
                 .map_or(t!("外部"), |s| s.name.as_str()),
@@ -176,7 +176,7 @@ impl Workbench {
                         .text_color(T::color(T::muted()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.toggle_card_menu(&menu_id, cx);
+                            this.toggle_card_menu(&menu_id, None, cx);
                         })),
                     ),
             )
@@ -239,24 +239,18 @@ impl Workbench {
                         )),
                     ),
             )
-            .when_some(
-                self.overview
-                    .card_menu
-                    .as_ref()
-                    .filter(|s| s.id == session.id),
-                |d, shown| {
-                    d.child(
-                        gpui::deferred(
-                            self.session_actions(&session, shown, cx)
-                                .absolute()
-                                .top(px(T::ROW + T::S12))
-                                .right(px(T::S12))
-                                .occlude(),
-                        )
-                        .priority(1),
+            .when_some(self.card_menu_for(&session.id, None), |d, shown| {
+                d.child(
+                    gpui::deferred(
+                        self.session_actions(&session.id, shown, cx)
+                            .absolute()
+                            .top(px(T::ROW + T::S12))
+                            .right(px(T::S12))
+                            .occlude(),
                     )
-                },
-            )
+                    .priority(1),
+                )
+            })
             .when(self.overview.here.as_ref() == Some(&session.id), |d| {
                 d.child(self.here_card(&session, false, cx))
             })

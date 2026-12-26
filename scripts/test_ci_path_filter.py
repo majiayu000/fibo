@@ -47,6 +47,8 @@ class PathSelection(unittest.TestCase):
             (["crates/fibo-core/src/lib.rs"], True, True),
             (["crates/fibo-app/src/main.rs"], False, True),
             (["mobile/src/remote/link.ts", "mobile/bun.lock"], True, False),
+            (["mobile/src/ui/inbox.ts"], True, False),
+            (["mobile/test/consistency.ts"], True, False),
             (["mobile/src/screens/Home.tsx"], False, False),
             # Another platform's implementation is not compiled there; `**/` also matches no folder.
             (["crates/fibo-platform/src/fs/windows.rs"], False, True),

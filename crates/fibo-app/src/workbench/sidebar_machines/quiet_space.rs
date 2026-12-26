@@ -2,7 +2,7 @@
 //! or stopped, and none of it asks for you: it counts nowhere, ⌘J skips it, and it leaves
 //! the chips, the lists and the board for a gray line. The host keeps the state
 //! (`Workspace::quiet_spaces`) and core decides what it means; this is how it looks. Looking
-//! at or typing in its sessions never ends it: only 接着管 does.
+//! at a session leaves it quiet. Typing there brings it back.
 use super::quiet::{LineFacts, LineKind, quiet_ring, quiet_words};
 use super::*;
 use crate::workbench::palette::Hit;
@@ -59,12 +59,12 @@ impl Workbench {
         if !w.space_quiet(&space) {
             return space;
         }
-        (w.spaces.iter())
+        (w.shown_spaces())
             .find(|s| !w.space_quiet(&s.id))
             .map_or(space, |s| s.id.clone())
     }
     fn quiet_spaces(&self) -> Vec<&Space> {
-        (self.workspace.spaces.iter())
+        (self.workspace.shown_spaces())
             .filter(|s| self.workspace.space_quiet(&s.id))
             .collect()
     }
@@ -122,7 +122,7 @@ impl Workbench {
             if self.overview.local_space() == Some(id) {
                 self.overview.filter_space = None;
             }
-            let next = (w.spaces.iter())
+            let next = (w.shown_spaces())
                 .find(|s| s.id != id && !w.space_quiet(&s.id))
                 .map(|s| s.id.clone());
             if let Some(next) = next.filter(|_| self.nav.space == id) {
@@ -150,11 +150,27 @@ impl Workbench {
         self.workspace.quiet_spaces.remove(id);
         self.facts.forget();
     }
+    pub(in crate::workbench) fn typed_in_pane(
+        &mut self,
+        pane: &Entity<Pane>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.hosts.embedded || !self.workspace.quiet_spaces.is_empty() {
+            let terminal = pane.read(cx).terminal_id().to_owned();
+            self.work_began_on_terminal(&terminal, cx);
+        }
+    }
     pub(in crate::workbench) fn work_began_on_terminal(
         &mut self,
         terminal: &str,
         cx: &mut Context<Self>,
     ) {
+        if self.hosts.embedded {
+            cx.emit(crate::workbench::hosts::HostEvent::WorkBegan);
+        }
+        if self.workspace.quiet_spaces.is_empty() {
+            return;
+        }
         let Some(space) = self.workspace.terminal_home(terminal).map(str::to_owned) else {
             return;
         };
@@ -241,7 +257,7 @@ impl Workbench {
                 })),
                 also_seats: Vec::new(),
                 kind: LineKind::Space {
-                    dots: vec![space.id.clone()],
+                    dots: vec![owner.space_dot(&space.id, F::CHIP_DOT)],
                     first,
                 },
             },
@@ -372,7 +388,11 @@ impl Workbench {
                     .map(|s| seat_key(&SpaceFilter::new(host, &s.id).key()))
                     .collect(),
                 kind: LineKind::Space {
-                    dots: spaces.iter().take(3).map(|s| s.id.clone()).collect(),
+                    dots: spaces
+                        .iter()
+                        .take(3)
+                        .map(|s| owner.space_dot(&s.id, F::CHIP_DOT))
+                        .collect(),
                     first: true,
                 },
             },
@@ -483,7 +503,7 @@ impl Workbench {
     /// ⌘P: 先不管 or 接着管, found by those words or the space's name.
     pub(in crate::workbench) fn space_hits(&self, query: &str) -> Vec<Hit> {
         let query = query.to_lowercase();
-        (self.workspace.spaces.iter())
+        (self.workspace.shown_spaces())
             .filter(|s| {
                 t!("先不管 接着管 恢复 空间 {name}", name = s.name)
                     .to_lowercase()

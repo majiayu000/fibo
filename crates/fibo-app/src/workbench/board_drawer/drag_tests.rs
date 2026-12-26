@@ -36,6 +36,7 @@ pub(super) fn card() -> (Workspace, SessionTarget) {
         content: [(
             "session".into(),
             Arc::new(Content {
+                interactive: true,
                 turn: Turn::Completed,
                 turn_key: "first".into(),
                 updated: now,

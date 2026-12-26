@@ -184,7 +184,7 @@ impl Workbench {
                                     .child(
                                         label(t!(
                                             "{executable} · {len} 条验收标准",
-                                            executable = task.agent.executable(),
+                                            executable = self.host.agent_executable(task.agent),
                                             len = task.acceptance.len()
                                         ))
                                         .text_color(T::color(T::muted())),

@@ -296,23 +296,22 @@ pub(super) fn start(
                 handle.update(cx, |v, _, cx| v.visual_narrow_to_space(space, cx)).unwrap();
             };
             narrow(cx);
-            if !peek_on {
-                // A local chip replaces an embedded remote workbench. From the
-                // local terminal in s, the next jump goes OUT, not back. The two
-                // machines deliberately have the same space id.
-                assert_eq!(destination(cx), (false, None, None, None));
-                assert_eq!(filters(cx), (Some(space.to_owned()), None));
-                if space == "s" {
-                    press(cx);
-                    wait(1000).await;
-                    assert_eq!(destination(cx), far);
-                    assert_eq!(filters(cx), (None, None));
-                    narrow(cx);
-                }
-                // Re-establish the remote starting point for the return journey.
-                handle.update(cx, |v, w, a| v.visual_click_remote_row(0, "far", w, a)).unwrap();
-                wait(500).await;
+            // This chip opens the local space. It dismisses both an embedded
+            // remote workbench and a remote peek. A board filter alone does neither.
+            assert_eq!(destination(cx), (peek_on, None, None, None));
+            assert_eq!(filters(cx), (Some(space.to_owned()), None));
+            if space == "s" {
+                // The two hosts deliberately have the same space id.
+                press(cx);
+                wait(1000).await;
+                assert_eq!(destination(cx), far);
+                assert_eq!(filters(cx), (None, None));
+                narrow(cx);
+                assert_eq!(destination(cx), (peek_on, None, None, None));
             }
+            // Re-establish the remote starting point for the return journey.
+            handle.update(cx, |v, w, a| v.visual_click_remote_row(0, "far", w, a)).unwrap();
+            wait(500).await;
             assert_eq!(destination(cx), far);
             assert_eq!(filters(cx), (Some(space.to_owned()), None));
             press(cx);

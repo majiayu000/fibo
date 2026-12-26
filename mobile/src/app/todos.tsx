@@ -4,17 +4,19 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { tr } from '@/i18n';
-import { type Card, type HubState, type Machine, getMachine, supports } from '@/remote/hub';
+import { type HubState, type Machine, getMachine, supports } from '@/remote/hub';
+import type { Card, Other } from '@/remote/types';
 import { useHubSelector } from '@/remote/selectors';
 import { cardTitle } from '@/ui/format';
 import { foldLabel, tapSpace } from '@/ui/inbox';
 import { SpaceDot } from '@/ui/icons';
 import { Group, Nav, Notice, Round } from '@/ui/kit';
+import { chatParams } from '@/ui/others';
 import { agentName } from '@/ui/status';
 import { TabBar } from '@/ui/tabs';
 import { type Theme, ago, useTheme } from '@/ui/theme';
 import { DueWord, StateWord } from '@/ui/todoWord';
-import { type TodoItem, lastNote, shelveTodos, todoKey, touched, waitingTerminal } from '@/ui/todos';
+import { type TodoItem, isStale, lastNote, shelveTodos, todoKey, touched, waitingTarget } from '@/ui/todos';
 
 function Row({ item, t, named }: { item: TodoItem; t: Theme; named: boolean }) {
   const { m, todo } = item;
@@ -56,9 +58,8 @@ function Row({ item, t, named }: { item: TodoItem; t: Theme; named: boolean }) {
             hitSlop={12}
             onPress={() => {
               // As it is now: the list does not redraw for each conversation's change.
-              const terminal = waitingTerminal(getMachine(m.id), todo);
-              if (terminal) router.push({ pathname: '/chat', params: { machine: m.id, terminal } });
-              else if (todo.waiting && !todo.terminal && todo.session) router.push({ pathname: '/chat', params: { machine: m.id, session: todo.session } });
+              const target = waitingTarget(getMachine(m.id), todo.id);
+              if (target) router.push({ pathname: '/chat', params: { machine: m.id, ...target } });
               else show();
             }}
             style={{ marginLeft: 'auto' }}
@@ -73,13 +74,13 @@ function Row({ item, t, named }: { item: TodoItem; t: Theme; named: boolean }) {
 
 const selectMachines = (state: HubState) => state.machines;
 
-function sameStaleCards(a: Card[], b: Card[]): boolean {
+function sameStaleCards(a: (Card | Other)[] = [], b: (Card | Other)[] = []): boolean {
   if (a === b) return true;
   let ai = 0;
   let bi = 0;
   while (true) {
-    while (ai < a.length && !(a[ai].column === 'stale' && !!a[ai].agent)) ai++;
-    while (bi < b.length && !(b[bi].column === 'stale' && !!b[bi].agent)) bi++;
+    while (ai < a.length && !isStale(a[ai])) ai++;
+    while (bi < b.length && !isStale(b[bi])) bi++;
     if (ai >= a.length && bi >= b.length) return true;
     if (ai >= a.length || bi >= b.length) return false;
     if (a[ai] !== b[bi]) return false;
@@ -103,7 +104,8 @@ function sameTodoMachines(a: Machine[], b: Machine[]): boolean {
       x.spaces !== y.spaces ||
       x.todos !== y.todos ||
       supports(x, 'todoadd') !== supports(y, 'todoadd') ||
-      !sameStaleCards(x.cards, y.cards)
+      !sameStaleCards(x.cards, y.cards) ||
+      !sameStaleCards(x.others, y.others)
     ) {
       return false;
     }
@@ -169,7 +171,7 @@ export default function Todos() {
             <Pressable
               key={`${m.id}/${c.id}`}
               accessibilityRole="button"
-              onPress={() => router.push({ pathname: '/chat', params: { machine: m.id, terminal: c.id } })}
+              onPress={() => router.push({ pathname: '/chat', params: chatParams(m.id, c) })}
               style={({ pressed }) => [s.row, { borderColor: t.sep }, pressed && { backgroundColor: t.well }]}
             >
               <Text numberOfLines={1} style={{ fontSize: 16, color: t.text }}>

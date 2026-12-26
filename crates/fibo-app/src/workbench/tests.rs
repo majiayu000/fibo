@@ -213,6 +213,7 @@ fn an_empty_agent_reads_as_fresh_not_done() {
     w.content.insert(
         "live".into(),
         std::sync::Arc::new(Content {
+            interactive: true,
             asks: vec![Quote::default()],
             ..Default::default()
         }),

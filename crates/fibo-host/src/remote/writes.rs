@@ -212,13 +212,13 @@ pub(super) fn open(
         .or_else(|| task.and_then(|t| w.spaces.iter().find(|s| s.id == t.space)))
         .or_else(|| {
             asked.and_then(|cwd| {
-                (w.spaces.iter())
+                w.shown_spaces()
                     .filter(|s| !s.cwd.is_empty() && Path::new(cwd).starts_with(&s.cwd))
                     .max_by_key(|s| s.cwd.len())
             })
         })
-        .or_else(|| (w.spaces.iter()).find(|s| !w.space_quiet(&s.id)))
-        .or_else(|| w.spaces.first())
+        .or_else(|| w.shown_spaces().find(|s| !w.space_quiet(&s.id)))
+        .or_else(|| w.shown_spaces().next())
         .cloned();
     // A computer with no space yet (a fresh install, never opened in the window): the folder
     // becomes its first, rather than nothing opening at all. A resend finds it by its folder.

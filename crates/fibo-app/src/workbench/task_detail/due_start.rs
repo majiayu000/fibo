@@ -3,7 +3,7 @@
 //! A start missed while the machine was off is a question here and on the board's card.
 use super::super::forms::{plain, solid};
 use super::super::hooks::tick_box;
-use super::super::settings::tilde;
+use super::super::remote_folder::FolderTarget;
 use super::*;
 use fibo_core::model::{TaskStart, due_label};
 
@@ -20,11 +20,18 @@ impl Workbench {
         let at = now();
         let entry = self.workspace.scheduled_for(&task.id);
         let waiting = entry.is_some_and(|e| e.waiting());
-        let offer = self.workspace.start_offer(&task.id, at);
+        let offer = self.workspace.shown_start_offer(&task.id, at);
         if entry.is_none() && offer.is_none() {
             return None;
         }
-        let due = (self.workspace.task_due(&task.id)).map_or(String::new(), |d| due_label(d, at));
+        let due = match (self.host.attached(), waiting) {
+            (false, _) => self.workspace.task_due(&task.id).map(|d| due_label(d, at)),
+            (true, false) => self
+                .workspace
+                .remote_start_time(&task.id, &self.host.name()),
+            // The scheduled line already gives the date, time and host.
+            (true, true) => None,
+        };
         let body = div()
             .px(px(T::S16))
             .py(px(T::S12))
@@ -43,33 +50,38 @@ impl Workbench {
                 )
             })
             .children(self.due_start_line(&task.id, cx))
-            .children(start.map(|s| muted(t!("在 {cwd}", cwd = tilde(&s.cwd)))))
+            .children(start.map(|s| muted(t!("在 {cwd}", cwd = home_relative(&self.host, &s.cwd)))))
         } else {
             body.children(self.due_start_line(&task.id, cx))
                 .when_some(offer, |d, _| d.children(self.due_choice(task, cx)))
         };
         Some(
             panel()
-                .child(panel_head(t!("到期自动开工"), due))
+                .child(panel_head(t!("到期自动开工"), due.unwrap_or_default()))
                 .child(body),
         )
     }
     /// Agent, folder, and the box that needs both.
     fn due_choice(&self, task: &Task, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
         let pick = Some(&self.tasks.due_start).filter(|p| p.task == task.id);
-        let agent = pick.and_then(|p| p.agent);
+        let agent = pick
+            .and_then(|p| p.agent)
+            .filter(|a| self.host.has_agent(*a));
         let cwd = pick.and_then(|p| p.cwd.clone()).or_else(|| {
             (self.workspace.spaces.iter())
                 .find(|s| s.id == task.space && !s.cwd.is_empty())
                 .map(|s| s.cwd.clone())
         });
         let mut agents = div().flex().flex_wrap().items_center().gap(px(T::S4));
-        for a in Agent::all() {
+        for a in self.host.agents() {
             let id = task.id.clone();
             agents = agents.child(
                 button(
-                    gpui::SharedString::from(format!("due-agent-{}", a.executable())),
-                    a.name(),
+                    gpui::SharedString::from(format!(
+                        "due-agent-{}",
+                        self.host.agent_executable(a)
+                    )),
+                    self.host.agent_name(a),
                 )
                 .h(px(T::ICON_HEIGHT))
                 .px(px(T::S6))
@@ -91,15 +103,14 @@ impl Workbench {
                 .items_center()
                 .gap(px(T::S8))
                 .child(muted(match &cwd {
-                    Some(cwd) => t!("在 {cwd}", cwd = tilde(cwd)),
+                    Some(cwd) => t!("在 {cwd}", cwd = home_relative(&self.host, cwd)),
                     None => t!("还没选目录").into(),
                 }))
-                // The Finder shows this machine's folders, not the attached one's.
-                .when(!self.host.attached(), |d| {
-                    d.child(link("due-folder", t!("换目录…")).on_click(cx.listener(
-                        move |this, _, window, cx| this.pick_due_folder(&id, window, cx),
-                    )))
-                })
+                .child(link("due-folder", t!("换目录…")).on_click(cx.listener(
+                    move |this, event: &gpui::ClickEvent, window, cx| {
+                        this.pick_due_folder(&id, event.position(), window, cx)
+                    },
+                )))
         };
         let ready = agent.zip(cwd).map(|(agent, cwd)| TaskStart { agent, cwd });
         let able = ready.is_some();
@@ -130,12 +141,19 @@ impl Workbench {
         cx: &Context<Self>,
     ) -> Option<gpui::Div> {
         let entry = self.workspace.scheduled_for(task)?;
+        let host_time = if self.host.attached() && entry.waiting() {
+            self.workspace.remote_start_time(task, &self.host.name())
+        } else {
+            None
+        };
         let line = div()
             .min_w_0()
             .flex()
             .flex_col()
             .gap(px(T::S6))
-            .child(muted(entry.words(now())));
+            .child(muted(
+                entry.start_words(now(), host_time, |a| self.host.agent_name(a))?,
+            ));
         if !entry.missed() {
             return Some(line);
         }
@@ -181,8 +199,24 @@ impl Workbench {
         }
         &mut self.tasks.due_start
     }
-    fn pick_due_folder(&mut self, task: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workbench) fn set_due_folder(&mut self, task: &str, cwd: String) {
+        // The user may have left the detail while the picker was open.
+        if self.nav.task_detail.as_deref() == Some(task) {
+            self.due_pick(task).cwd = Some(cwd);
+        }
+    }
+    fn pick_due_folder(
+        &mut self,
+        task: &str,
+        at: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let task = task.to_owned();
+        if self.host.attached() {
+            self.begin_folder_field(FolderTarget::DueTask(task), Some(at), window, cx);
+            return;
+        }
         let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
             directories: true,
@@ -197,7 +231,7 @@ impl Workbench {
                 return;
             };
             let _ = this.update_in(cx, |this, _, cx| {
-                this.due_pick(&task).cwd = Some(dir.to_string_lossy().into_owned());
+                this.set_due_folder(&task, dir.to_string_lossy().into_owned());
                 cx.notify();
             });
         })
@@ -220,6 +254,7 @@ impl Workbench {
             due: Some(due),
         })
         .unwrap();
+        w.project_due_start_times();
         self.due_pick(&task).agent = Some(agent);
         if scene != "TodoDue" {
             w.edit(Edit::StartTaskWhenDue {
@@ -239,5 +274,89 @@ impl Workbench {
             };
         }
         self.workspace = w;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(feature = "visual-test")]
+    #[gpui::test]
+    fn the_attached_due_panel_follows_the_hosts_deadline(cx: &mut gpui::TestAppContext) {
+        use super::*;
+        use crate::attach::{Host, as_far};
+        use crate::workbench::tests::{bench, fixture};
+
+        let cx = cx.add_empty_window();
+        let mut workspace = fixture();
+        workspace.scheduled = Some(Default::default());
+        let task = fibo_core::sample::every_state().tasks.remove(0);
+        workspace.tasks.push(task.clone());
+        let today = fibo_platform::clock::local(now());
+        let day = format!("{:04}-{:02}-{:02}", today.year, today.month, today.day);
+        workspace.task_logs.entry(task.id.clone()).or_default().due = Some(day.clone());
+        let view = bench(cx, "far", workspace);
+        view.update(cx, |w, cx| {
+            let socket = w.store.socket().join("workbench.sock");
+            w.host = as_far(&socket, || Host::of(&socket));
+            assert!(w.due_panel(&task, cx).is_none(), "no host time yet");
+            w.workspace
+                .due_start_times
+                .insert(day.clone(), now() + 3600);
+            assert!(w.due_panel(&task, cx).is_some());
+            w.workspace.due_start_times.insert(day, now() - 3600);
+            assert!(w.due_panel(&task, cx).is_none());
+        });
+    }
+
+    #[cfg(feature = "visual-test")]
+    #[gpui::test]
+    fn a_remote_due_folder_only_changes_the_open_todo(cx: &mut gpui::TestAppContext) {
+        use super::*;
+        use crate::attach::{Host, as_far};
+        use crate::workbench::tests::{bench, fixture};
+
+        let cx = cx.add_empty_window();
+        for embedded in [false, true] {
+            let mut workspace = fixture();
+            workspace.spaces[0].cwd.clear();
+            for id in ["first", "second"] {
+                workspace.tasks.push(Task {
+                    id: id.into(),
+                    space: "space".into(),
+                    title: id.into(),
+                    description: String::new(),
+                    acceptance: vec![],
+                    agent: Agent::Codex,
+                });
+            }
+            let view = bench(cx, "far", workspace);
+            view.update_in(cx, |w, window, cx| {
+                let socket = w.store.socket().join("workbench.sock");
+                w.host = as_far(&socket, || Host::of(&socket));
+                w.hosts.embedded = embedded;
+                w.store.begin_busy(None);
+                w.nav.task_detail = Some("first".into());
+                w.due_pick("first").agent = Some(Agent::Codex);
+                let at = gpui::Point::default();
+                w.pick_due_folder("first", at, window, cx);
+                assert!(w.folder_popup(cx).is_some());
+                w.folder_chosen("/there/project", cx);
+                assert_eq!(w.tasks.due_start.agent, Some(Agent::Codex));
+                assert_eq!(w.tasks.due_start.cwd.as_deref(), Some("/there/project"));
+
+                w.pick_due_folder("first", at, window, cx);
+                w.nav.task_detail = Some("second".into());
+                w.due_pick("second").agent = Some(Agent::Claude);
+                w.settle_space_editor(window, cx);
+                assert!(w.layout.folder_field.is_none());
+                w.set_due_folder("first", "/there/late".into());
+                assert_eq!(w.tasks.due_start.task, "second");
+                assert_eq!(w.tasks.due_start.agent, Some(Agent::Claude));
+                assert!(w.tasks.due_start.cwd.is_none());
+                assert!(w.workspace.spaces[0].cwd.is_empty());
+                w.end_busy();
+                assert!(w.store.next_queued().is_none(), "picked, not ticked");
+            });
+        }
     }
 }

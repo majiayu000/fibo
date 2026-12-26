@@ -11,7 +11,7 @@ impl Workbench {
     ) {
         self.layout.space_menu = Some((target, position));
         self.layout.space_switch = switch;
-        self.layout.space_removing = false;
+        self.layout.space_removing = None;
         self.layout.space_quieting = false;
         cx.notify();
     }
@@ -44,19 +44,14 @@ impl Workbench {
         let rename = target.clone();
         let folder = target.clone();
         let remove = target.clone();
-        let tabs = owner
-            .workspace
-            .tabs
-            .iter()
-            .filter(|t| &t.space == id)
-            .count();
+        let removing = self.layout.space_removing.as_ref();
         let last = !owner.can_remove_space(id);
         // From the dense presets' space line: every space to switch to, and a new one.
         let mut picks = vec![];
         if self.layout.space_switch {
             let facts = self.facts();
             let attended =
-                (self.workspace.spaces.iter()).filter(|s| !self.workspace.space_quiet(&s.id));
+                (self.workspace.shown_spaces()).filter(|s| !self.workspace.space_quiet(&s.id));
             for space in attended {
                 let pick = space.id.clone();
                 let counts = facts.space_counts(&space.id);
@@ -154,12 +149,10 @@ impl Workbench {
             // Two presses: the first says what goes with it, the second removes it.
             button(
                 "space-menu-remove",
-                if !self.layout.space_removing {
-                    t!("删除空间").to_owned()
-                } else if tabs > 0 {
-                    t!("确认删除，并关掉 {tabs} 个标签", tabs)
-                } else {
-                    t!("确认删除").to_owned()
+                match removing.map(|r| r.tabs.len()) {
+                    None => t!("删除空间").to_owned(),
+                    Some(0) => t!("确认删除").to_owned(),
+                    Some(tabs) => t!("确认删除，并关掉 {tabs} 个标签", tabs),
                 },
             )
             .w_full()
@@ -193,6 +186,7 @@ impl Workbench {
         if last.is_empty() {
             return None;
         }
+        let seen = space.cwd.clone();
         let target = target.clone();
         Some(
             button(
@@ -208,7 +202,7 @@ impl Workbench {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.layout.space_menu = None;
                 this.on_sidebar_owner(target.host.as_deref(), cx, |w, cx| {
-                    w.set_space_dir(&target.id, last.clone(), cx);
+                    w.set_space_dir(&target.id, seen.clone(), last.clone(), cx);
                 });
                 cx.notify();
             }))

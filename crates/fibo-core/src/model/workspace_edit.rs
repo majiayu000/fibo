@@ -55,6 +55,13 @@ impl Settings {
 }
 
 impl Workspace {
+    fn space_mut(&mut self, id: &str) -> Result<&mut Space, String> {
+        self.spaces
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or_else(|| t!("空间不存在").into())
+    }
+
     fn edit_review_branch(
         &mut self,
         parent: &str,
@@ -357,6 +364,29 @@ impl Workspace {
         edit: Edit,
         snapshot: Option<&Workspace>,
     ) -> Result<(), String> {
+        // A todo receipt only authorizes a close for a session still
+        // working on that exact decision. Reopening and closing invalidates it.
+        let task_close = if let Edit::CloseTaskPane {
+            task,
+            task_version,
+            run,
+            ..
+        } = &edit
+        {
+            let facts = snapshot.ok_or(t!("完成记录、运行的 Agent 或轮次已变化，已保留画面"))?;
+            if facts.task_outcomes.get(task) != Some(&Outcome::Completed)
+                || facts.task_outcome_version(task).as_ref() != Some(task_version)
+                || facts
+                    .current_agent(&run.terminal)
+                    .and_then(|s| s.task.as_ref())
+                    != Some(task)
+            {
+                return Err(t!("完成记录、运行的 Agent 或轮次已变化，已保留画面").into());
+            }
+            true
+        } else {
+            false
+        };
         match edit {
             Edit::Settings(_) => return Err(t!("请更新 Fibo 后再改设置，现有设置已保留").into()),
             Edit::SetSetting(change) => self.settings = self.settings.changed(change)?,
@@ -382,6 +412,20 @@ impl Workspace {
                     id,
                     seen: Some(seen),
                     outcome: remind_in_an_hour(),
+                });
+            }
+            Edit::CompleteLinkedTodo { id, session, seen } => {
+                if !self
+                    .session_todos(&session, crate::time::now())
+                    .iter()
+                    .any(|t| t.id == id)
+                {
+                    return Err(t!("待办刚被改过，请核对最新内容后再保存").into());
+                }
+                return self.edit(Edit::SetTaskOutcome {
+                    id,
+                    outcome: Outcome::Completed,
+                    seen: Some(seen),
                 });
             }
             Edit::SetTaskOutcome { id, outcome, seen } => {
@@ -435,14 +479,22 @@ impl Workspace {
                 }
                 self.spaces.push(space);
             }
-            Edit::UpdateSpace(space) => {
-                if space.name.trim().is_empty() {
+            Edit::RenameSpace { id, seen, name } => {
+                if name.trim().is_empty() {
                     return Err(t!("空间名称不能为空").into());
                 }
-                let Some(existing) = self.spaces.iter_mut().find(|s| s.id == space.id) else {
-                    return Err(t!("空间不存在").into());
-                };
-                *existing = space;
+                let space = self.space_mut(&id)?;
+                if space.name != seen && space.name != name {
+                    return Err(t!("空间名称刚被改过，请核对后再改名").into());
+                }
+                space.name = name;
+            }
+            Edit::SetSpaceDir { id, seen, cwd } => {
+                let space = self.space_mut(&id)?;
+                if space.cwd != seen && space.cwd != cwd {
+                    return Err(t!("空间目录刚被改过，请核对后再选").into());
+                }
+                space.cwd = cwd;
             }
             Edit::AddTask(task) => self.push_task(task)?,
             Edit::NoteTask {
@@ -468,6 +520,13 @@ impl Workspace {
                 done,
             } => self.add_task_note(task, session, text, done)?,
             Edit::SetTaskDue { task, due } => self.set_task_due(task, due)?,
+            Edit::SetTaskStep {
+                task,
+                step,
+                from,
+                changes,
+            } => self.set_task_step(task, &step, from, changes)?,
+            Edit::RemoveTaskStep { task, step } => self.remove_task_step(task, step)?,
             edit @ (Edit::CreateTab { .. }
             | Edit::RenameTab { .. }
             | Edit::MoveTab { .. }
@@ -477,11 +536,12 @@ impl Workspace {
             | Edit::MovePane { .. }
             | Edit::ResizeDivider { .. }
             | Edit::ReplacePane { .. }) => self.edit_tabs(edit)?,
-            Edit::RemoveSpace { id } => {
+            Edit::DeleteSpace(SpaceRemoval { id, tabs }) => {
                 if !self.spaces.iter().any(|s| s.id == id) {
                     return Err(t!("空间不存在").into());
                 }
-                if self.spaces.len() == 1 {
+                let own = id == MANAGER_SPACE;
+                if !own && self.shown_spaces().count() == 1 {
                     return Err(t!("至少要留一个空间").into());
                 }
                 let open = self
@@ -501,16 +561,13 @@ impl Workspace {
                         open,
                     ));
                 }
-                if !self.space_quiet(&id) && self.attended_spaces() == 1 {
+                if !own && !self.space_quiet(&id) && self.attended_spaces() == 1 {
                     return Err(t!("其他空间都先不管了，先接着管一个").into());
                 }
-                for terminal in self
-                    .tabs
-                    .iter()
-                    .filter(|t| t.space == id)
-                    .filter_map(|t| t.layout.as_ref())
-                    .flat_map(|l| l.ids())
-                {
+                if self.space_removal(&id).tabs != tabs {
+                    return Err(t!("这个空间里的标签或画面刚变了，请再确认一次").into());
+                }
+                for terminal in tabs.into_values().flatten() {
                     self.lost_agents.remove(&terminal);
                 }
                 self.tabs.retain(|t| t.space != id);
@@ -582,12 +639,20 @@ impl Workspace {
                 turn,
                 failed_at,
                 version,
+            }
+            | Edit::CloseTaskPane {
+                run,
+                input,
+                turn,
+                failed_at,
+                version,
+                ..
             } => {
                 let changed = t!("完成记录、运行的 Agent 或轮次已变化，已保留画面");
                 let facts = snapshot.ok_or(changed)?;
                 let s = facts.current_agent(&run.terminal).ok_or(changed)?;
                 let c = facts.content.get(&s.id).ok_or(changed)?;
-                if s.outcome != Outcome::Completed
+                if (!task_close && s.outcome != Outcome::Completed)
                     || facts.session_outcome_version(&s.id).as_ref() != Some(&version)
                     || facts.current_turn(&s.id) != Some(turn.as_str())
                     || facts.agent_run(&run.terminal).as_ref() != Some(&run)

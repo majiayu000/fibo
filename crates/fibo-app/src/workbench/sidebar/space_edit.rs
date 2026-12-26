@@ -2,21 +2,28 @@
 use super::*;
 
 impl Workbench {
-    /// The inline editor lives in the window's sidebar, even if another
-    /// workbench is drawn to its right.
+    /// The window owns its sidebar and the peek over the workbench on the right.
+    pub(in crate::workbench) fn window_owner<'a>(
+        &'a self,
+        window: &Window,
+        cx: &'a gpui::App,
+    ) -> &'a Self {
+        if self.hosts.embedded
+            && let Some(root) = window.root::<Self>().flatten()
+        {
+            return root.read(cx);
+        }
+        self
+    }
+
     pub(crate) fn space_input_focused(&self, window: &Window, cx: &gpui::App) -> bool {
-        let root = self
-            .hosts
-            .embedded
-            .then(|| window.root::<Self>().flatten())
-            .flatten();
-        let window_owner = root.as_ref().map_or(self, |view| view.read(cx));
+        let window_owner = self.window_owner(window, cx);
         let focused = |f: &Entity<Field>| f.focus_handle(cx).is_focused(window);
         window_owner
             .layout
             .renaming_space
             .as_ref()
-            .is_some_and(|(_, f, _)| focused(f))
+            .is_some_and(|(_, f, ..)| focused(f))
             || window_owner
                 .layout
                 .folder_field
@@ -38,11 +45,23 @@ impl Workbench {
         if self.session_menu_host() == Some(host) {
             self.layout.session_menu = None;
         }
+        // The row is in this window, but its editor and blur subscription
+        // belong to the now unavailable workbench. Drop both before refocusing.
+        if let Some(owner) = self.machine_view_by_host(host)
+            && owner.update(cx, |w, _| w.layout.renaming_session.take().is_some())
+        {
+            self.restore_shown_focus(cx);
+        }
+        if let Some(sessions::CardMenu::Remote(target, _)) = self.overview.card_menu.as_deref()
+            && target.menu_owner(self, cx).is_none()
+        {
+            self.overview.card_menu = None;
+        }
         if self
             .layout
             .folder_field
             .as_ref()
-            .is_some_and(|f| belongs(&f.target))
+            .is_some_and(|f| f.sidebar_host() == Some(host))
         {
             self.layout.folder_field = None;
             self.restore_shown_focus(cx);
@@ -105,31 +124,24 @@ impl Workbench {
             this.save_space_name(cx)
         });
         window.focus(&field.focus_handle(cx), cx);
-        self.layout.renaming_space = Some((target, field, [events, blur]));
+        self.layout.renaming_space = Some((target, field, name, [events, blur]));
         cx.notify();
     }
     pub(in crate::workbench) fn save_space_name(&mut self, cx: &mut Context<Self>) {
-        let Some((target, field, _)) = self.layout.renaming_space.take() else {
+        let Some((target, field, seen, _)) = self.layout.renaming_space.take() else {
             return;
         };
         let name = field.read(cx).text.trim().to_owned();
-        if !name.is_empty() {
+        if !name.is_empty() && name != seen {
             self.on_sidebar_owner(target.host.as_deref(), cx, |owner, cx| {
-                // The directory may have changed while the name was being typed.
-                if let Some(space) = owner
-                    .workspace
-                    .spaces
-                    .iter()
-                    .find(|s| s.id == target.id && s.name != name)
-                {
-                    owner.edit(
-                        Edit::UpdateSpace(Space {
-                            name,
-                            ..space.clone()
-                        }),
-                        cx,
-                    );
-                }
+                owner.edit(
+                    Edit::RenameSpace {
+                        id: target.id,
+                        seen,
+                        name,
+                    },
+                    cx,
+                );
             });
         }
         cx.notify();
@@ -142,6 +154,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Drop the field, its focus and the outstanding lookup together on navigation.
+        self.layout
+            .folder_field
+            .take_if(|f| f.left_detail(self.nav.task_detail.as_ref()));
         let Some(target) = self.layout.name_after_add.take() else {
             return;
         };
@@ -223,22 +239,23 @@ impl Workbench {
         self.layout.name_after_add = rename.then_some(target);
         cx.notify();
     }
-    /// Apply a chosen path to the current copy, so a rename during selection survives.
+    /// The picker passes the pinned path it opened on, even if the window has refreshed.
     pub(in crate::workbench) fn set_space_dir(
         &mut self,
         id: &str,
+        seen: String,
         cwd: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(space) = self.workspace.spaces.iter().find(|s| s.id == id) else {
-            return;
-        };
-        let pinned = Space {
-            cwd,
-            ..space.clone()
-        };
-        self.space_dir_chosen(id, &pinned.cwd);
-        self.edit(Edit::UpdateSpace(pinned), cx);
+        self.space_dir_chosen(id, &seen, &cwd);
+        self.edit(
+            Edit::SetSpaceDir {
+                id: id.into(),
+                seen,
+                cwd,
+            },
+            cx,
+        );
     }
     /// Asks macOS for a folder: for `target` it becomes that space's directory; with no
     /// target it starts a new space named after the folder and shows it, its empty tab
@@ -263,6 +280,14 @@ impl Workbench {
             cx.notify();
             return;
         }
+        let target = if let Some(id) = target {
+            let Some(space) = self.workspace.spaces.iter().find(|s| s.id == id) else {
+                return;
+            };
+            Some((id, space.cwd.clone()))
+        } else {
+            None
+        };
         let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
             directories: true,
@@ -277,8 +302,8 @@ impl Workbench {
                 return;
             };
             let _ = this.update_in(cx, |this, _, cx| {
-                if let Some(target) = target {
-                    this.set_space_dir(&target, dir.to_string_lossy().into_owned(), cx);
+                if let Some((id, seen)) = target {
+                    this.set_space_dir(&id, seen, dir.to_string_lossy().into_owned(), cx);
                 } else {
                     this.create_and_open_space(None, Some(dir), cx);
                 }
@@ -288,8 +313,8 @@ impl Workbench {
     }
     pub(in crate::workbench) fn can_remove_space(&self, id: &str) -> bool {
         let w = &self.workspace;
-        w.spaces.len() > 1
-            && w.spaces.iter().any(|s| s.id == id)
+        w.shown_spaces().count() > 1
+            && w.shown_spaces().any(|s| s.id == id)
             && (w.space_quiet(id) || w.attended_spaces() > 1)
     }
 
@@ -299,27 +324,30 @@ impl Workbench {
         target: &SpaceFilter,
         cx: &mut Context<Self>,
     ) {
-        if !self
+        if self
             .layout
             .space_menu
             .as_ref()
-            .is_some_and(|(open, _)| open == target)
-            || !self
-                .sidebar_source(target.host.as_deref(), cx)
-                .is_some_and(|w| w.can_remove_space(&target.id))
+            .is_none_or(|(open, _)| open != target)
         {
             return;
         }
-        if !self.layout.space_removing {
-            self.layout.space_removing = true;
+        let pending = self.layout.space_removing.take();
+        let Some(owner) = self
+            .sidebar_source(target.host.as_deref(), cx)
+            .filter(|owner| owner.can_remove_space(&target.id))
+        else {
+            return;
+        };
+        let Some(removal) = pending else {
+            self.layout.space_removing = Some(owner.workspace.space_removal(&target.id));
             cx.notify();
             return;
-        }
+        };
         self.layout.space_menu = None;
         self.on_sidebar_owner(target.host.as_deref(), cx, |owner, cx| {
-            owner.remove_own_space(&target.id, cx)
+            owner.edit(Edit::DeleteSpace(removal), cx)
         });
-        self.forget_space_filter(target);
         cx.notify();
     }
 
@@ -332,16 +360,39 @@ impl Workbench {
         }
     }
 
-    fn remove_own_space(&mut self, space: &str, cx: &mut Context<Self>) {
-        if self.nav.space == space
-            && let Some(other) = (self.workspace.spaces.iter())
-                .find(|s| s.id != space && !self.workspace.space_quiet(&s.id))
-        {
-            let id = other.id.clone();
-            self.select_space(&id);
-            self.sync_panes(cx);
+    /// A refused deletion keeps both the current tab and its filters. A space
+    /// just added in this window may still be missing from both snapshots.
+    pub(in crate::workbench) fn follow_removed_spaces(&mut self, old: &[Space]) {
+        let w = &self.workspace;
+        if old == w.spaces.as_slice() {
+            return;
         }
-        self.edit(Edit::RemoveSpace { id: space.into() }, cx);
-        cx.notify();
+        let gone =
+            |id: &str| !w.spaces.iter().any(|s| s.id == id) && old.iter().any(|s| s.id == id);
+        if self.sidebar.filtered_space(None).is_some_and(gone) {
+            self.sidebar.space_filter = None;
+        }
+        if self.overview.local_space().is_some_and(gone) {
+            self.overview.filter_space = None;
+        }
+        if gone(&self.nav.space) {
+            let next = w
+                .shown_spaces()
+                .find(|s| !w.space_quiet(&s.id))
+                .map(|s| s.id.clone());
+            if let Some(id) = next {
+                self.select_space(&id);
+            }
+        }
+    }
+
+    /// The window owns the filters even when another machine owns the space.
+    pub(in crate::workbench) fn follow_remote_space_filters(&mut self, host: &str, w: &Workspace) {
+        let gone = |f: &mut SpaceFilter| {
+            f.host.as_deref() == Some(host)
+                && (w.space_quiet(&f.id) || !w.spaces.iter().any(|s| s.id == f.id))
+        };
+        self.overview.filter_space.take_if(gone);
+        self.sidebar.space_filter.take_if(gone);
     }
 }

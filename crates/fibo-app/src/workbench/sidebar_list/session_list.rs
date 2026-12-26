@@ -80,26 +80,20 @@ impl Workbench {
     /// by the preset (a WASM one) rather than left to the summary under the list.
     pub(in crate::workbench) fn session_list(
         &self,
-        sessions: Vec<Listed>,
-        closed: &super::super::sidebar_wasm::Closed,
+        rows: crate::workbench::sidebar::SidebarRows,
         current: Option<&str>,
         cx: &Context<Self>,
     ) -> (Vec<gpui::AnyElement>, usize, bool) {
         let preset = self.sidebar.preset();
         let detail = |l: &Listed| self.listed_detail(self, l, current == Some(l.0.id.as_str()));
         let mut out = vec![];
-        // 置顶 comes first in every preset; its rows leave their usual group.
-        let pinned_terminal = |l: &Listed| {
-            l.0.terminal
-                .as_ref()
-                .filter(|t| {
-                    self.pins().contains(t) && live_terminal(&self.workspace, l.0).is_some()
-                })
-                .cloned()
-        };
-        let (mut top, sessions): (Vec<Listed>, Vec<Listed>) = sessions
-            .into_iter()
-            .partition(|l| pinned_terminal(l).is_some());
+        let crate::workbench::sidebar::SidebarRows {
+            pinned: top,
+            open: sessions,
+            closed,
+            ..
+        } = rows;
+        let closed = &closed;
         let all_pinned = !top.is_empty() && sessions.is_empty();
         let recent = preset.group == Grouping::Recent;
         // Where other machines' rows list with these, their pinned ones join 置顶, after
@@ -109,12 +103,8 @@ impl Workbench {
         } else {
             Vec::new()
         };
-        let mut there: Vec<_> = remote.iter().filter(|r| r.pin.is_some()).collect();
-        there.sort_by_key(|r| (r.index, r.pin));
-        if !top.is_empty() || !there.is_empty() {
-            // By the time each row shows, newest first, not the order pinned.
-            top.sort_by_key(|(s, g, _)| std::cmp::Reverse(self.row_time(s, *g)));
-            let count = top.len() + there.len();
+        let count = top.len() + remote.iter().map(|m| m.pinned.len()).sum::<usize>();
+        if count > 0 {
             out.push(if recent {
                 self.flat_fold("recent:pinned", t!("置顶"), count, true, cx)
             } else {
@@ -131,7 +121,11 @@ impl Workbench {
                     out.push(self.session_row(l, current, d, End::State, cx));
                 }
             }
-            for r in there.iter().filter(|r| open || r.shown) {
+            for r in remote
+                .iter()
+                .flat_map(|m| &m.pinned)
+                .filter(|r| open || r.shown)
+            {
                 out.push(self.machine_row(r, self.machine_detail(r), cx));
             }
         }

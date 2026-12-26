@@ -23,7 +23,7 @@ use parts::section_heading;
 pub(super) enum Hit {
     NewSession,
     NewWorktree,
-    NextWaiting,
+    NextWaiting(usize),
     /// A session; `quote` is the latest of the user's own words that matched too.
     Session {
         id: String,
@@ -33,6 +33,7 @@ pub(super) enum Hit {
     /// A saved message on another machine in this window, by its host in machines.json.
     RemoteMessage {
         host: String,
+        instance: gpui::SharedString,
         hit: MessageMatch,
     },
     Task(String),
@@ -40,7 +41,10 @@ pub(super) enum Hit {
     /// focused pane.
     Action(usize),
     /// A left-column view (目录, a plugin's), by preset id: picking it switches.
-    View(String),
+    View {
+        id: String,
+        active: bool,
+    },
     /// 先不管 or 接着管 another machine, by its index in `Workbench::machines`.
     Machine(usize),
     /// 先不管 or 接着管 a space of this machine.
@@ -104,7 +108,7 @@ struct PaletteKey {
     message_searching: bool,
     message_failed: bool,
     message_page: Option<(String, usize, usize)>,
-    remote_pages: Vec<(String, usize)>,
+    remote_pages: Vec<(String, Option<usize>)>,
     opened_message: bool,
     branch_parent: Option<String>,
 }
@@ -130,9 +134,8 @@ pub(super) struct Search {
     message_search: Option<gpui::Task<()>>,
     message_result: Option<MessagePage>,
     message_failed: bool,
-    /// Other machines' first pages for the query, each as its machine answered.
-    remote_messages: Vec<remote::RemotePage>,
-    remote_searches: Vec<gpui::Task<()>>,
+    /// One first-page request per remote instance, keyed by its chosen route.
+    remote_searches: std::collections::BTreeMap<String, remote::RemoteSearch>,
     opened_message: Option<message::OpenedMessage>,
     branch_parent: Option<String>,
 }
@@ -193,8 +196,7 @@ impl Search {
             message_search: None,
             message_result: None,
             message_failed: false,
-            remote_messages: Vec::new(),
-            remote_searches: Vec::new(),
+            remote_searches: Default::default(),
             opened_message: None,
             branch_parent: None,
         }
@@ -211,8 +213,11 @@ impl Search {
                 .message_result
                 .as_ref()
                 .map(|p| (p.query.clone(), p.hits.len(), p.trail.len())),
-            remote_pages: (self.remote_messages.iter())
-                .map(|p| (p.host.clone(), p.page.hits.len()))
+            remote_pages: self
+                .remote_searches
+                .iter()
+                .filter(|(_, search)| !search.pending())
+                .map(|(host, search)| (host.clone(), search.page().map(|p| p.hits.len())))
                 .collect(),
             opened_message: self.opened_message.is_some(),
             branch_parent: self.branch_parent.clone(),
@@ -233,6 +238,14 @@ impl Search {
     }
     pub(super) fn is_open(&self) -> bool {
         self.open
+    }
+    pub(super) fn retire_messages(&mut self) {
+        if self.message_search.is_some() || self.message_result.is_some() {
+            self.message_search = None;
+            self.message_result = None;
+            self.opened_message = None;
+            self.message_failed = true;
+        }
     }
     /// Hides the palette without the refocus that closing it from its own keys does.
     pub(super) fn hide(&mut self) {
@@ -261,6 +274,11 @@ const MORE_STEP: usize = 20;
 const EXCERPT: usize = 90;
 /// The status counts above an empty query, as the top bar and 鸟瞰 name them.
 impl Workbench {
+    // A replacement may have announced itself before its first workspace arrives.
+    fn can_launch_from_empty(&self, query: &str) -> bool {
+        self.store.workspace_instance().is_some() && self.search.no_message_matches(query)
+    }
+
     pub(super) fn search_palette(&self, _cx: &Context<Self>) -> gpui::AnyElement {
         // Deferred so it paints after the workbench's text, which the scrim must dim too.
         // Cached over the full viewport so background terminal frames skip re-sorting and
@@ -342,17 +360,15 @@ impl Workbench {
             ))
         } else if query.is_empty() || reading {
             None
-        } else if self.search.message_search.is_some() {
-            Some(t!("正在搜索聊天正文…").to_owned())
-        } else if self.search.message_failed {
-            Some(t!("聊天正文搜索失败").to_owned())
+        } else if let Some(progress) = self.message_search_progress() {
+            Some(progress)
         } else if total == 0 {
             Some(t!("0 项").to_owned())
         } else {
             Some(t!(
                 "会话 {sessions} · 消息 {messages} · 待办 {todos}",
                 sessions = count(t!("会话")),
-                messages = count(t!("聊天正文")),
+                messages = count(t!("聊天正文")) + count(t!("其他电脑的聊天正文")),
                 todos = count(t!("待办"))
             ))
         };
@@ -373,13 +389,17 @@ impl Workbench {
             )
             .child(div().flex_1().min_w_0().child(self.search.field.clone()))
             .when_some(found, |d, found| {
-                d.child(label(found).font_features(T::tabular()))
+                d.child(
+                    label(found.clone())
+                        .id("search-summary")
+                        .max_w(px(T::FORM_WIDTH))
+                        .truncate()
+                        .font_features(T::tabular())
+                        .tooltip(super::diagnostics::tip(vec![found])),
+                )
             })
             .child(kbd("esc"));
-        let nothing = !query.is_empty()
-            && total == 0
-            && self.search.message_search.is_none()
-            && !self.search.message_failed;
+        let nothing = total == 0 && self.can_launch_from_empty(&query);
         let body = if let Some(message) = self.search.opened_message.as_ref() {
             self.search_message_body(message, cx).into_any_element()
         } else if linking && total == 0 {
@@ -427,6 +447,8 @@ impl Workbench {
                 } else if nothing {
                     d.child(keys("⌫", t!("改关键词")))
                         .child(keys("↵", t!("新建会话")))
+                } else if total == 0 {
+                    d.child(keys("⌫", t!("改关键词")))
                 } else {
                     d.child(
                         div()
@@ -559,6 +581,7 @@ impl Workbench {
     /// a session to start instead.
     fn no_results(&self, query: &str, cx: &Context<Self>) -> gpui::Div {
         let visible = self.visible_sessions().count();
+        let empty_query = query.to_owned();
         let tries: Vec<String> = split_terms(query)
             .into_iter()
             .filter(|t| !self.search_sections(t).is_empty())
@@ -627,8 +650,12 @@ impl Workbench {
                     .gap(px(T::S6))
                     .child(t!("在当前空间新建会话"))
                     .child(kbd("↵").text_color(T::color(T::on_accent())))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_hit(Hit::NewSession, window, cx)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if this.search_query(cx) == empty_query
+                            && this.can_launch_from_empty(&empty_query)
+                        {
+                            this.open_hit(Hit::NewSession, window, cx);
+                        }
                     })),
             )
     }

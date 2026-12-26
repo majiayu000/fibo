@@ -37,7 +37,7 @@ impl Workbench {
     pub fn visual_run_first_agent(&mut self, cx: &mut Context<Self>) -> String {
         let agent = self.first_agent();
         self.run_agent_here(agent, cx);
-        agent.name().to_owned()
+        self.host.agent_name(agent)
     }
     /// The space tab `id` is in.
     pub fn visual_tab_space(&self, id: &str) -> Option<String> {

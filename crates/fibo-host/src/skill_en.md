@@ -29,6 +29,7 @@ Every command accepts only its documented flags: a misspelled flag (such as `--t
 
 | Command | Purpose |
 |---|---|
+| `fibo spaces [--json]` | The spaces, with each one's folder and id; `--space` takes either |
 | `fibo list [--json]` | Running terminals: ID, agent, status, tab, and directory. `--json` items include `id` `cwd` `tab` `agent` `phase` `status` `status_label` `title` `session`: `status` / `status_label` match the window's status words (waiting / error / running / background / review…), `title` is the sidebar session title, and `cwd` is the session's directory |
 | `fibo read <terminal> [--lines N]` | Last N screen lines (default 50); trailing blank rows below the cursor are omitted |
 | `fibo send <terminal> <text\|-> [--enter]` | Paste text into a terminal; `--enter` presses Return afterward. `-` reads stdin so long text needs no shell escaping; over 64 KiB errors without sending anything — split into smaller chunks |
@@ -57,6 +58,16 @@ For `fibo todo add`, `--space` matches a full space ID first, then a unique exac
 `fibo todo show --json` and `fibo todo list --json` include `acceptance` on each todo: an ordered array of criterion descriptions, or `[]` when there are none. Older CLIs may omit the field.
 
 `<todo>` accepts a unique ID prefix or exact title. To use the current terminal’s linked todo, omit `--task` rather than passing a blank value. Always check `fibo todo list` first; if an entry already exists, add a `note` instead of creating a duplicate.
+
+### Cutting a todo into steps
+
+Handing out work and following it up has an Agent of its own, the manager: the Manager button in the title row (⌘L) opens it. It writes each task's steps, who has them and which wait for which with `fibo step`, and the user sees them on the same page. You are not it, so do not keep these for other conversations; if the task you were given is one of the steps, you may write its `--done` yourself. When the user plainly asks this conversation to hand out a run of work, read `fibo --skill manager` first and write it the way it says.
+
+| Command | What it does |
+|---|---|
+| `fibo step list [--task <todo>] [--json]` | Each task's steps, who has them and where they are stuck; without `--task`, every open one |
+| `fibo step set <step> [--task <todo>] [--session <conversation>\|none] [--after <step,step>\|none] [--wait <on whom, for what> \| --ask <what the user decides> \| --done <result> [--left <not covered>] \| --open] [--json]` | Add a step, or change the one with that name; only the parts you name change. `--open` takes back `--wait`, `--ask` and `--done`. `--done` prints whose turn it is. Only records: starts and prompts nothing |
+| `fibo step remove <step> [--task <todo>]` | Take a step off; what waited for it no longer does |
 
 ### Other commands
 

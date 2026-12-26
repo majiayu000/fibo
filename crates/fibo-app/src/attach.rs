@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod agents;
 mod kept;
 mod launch;
 mod paths;
@@ -29,7 +30,6 @@ pub use kept::{ask, deliver};
 pub use launch::{launch_link, prepare_launch};
 pub use paths::{EmbeddedPath, root};
 use restart::prepare;
-pub use restart::restart;
 pub(crate) use routes::greet;
 pub use routes::{Route, round_trip};
 use supervisor::supervise;
@@ -61,6 +61,9 @@ struct Forward {
     local: PathBuf,
     /// Another forward can reuse this socket after disconnection.
     quotas: Mutex<quota::Asked>,
+    /// Kept with this forward, even when its socket path is later reused.
+    agents: Mutex<Vec<fibo_core::agent::AgentChoice>>,
+    agent_revision: std::sync::atomic::AtomicU64,
     /// Kept open between this window's reads of that host.
     links: fibo_core::delivery::Links,
     launch: Mutex<Option<launch::Spare>>,
@@ -85,6 +88,8 @@ impl Forward {
             launch: Mutex::default(),
             local,
             quotas: Mutex::default(),
+            agents: Mutex::default(),
+            agent_revision: Default::default(),
             children: [Mutex::new(None), Mutex::new(None)],
             stopped: AtomicBool::new(false),
             ways: both.then(Default::default),

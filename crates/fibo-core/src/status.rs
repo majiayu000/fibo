@@ -21,7 +21,7 @@ pub enum Status {
     Error,
     Running,
     /// The turn ended and only a server, a monitor or a scheduled wakeup it left is still
-    /// alive. Counts with 要你处理 (a shell that will end keeps the session 在跑).
+    /// alive. Grouped with 在跑, but the turn itself is idle until it wakes.
     Background,
     /// The turn ended; whether the work is done is yours to say (2026-11-02).
     Review,
@@ -179,7 +179,7 @@ pub use crate::program_state::of_program;
 
 /// When the turn behind 在跑 began, for 「在跑 · 12 分钟」; `None` in any other state.
 pub fn running_since(w: &Workspace, s: &AgentSession, now: u64) -> Option<u64> {
-    (of(w, s, now) == Status::Running)
+    (of(w, s, now).moving())
         .then(|| w.content.get(&s.id)?.running_since())
         .flatten()
 }
@@ -345,6 +345,9 @@ pub fn task_state(w: &Workspace, task: &Task, now: u64) -> TaskState {
     if !task.acceptance.is_empty() && task.proven() == task.acceptance.len() {
         return TaskState::Proven;
     }
+    if let Some(state) = crate::task_flow::state(w, task, now) {
+        return state;
+    }
     let sessions: Vec<&AgentSession> = (w.agent_sessions.iter())
         .map(|s| &**s)
         .filter(|s| s.task.as_ref() == Some(&task.id))
@@ -356,12 +359,15 @@ pub fn task_state(w: &Workspace, task: &Task, now: u64) -> TaskState {
     // session, has no time at all: unknown is not old.
     let moved = (log.and_then(|l| l.created).into_iter())
         .chain(notes.iter().map(|n| n.at))
+        .chain(w.steps(&task.id).iter().map(|s| s.at))
         .chain(sessions.iter().map(|s| w.session_updated(s)))
         .max();
     if moved.is_some_and(|at| now.saturating_sub(at) > TODO_IDLE_DAYS * 86400) {
         return TaskState::Idle;
     }
-    match (sessions.is_empty(), notes.is_empty()) {
+    let written = !notes.is_empty()
+        || (w.steps(&task.id).iter()).any(|s| s.mark != crate::model::StepMark::Open);
+    match (sessions.is_empty(), !written) {
         (false, _) => TaskState::Settled,
         (true, false) => TaskState::Noted,
         (true, true) => TaskState::NotStarted,
@@ -371,7 +377,7 @@ pub fn task_state(w: &Workspace, task: &Task, now: u64) -> TaskState {
 pub const EXTERNAL_RUNNING_TTL_SECS: u64 = 900;
 
 /// The todo a session works for is one you closed.
-pub(crate) fn task_closed(w: &Workspace, s: &AgentSession) -> bool {
+pub fn task_closed(w: &Workspace, s: &AgentSession) -> bool {
     s.task.as_ref().is_some_and(|id| {
         matches!(
             w.task_outcomes.get(id),
@@ -422,10 +428,14 @@ pub fn asks_for_you(w: &Workspace, s: &AgentSession, now: u64) -> bool {
 /// in a tab, its space is not put aside, and no session there already counts: before the
 /// answer there is no conversation to count. The phone's card says so too.
 pub fn first_ask_needs_you(w: &Workspace, terminal: &str, now: u64) -> bool {
-    w.terminal_tab(terminal).is_some()
-        && !w.terminal_quiet(terminal)
+    first_ask_visible(w, terminal)
         && w.current_agent(terminal)
             .is_none_or(|s| !needs_you(w, s, now))
+}
+
+/// Whether a first prompt is visible, even when its conversation already counts.
+pub fn first_ask_visible(w: &Workspace, terminal: &str) -> bool {
+    w.terminal_tab(terminal).is_some() && !w.terminal_quiet(terminal)
 }
 
 /// The state of what runs in a terminal. An Agent asking something before any conversation

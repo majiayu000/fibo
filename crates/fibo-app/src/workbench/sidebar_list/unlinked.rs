@@ -114,7 +114,11 @@ impl Workbench {
             .chain(recognition.terminal_hooks.keys())
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
-            .filter(|terminal| self.current_agent(terminal).is_none() && keep(terminal))
+            .filter(|terminal| {
+                self.current_agent(terminal).is_none()
+                    && !self.workspace.terminal_quiet(terminal)
+                    && keep(terminal)
+            })
             .map(|terminal| {
                 let (group, n) = crate::model::session_state::unlinked_view(
                     recognition,
@@ -149,9 +153,7 @@ impl Workbench {
         let v = crate::sync::lock(&remote.view);
         let w = view.read(cx);
         let mut rows = w.unlinked_in(|t| {
-            !w.workspace.terminal_quiet(t)
-                && (w.workspace.terminal_tab(t))
-                    .is_some_and(|tab| space.is_none_or(|s| tab.space == s))
+            (w.workspace.terminal_tab(t)).is_some_and(|tab| space.is_none_or(|s| tab.space == s))
         });
         for r in &mut rows {
             r.there = Some((index, super::super::machines::remote_key(&v, &r.terminal)));
@@ -173,6 +175,42 @@ impl Workbench {
             _ => Vec::new(),
         }
     }
+    /// The quiet line counts first prompts even before they have a session to draw.
+    /// Keep them in the same muted fold, without another heading or a state color.
+    pub(in crate::workbench) fn quiet_questions(
+        &self,
+        index: usize,
+        cx: &Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        use crate::workbench::sidebar_machines::quiet::{QuietTarget, quiet_ring};
+        let Some(owner) = self.machine_view(index) else {
+            return Vec::new();
+        };
+        let seen = owner.read(cx).store.recognition();
+        let here = self.in_front(cx);
+        let front = self.front_listed_route();
+        self.remote_unlinked(index, None, cx)
+            .into_iter()
+            .filter(|r| seen.asks_first(&r.terminal))
+            .filter_map(|r| {
+                let (_, key) = r.there?;
+                let focused = front == Some(index) && here.as_ref() == Some(&key);
+                let id = format!("quiet-ask-{index}-{}", r.terminal);
+                let item = flat_row_box(id.into(), focused, false)
+                    .h(px(crate::workbench::sidebar_flat::ONE_LINE_ROW))
+                    .child(quiet_ring())
+                    .child(row_text(Look::Flat, r.note).text_color(T::color(F::third())))
+                    .when(focused, |d| d.child(flat_selected_edge()));
+                let target = QuietTarget::Question {
+                    terminal: r.terminal,
+                    why: r.why,
+                };
+                let item = self.quiet_row_click(item, index, target, cx);
+                Some(self.machine_menu_on(item, index, cx).into_any_element())
+            })
+            .collect()
+    }
+
     /// The group under the column's lists, in the chosen preset's look.
     pub(in crate::workbench) fn unlinked_rows(
         &self,
@@ -354,9 +392,9 @@ mod tests {
     #[test]
     fn the_session_counts_leave_these_terminals_out() {
         let view = include_str!("../sidebar/view.rs");
-        assert!(view.contains("let listed_count = sessions.len();"));
+        assert!(view.contains("let listed_count = rows.open.len() + rows.pinned.len();"));
         assert!(view.contains("self.sessions_header(listed_count, cx)"));
-        assert!(view.contains("self.flat_column(sidebar, cx)"));
+        assert!(view.contains("self.flat_column(sidebar, todo_count, cx)"));
     }
 
     /// 「好像没对齐」: dot and text in the columns of 会话优先's own rows,

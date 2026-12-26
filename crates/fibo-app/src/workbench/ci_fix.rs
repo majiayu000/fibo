@@ -125,7 +125,7 @@ impl Workbench {
             Err(why) => return Some(Err(why)),
         };
         let title = self.session_title(s);
-        let agent = s.runtime.name();
+        let agent = self.host.agent_name(s.runtime);
         Some(Ok(Offer {
             socket: self.store.socket().to_owned(),
             instance: self.store.workspace_instance()?.to_owned(),

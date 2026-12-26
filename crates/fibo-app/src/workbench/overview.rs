@@ -4,6 +4,7 @@ use super::*;
 mod card;
 mod groups;
 mod history;
+mod manager;
 
 /// The closed-terminal page includes every closed conversation the sidebar can count.
 /// On the regular list, the same scope applies to both its cards and the ended footer.
@@ -77,7 +78,7 @@ pub(super) struct OverviewState {
     pub(super) spots: super::board_drawer::BoardSpots,
     pub(super) toast: Option<super::board_drawer::Toast>,
     pub(super) toast_seq: u64,
-    pub(super) card_menu: Option<ShownSession>,
+    pub(super) card_menu: Option<std::rc::Rc<sessions::CardMenu>>,
     /// Opened by coming back after a while, not by the user: titled 「欢迎回来」.
     pub(super) welcome: bool,
     /// Holds keyboard focus while the overview shows, so Esc returns to the panes.
@@ -86,6 +87,7 @@ pub(super) struct OverviewState {
     pub(super) card_focus: gpui::FocusHandle,
     pub(super) keyboard_card: Option<String>,
     pub(super) column_scroll: gpui::ScrollHandle,
+    pub(super) manager: manager::ManagerPage,
     /// Where the top bar's toggle was drawn, for native click evidence.
     #[cfg(feature = "visual-test")]
     pub(super) toggle_at: Option<gpui::Bounds<gpui::Pixels>>,
@@ -97,13 +99,18 @@ impl Workbench {
         if on {
             self.leave_overview(cx);
         } else if self.hosts.embedded {
-            cx.emit(super::hosts::HostEvent::Overview);
+            cx.emit(super::hosts::HostEvent::Overview(false));
         } else {
             self.show_overview(cx);
         }
     }
     /// Swaps the panes for the overview in the same window: top bar, sidebar and tabs stay.
     pub(super) fn show_overview(&mut self, cx: &mut Context<Self>) {
+        self.overview.manager.on = false;
+        self.open_overview(cx);
+    }
+    /// The board, or 总管 when `overview.manager.on` says so.
+    pub(super) fn open_overview(&mut self, cx: &mut Context<Self>) {
         self.hosts.behind_board = self.hosts.showing.clone();
         self.leave_host(cx);
         self.overview.closed_only = false;
@@ -159,10 +166,22 @@ impl Workbench {
     ) -> gpui::Stateful<gpui::Div> {
         button
     }
+    /// 鸟瞰's first page (the board, or 总管's steps in its place) is what is drawn, with no list,
+    /// queue or todo's page over it.
+    pub(super) fn board_on_top(&self) -> bool {
+        self.nav.overview()
+            && self.tasks.form.is_none()
+            && self.overview.cleanup.is_empty()
+            && self.nav.task_detail.is_none()
+            && !self.overview.closed_only
+            && !self.overview.show_closed
+            && !self.overview.show_hidden
+    }
     /// Back to the tab that was in view, its focused pane taking the keyboard again.
     pub(super) fn leave_overview(&mut self, cx: &mut Context<Self>) {
-        if self.hosts.embedded && self.overview.show_closed {
+        if self.hosts.embedded && (self.overview.show_closed || self.nav.drawer_over_board) {
             self.overview.show_closed = false;
+            self.overview.drawer = None;
             self.overview.here = None;
             self.go(Navigate::BackToBoard, cx);
             return;
@@ -445,7 +464,7 @@ impl Workbench {
                         .child(label(format!(
                             "{} · {} · {} · {}",
                             self.session_hidden(s).unwrap_or(""),
-                            s.runtime.executable(),
+                            self.host.agent_executable(s.runtime),
                             s.cli_session_id,
                             s.cwd
                         )))

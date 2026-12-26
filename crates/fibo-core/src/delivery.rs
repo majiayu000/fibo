@@ -94,10 +94,13 @@ pub fn resendable(request: &Request) -> bool {
         Request::Launch { .. }
         | Request::LaunchTab { .. }
         | Request::OpenTerminal { .. }
+        | Request::StartManager { .. }
         | Request::Once { .. }
         | Request::Workspace
         | Request::RecognitionStatus
         | Request::AgentCommands
+        | Request::AgentChoices
+        | Request::AgentCommand { .. }
         | Request::Quotas
         | Request::Plugins
         | Request::ReloadPlugins => true,
@@ -225,7 +228,7 @@ pub fn deliver_with_hello<'a>(
     patience: Duration,
     envelope: impl FnMut(String) -> &'a Request,
 ) -> Settled {
-    deliver_keeping(socket, request, patience, envelope, None)
+    deliver_keeping(socket, request, patience, envelope, None, None)
 }
 
 /// The same, leaving the link that confirmed it to `keep`.
@@ -235,8 +238,11 @@ fn deliver_keeping<'a>(
     patience: Duration,
     mut envelope: impl FnMut(String) -> &'a Request,
     keep: Option<&Links>,
+    owner: Option<&str>,
 ) -> Settled {
     let opening = match request {
+        // An Agent launch and its preparations must wait for this link's Hello.
+        _ if owner.is_some() => None,
         // These reads need no information from Hello to form the request.
         _ if keep.is_some() && links::read_timeout(request).is_some() => Some(request),
         Request::Workspace | Request::TerminalCwd { .. } => Some(request),
@@ -258,7 +264,11 @@ fn deliver_keeping<'a>(
     let mut wait = Duration::from_millis(100);
     let mut ever_sent = false;
     loop {
-        let sent = |id| Some(envelope(id));
+        let sent = |id: String| {
+            owner
+                .is_none_or(|expected| !expected.is_empty() && id == expected)
+                .then(|| envelope(id))
+        };
         let mut settled = attempt_with_hello(socket, ATTEMPT_TIMEOUT, opening, sent, keep);
         if let Settled::Unknown { sent, .. } = &mut settled {
             ever_sent |= *sent;
@@ -425,6 +435,57 @@ mod tests {
         assert!(matches!(call("current"), Settled::Confirmed(Reply::Ok)));
         server.join().unwrap();
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_lost_agent_receipt_stays_unknown_and_never_follows_a_replacement() {
+        for prepared in [false, true] {
+            let root = std::env::temp_dir().join(format!("fb-pin-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&root).unwrap();
+            let socket = root.join("s");
+            let listener = local::Listener::bind(&socket).unwrap();
+            let server = std::thread::spawn(move || {
+                for instance in ["chosen", "replacement"] {
+                    let mut stream = listener.accept().unwrap();
+                    receive::<Request>(&mut stream).unwrap();
+                    let hello = Reply::Hello {
+                        major: MAJOR,
+                        instance: instance.into(),
+                        build: Default::default(),
+                    };
+                    send(&mut stream, CONTROL, &hello).unwrap();
+                    if instance == "replacement" {
+                        assert!(receive::<Request>(&mut stream).is_err());
+                        return;
+                    }
+                    if prepared {
+                        assert!(matches!(
+                            receive(&mut stream),
+                            Ok(Request::TerminalCwd { .. })
+                        ));
+                        send(&mut stream, CONTROL, &Reply::Cwd("/there".into())).unwrap();
+                    }
+                    // The original host applied the edit, but lost the receipt.
+                    assert!(matches!(receive(&mut stream), Ok(Request::Edit { .. })));
+                }
+            });
+            let link = LaunchLink::pinned(&socket, "chosen".into());
+            if prepared {
+                let cwd = Request::TerminalCwd { id: "pane".into() };
+                assert!(matches!(
+                    link.deliver(&cwd, Duration::ZERO, |_| &cwd),
+                    Settled::Confirmed(_)
+                ));
+            }
+            let place = named();
+            let result = link.deliver(&place, PATIENCE, |_| &place);
+            server.join().unwrap();
+            std::fs::remove_dir_all(root).unwrap();
+            assert!(
+                matches!(&result, Settled::Unknown { sent: true, error } if error.kind() == io::ErrorKind::Interrupted),
+                "{result:?}"
+            );
+        }
     }
 
     #[test]
