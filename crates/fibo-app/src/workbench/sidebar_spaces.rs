@@ -83,7 +83,13 @@ impl Workbench {
     pub(super) fn first_agent(&self) -> Agent {
         self.tasks
             .last_agent
-            .unwrap_or(self.workspace.settings.default_agent)
+            .filter(|a| self.host.has_agent(*a))
+            .or_else(|| {
+                let agent = self.workspace.settings.default_agent;
+                self.host.has_agent(agent).then_some(agent)
+            })
+            .or_else(|| self.host.agents().into_iter().next())
+            .unwrap_or_default()
     }
     pub(super) fn space_theme_key(&self, id: &str) -> String {
         SpaceFilter {

@@ -456,7 +456,7 @@ impl Workbench {
                                             .text_color(group.colors().1)
                                             .child(group.label()),
                                     )
-                                    .child(session.runtime.name())
+                                    .child(self.host.agent_name(session.runtime))
                                     .child(ago(updated, at))
                                     .when(
                                         self.workspace

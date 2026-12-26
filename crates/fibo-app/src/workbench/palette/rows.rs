@@ -143,7 +143,7 @@ impl Workbench {
                         task.map(|t| {
                             t!(
                                 "{executable} · {len} 条验收",
-                                executable = t.agent.executable(),
+                                executable = self.host.agent_executable(t.agent),
                                 len = t.acceptance.len()
                             )
                         })
@@ -192,9 +192,12 @@ impl Workbench {
                                 .unwrap_or_else(|| home_relative(&self.host, &s.cwd));
                             let sub = if self.search.branch_parent.is_some() {
                                 let key: String = s.cli_session_id.chars().take(8).collect();
-                                format!("{place} · {} · {key}", s.runtime.executable())
+                                format!(
+                                    "{place} · {} · {key}",
+                                    self.host.agent_executable(s.runtime)
+                                )
                             } else {
-                                format!("{place} · {}", s.runtime.executable())
+                                format!("{place} · {}", self.host.agent_executable(s.runtime))
                             };
                             (
                                 glyph("❯"),

@@ -101,7 +101,7 @@ impl Workbench {
             None => crate::model::time::short_ago(self.session_updated(s), now()),
         };
         meta.child(super::board::agent_mark(s.runtime, T::color(T::muted())))
-            .child(s.runtime.executable().to_string())
+            .child(self.host.agent_executable(s.runtime))
             .child(div().opacity(T::ZERO_OPACITY).child("·"))
             .child(when)
     }

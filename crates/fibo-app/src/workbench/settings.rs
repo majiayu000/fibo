@@ -409,6 +409,8 @@ pub(super) struct SettingsView {
     pub(super) recording: Option<Action>,
     /// The default when the menu opened, then the current highlight.
     agent_menu: Option<(Agent, Agent)>,
+    /// Keep the attached owner even if its forward goes away with this menu open.
+    agent_host: crate::attach::Host,
     agent_scroll: gpui::ScrollHandle,
     /// A recorded chord another action already has: it moves only when confirmed.
     pub(super) taken: Option<(Action, Chord, Action)>,
@@ -512,6 +514,7 @@ impl SettingsView {
             can_keep_awake: false,
             recording: None,
             agent_menu: None,
+            agent_host: Default::default(),
             agent_scroll: gpui::ScrollHandle::new(),
             taken: None,
             refused: None,

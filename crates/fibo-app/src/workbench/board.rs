@@ -152,11 +152,11 @@ const HEAD_ICON: f32 = T::BOARD_HEAD_ICON;
 /// `color`; its initial when it has no mark.
 pub(super) fn agent_mark(agent: Agent, color: Hsla) -> gpui::AnyElement {
     let color = agent.brand_color().map(T::color).unwrap_or(color);
-    agent_mark_in(agent, color, MARK)
+    agent_mark_in(agent, agent.name(), color, MARK)
 }
 
 /// The CLI's mark at `size`, all in `color`, its own color or not.
-pub(super) fn agent_mark_in(agent: Agent, color: Hsla, size: f32) -> gpui::AnyElement {
+pub(super) fn agent_mark_in(agent: Agent, name: &str, color: Hsla, size: f32) -> gpui::AnyElement {
     match agent_icon(agent) {
         Some(path) => svg()
             .path(path)
@@ -171,7 +171,7 @@ pub(super) fn agent_mark_in(agent: Agent, color: Hsla, size: f32) -> gpui::AnyEl
             .text_size(px(T::CHIP_SIZE))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(color)
-            .child(agent.name().chars().next().unwrap_or('?').to_string())
+            .child(name.chars().next().unwrap_or('?').to_string())
             .into_any_element(),
     }
 }
@@ -567,16 +567,21 @@ impl Workbench {
     }
     /// A filtered empty board offers the selected space's Agent. Without a filter
     /// it offers the Agent of the workbench Esc would return to.
-    fn board_agent(&self, cx: &gpui::App) -> Option<Agent> {
+    fn board_agent(&self, cx: &gpui::App) -> Option<(Agent, String)> {
         let host = match &self.overview.filter_space {
             Some(space) => space.host.as_deref(),
             None => self.hosts.behind_board.as_deref(),
         };
-        Some(self.sidebar_source(host, cx)?.first_agent())
+        let owner = self.sidebar_source(host, cx)?;
+        let first = owner.first_agent();
+        owner
+            .host
+            .has_agent(first)
+            .then(|| (first, owner.host.agent_name(first)))
     }
 
     pub(crate) fn enter_board_start_space(&mut self, cx: &mut Context<Self>) -> Option<Agent> {
-        let first = self.board_agent(cx)?;
+        let (first, _) = self.board_agent(cx)?;
         if let Some(space) = self.overview.filter_space.clone() {
             self.show_space(&space, cx);
         } else {
@@ -668,11 +673,11 @@ impl Workbench {
                 })
                 .text_color(T::color(T::muted())),
             )
-            .when_some(empty.then(|| self.board_agent(cx)).flatten(), |d, first| {
+            .when_some(empty.then(|| self.board_agent(cx)).flatten(), |d, (_, name)| {
                 d.child(div().w(px(T::S8))).child(
                     link(
                         "board-start",
-                        t!("开一个 {name}", name = first.name()),
+                        t!("开一个 {name}", name),
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         let Some(first) = this.enter_board_start_space(cx) else { return; };

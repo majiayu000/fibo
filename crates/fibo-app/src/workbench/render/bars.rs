@@ -287,17 +287,21 @@ impl Workbench {
                 .px(px(T::S4))
                 .text_color(T::color(T::link()))
         };
-        let mark = |agent: Agent, ink| super::super::board::agent_mark_in(agent, ink, T::SMALL);
+        let mark = |agent: Agent, ink| {
+            super::super::board::agent_mark_in(agent, &self.host.agent_name(agent), ink, T::SMALL)
+        };
         let mut others = vec![];
-        let (found, missing): (Vec<Agent>, Vec<Agent>) = Agent::all()
+        let (found, missing): (Vec<Agent>, Vec<Agent>) = self
+            .host
+            .agents()
             .into_iter()
             .filter(|a| *a != first)
             .partition(|a| !self.agent_missing(*a));
         for agent in found {
             others.push(
                 link(
-                    format!("empty-tab-{}", agent.executable()),
-                    agent.name().to_owned(),
+                    format!("empty-tab-{}", self.host.agent_executable(agent)),
+                    self.host.agent_name(agent),
                     Some(mark(agent, T::color(T::link()))),
                 )
                 .on_click(
@@ -311,8 +315,8 @@ impl Workbench {
         for agent in missing {
             others.push(
                 link(
-                    format!("empty-tab-{}", agent.executable()),
-                    t!("{name}（没装）", name = agent.name()),
+                    format!("empty-tab-{}", self.host.agent_executable(agent)),
+                    t!("{name}（没装）", name = self.host.agent_name(agent)),
                     Some(mark(agent, T::color(T::muted()))),
                 )
                 .text_color(T::color(T::muted()))
@@ -355,10 +359,10 @@ impl Workbench {
             )
             .children(space.and_then(|s| self.dir_picker(s, cx)))
             .children(space.and_then(|s| self.worktree_switch(&s.id, cx)))
-            .child(
+            .child(if self.host.has_agent(first) {
                 super::super::overview::solid(marked_button(
-                    format!("empty-tab-{}", first.executable()),
-                    t!("运行 {name}", name = first.name()),
+                    format!("empty-tab-{}", self.host.agent_executable(first)),
+                    t!("运行 {name}", name = self.host.agent_name(first)),
                     Some(mark(first, T::color(T::on_accent()))),
                 ))
                 .px(px(T::S16))
@@ -368,8 +372,19 @@ impl Workbench {
                     } else {
                         this.start_from_empty_tab(Some(first), cx);
                     }
-                })),
-            )
+                }))
+                .into_any_element()
+            } else if self.tasks.probing {
+                label(t!("正在查找…")).into_any_element()
+            } else {
+                button("retry-agents", t!("没能读取 Agent 列表，点击重试"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.error = None;
+                        this.probe_agents(cx);
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
             .child(
                 div()
                     .max_w(px(T::HERE_WIDTH * 1.5))
@@ -412,12 +427,12 @@ impl Workbench {
         self.tasks
             .found
             .as_ref()
-            .is_some_and(|found| !found.contains(agent.executable()))
+            .is_some_and(|found| !found.contains(&self.host.agent_executable(agent)))
     }
     pub(in crate::workbench) fn say_not_installed(&mut self, agent: Agent, cx: &mut Context<Self>) {
         self.error = Some(t!(
             "没在登录 shell 里找到 {executable}：先在终端里装好它，再点一次（装好后 Fibo 会重新查找）",
-            executable = agent.executable()
+            executable = self.host.agent_executable(agent)
         ));
         // Ask again, so the next click finds what was installed meanwhile.
         self.tasks.found = None;

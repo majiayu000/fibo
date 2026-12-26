@@ -207,7 +207,8 @@ impl Workbench {
             self.tasks.probing,
             self.first_agent(),
         );
-        let mark = |agent: Agent, ink| super::board::agent_mark_in(agent, ink, T::SMALL);
+        let mark =
+            |agent: Agent, ink| super::board::agent_mark_in(agent, agent.name(), ink, T::SMALL);
         let id = |agent: Agent| format!("first-run-{}", agent.executable());
         let mut column = div().flex().flex_col().items_start().gap(px(T::S6));
         if offer.looking {
@@ -499,26 +500,22 @@ mod tests {
 
     #[test]
     fn an_answer_ends_the_asking_so_the_page_is_never_left_looking() {
-        let asked = vec!["claude".to_owned(), "codex".to_owned()];
+        let asked = 0;
         // No answer (no zsh or bash, or it hung): the asking is still over.
         let mut tasks = super::super::tasks::TaskUi {
             probing: true,
             ..Default::default()
         };
-        assert!(!tasks.probe_answered(&asked, &asked, None));
+        assert!(!tasks.probe_answered(asked, asked, None));
         assert!(!tasks.probing && tasks.found.is_none());
         // Plugins were read again meanwhile and declare another CLI: this answer is for
         // the old list, so it is dropped and the shell is asked again.
         tasks.probing = true;
-        let now = vec![
-            "claude".to_owned(),
-            "codex".to_owned(),
-            "opencode".to_owned(),
-        ];
-        assert!(tasks.probe_answered(&asked, &now, Some(set(&["claude"]))));
+        let now = asked + 1;
+        assert!(tasks.probe_answered(asked, now, Some(set(&["claude"]))));
         assert!(!tasks.probing && tasks.found.is_none());
         tasks.probing = true;
-        assert!(!tasks.probe_answered(&now, &now, Some(set(&["claude"]))));
+        assert!(!tasks.probe_answered(now, now, Some(set(&["claude"]))));
         assert_eq!(tasks.found, Some(set(&["claude"])));
     }
 

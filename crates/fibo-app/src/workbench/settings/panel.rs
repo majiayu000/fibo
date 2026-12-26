@@ -248,6 +248,7 @@ impl Workbench {
         let view = cx.new(|cx| {
             let mut view = SettingsView::new(values, socket_dir, remote, cx);
             view.machine_owner = machine_owner;
+            view.agent_host = self.host.clone();
             view.host_log = self
                 .host
                 .local_runtime(self.store.socket())

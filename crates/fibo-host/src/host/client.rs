@@ -328,16 +328,19 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Text(crate::devices::machine(&socket)?.id))
         }
         Request::RecognitionStatus => Ok(Reply::Recognition(recognition_status(&*lock(shared)?))),
-        Request::AgentCommands => {
-            // Only the registered executables. Never take a script from the window,
-            // or hold the workspace lock while the shell reads the user's profile.
-            let names: Vec<_> = fibo_core::agent::Agent::all()
-                .into_iter()
-                .map(|a| a.executable())
-                .collect();
-            Ok(Reply::AgentCommands(
-                fibo_platform::process::plugin::login_commands(&names),
-            ))
+        Request::AgentCommands | Request::AgentChoices => {
+            // Only registered executables. Never hold the workspace lock over a login.
+            let agents = fibo_core::agent::Agent::choices();
+            let names: Vec<_> = agents.iter().map(|a| a.executable.as_str()).collect();
+            let found = fibo_platform::process::plugin::login_commands(&names);
+            Ok(if matches!(request, Request::AgentChoices) {
+                Reply::AgentChoices { agents, found }
+            } else {
+                Reply::AgentCommands(found)
+            })
+        }
+        Request::AgentCommand { agent, resume } => {
+            launch::agent_command(&lock(shared)?.workspace, agent, resume.as_deref())
         }
         Request::Quotas => {
             // Plugins' files and commands are read outside the lock.

@@ -64,19 +64,24 @@ impl Workbench {
     /// Agent, folder, and the box that needs both.
     fn due_choice(&self, task: &Task, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
         let pick = Some(&self.tasks.due_start).filter(|p| p.task == task.id);
-        let agent = pick.and_then(|p| p.agent);
+        let agent = pick
+            .and_then(|p| p.agent)
+            .filter(|a| self.host.has_agent(*a));
         let cwd = pick.and_then(|p| p.cwd.clone()).or_else(|| {
             (self.workspace.spaces.iter())
                 .find(|s| s.id == task.space && !s.cwd.is_empty())
                 .map(|s| s.cwd.clone())
         });
         let mut agents = div().flex().flex_wrap().items_center().gap(px(T::S4));
-        for a in Agent::all() {
+        for a in self.host.agents() {
             let id = task.id.clone();
             agents = agents.child(
                 button(
-                    gpui::SharedString::from(format!("due-agent-{}", a.executable())),
-                    a.name(),
+                    gpui::SharedString::from(format!(
+                        "due-agent-{}",
+                        self.host.agent_executable(a)
+                    )),
+                    self.host.agent_name(a),
                 )
                 .h(px(T::ICON_HEIGHT))
                 .px(px(T::S6))

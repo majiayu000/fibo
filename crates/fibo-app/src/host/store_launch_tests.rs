@@ -149,6 +149,7 @@ fn launch_placed(
         task.map(Into::into),
         start_in.map(Into::into),
         false,
+        None,
     ))
     .1
 }
@@ -465,6 +466,7 @@ fn remote_tab_and_splits_attach_on_the_launch_stream() {
             None,
             Some("tab".into()),
             true,
+            None,
         ));
         assert_eq!(instance.as_deref(), Some("far"));
         assert!(matches!(reply.unwrap(), Reply::Workspace(_)) && error.is_none());
@@ -568,6 +570,7 @@ fn remote_resume_keeps_the_original_command_and_does_not_attach_a_writer() {
             None,
             None,
             false,
+            Some("fake".into()),
         ))
     });
     assert!(matches!(reply.unwrap(), Reply::Workspace(_)));
@@ -613,6 +616,7 @@ fn remote_command_split_reads_launches_and_places_on_one_link_without_taking_inp
             None,
             None,
             false,
+            Some("fake".into()),
         ))
     });
     assert!(matches!(reply.unwrap(), Reply::Workspace(_)));
@@ -624,4 +628,41 @@ fn remote_command_split_reads_launches_and_places_on_one_link_without_taking_inp
          Request::Edit { edit: Edit::SplitPane { target, .. }, .. }]
             if cwd == "/remote/sub" && target == "original"
     ));
+}
+
+#[test]
+fn an_agent_launch_and_its_worktree_never_follow_a_reused_socket() {
+    let (socket, fake) = serve("agent-instance", &[], false);
+    let (tx, _rx) = futures::channel::mpsc::unbounded();
+    let mut store = Store::new(socket, tx);
+    store.observe_instance("chosen");
+    for worktree in [None, Some(WorktreeStart::default())] {
+        let request = Request::Launch {
+            id: "new".into(),
+            space: "s".into(),
+            argv: vec!["chosen-shell".into(), "chosen-cli --only-there".into()],
+            cwd: "/tmp".into(),
+            cols: 100,
+            rows: 30,
+            scheme: Default::default(),
+            colors: None,
+            start: None,
+        };
+        let (_, reply, _, _) = futures::executor::block_on(store.launch(
+            Some("original".into()),
+            worktree,
+            None,
+            request,
+            Edit::CreateTab { tab: tab() },
+            None,
+            None,
+            false,
+            Some("chosen".into()),
+        ));
+        assert_eq!(
+            reply.unwrap_err().to_string(),
+            t!("后台连接已更换，请重新打开后再试")
+        );
+    }
+    assert!(fake.asked.lock().unwrap().is_empty());
 }

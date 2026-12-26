@@ -203,7 +203,7 @@ impl SettingsView {
         div()
             .relative()
             .child(
-                secondary("default-agent", selected.name())
+                secondary("default-agent", self.agent_host.agent_name(selected))
                     .w(px(T::SETTINGS_AGENT_WIDTH))
                     .justify_between()
                     .child("▾")
@@ -214,7 +214,8 @@ impl SettingsView {
                             Some((selected, selected))
                         };
                         if let Some((_, agent)) = this.agent_menu
-                            && let Some(ix) = Agent::all().iter().position(|a| *a == agent)
+                            && let Some(ix) =
+                                this.agent_host.agents().iter().position(|a| *a == agent)
                         {
                             this.agent_scroll.scroll_to_item(ix);
                         }
@@ -234,7 +235,9 @@ impl SettingsView {
                                     .when(self.agent_scroll.bounds_for_item(0).is_none(), |d| {
                                         let scroll = self.agent_scroll.clone();
                                         let view = cx.entity_id();
-                                        let ix = Agent::all()
+                                        let ix = self
+                                            .agent_host
+                                            .agents()
                                             .iter()
                                             .position(|a| *a == highlighted)
                                             .unwrap_or(0);
@@ -262,9 +265,10 @@ impl SettingsView {
                                         cx.stop_propagation();
                                         cx.notify();
                                     }))
-                                    .children(Agent::all().into_iter().map(|agent| {
+                                    .children(self.agent_host.agents().into_iter().map(|agent| {
                                         let change = Setting::DefaultAgent { seen, value: agent };
-                                        button(format!("agent-{}", agent.name()), agent.name())
+                                        let name = self.agent_host.agent_name(agent);
+                                        button(format!("agent-{name}"), name)
                                             .w_full()
                                             .justify_between()
                                             .when(agent == highlighted, |d| {
@@ -293,16 +297,21 @@ impl SettingsView {
             "escape" => self.agent_menu = None,
             "enter" | "space" => {
                 self.agent_menu = None;
-                self.change(
-                    cx,
-                    Setting::DefaultAgent {
-                        seen,
-                        value: highlighted,
-                    },
-                );
+                if self.agent_host.has_agent(highlighted) {
+                    self.change(
+                        cx,
+                        Setting::DefaultAgent {
+                            seen,
+                            value: highlighted,
+                        },
+                    );
+                }
             }
             "up" | "down" => {
-                let agents = Agent::all();
+                let agents = self.agent_host.agents();
+                if agents.is_empty() {
+                    return;
+                }
                 let i = agents.iter().position(|a| *a == highlighted).unwrap_or(0);
                 let next = if key == "down" {
                     (i + 1) % agents.len()

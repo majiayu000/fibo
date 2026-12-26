@@ -74,9 +74,6 @@ impl Workbench {
                 self.focus_terminal(&lost, window, cx);
                 return;
             }
-            if self.resume_unknown_here(session, cx) {
-                return;
-            }
             let resume = self.resume_for(session, continuing);
             self.launch_in_slot(
                 Launch {
@@ -156,21 +153,6 @@ impl Workbench {
         self.sync_panes(cx);
         true
     }
-    /// An attached machine's session whose Agent only that machine has installed: its
-    /// resume command is in that machine's plugin, not here, and guessing would start a new
-    /// conversation instead. Says so, and true when nothing should launch.
-    fn resume_unknown_here(&mut self, session: &AgentSession, cx: &mut Context<Self>) -> bool {
-        if !self.host.attached() || session.runtime.spec().is_some() {
-            return false;
-        }
-        self.error = Some(t!(
-            "{agent} 只装在 {host} 上，这里还接不上那段对话；请在那台的窗口里接着",
-            agent = session.runtime.name(),
-            host = self.host.name()
-        ));
-        cx.notify();
-        true
-    }
     /// Reopens a lost terminal in place, resuming the conversation it was running, even one
     /// you closed: this is you asking (the pane's button, its row), or a still open one.
     pub(super) fn reopen(&mut self, id: String, cx: &mut Context<Self>) {
@@ -183,9 +165,6 @@ impl Workbench {
         }
         let mut resume = None;
         if let Some(s) = interrupted_session(&self.workspace, &id).cloned() {
-            if self.resume_unknown_here(&s, cx) {
-                return;
-            }
             resume = Some(self.resume_for(&s, continuing));
         }
         self.launch_in_slot(
@@ -201,11 +180,45 @@ impl Workbench {
 
     fn resume_for(&self, session: &AgentSession, continuing: bool) -> Resume {
         Resume {
-            command: self.workspace.resume_command(session),
+            command: (!self.host.attached()).then(|| self.workspace.resume_command(session)),
             cwd: session.cwd.clone(),
             session: session.id.clone(),
             start: self.workspace.resume_start(session, continuing),
         }
+    }
+    /// Remote templates are resolved on demand. The returned text goes only to
+    /// the clipboard on a deliberate copy, never into the local shell.
+    pub(super) fn copy_resume(
+        &mut self,
+        key: &'static str,
+        session: &AgentSession,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.host.attached() {
+            self.copy_text(key, self.workspace.resume_command(session), cx);
+            return;
+        }
+        let host = self.host.clone();
+        let agent = session.runtime;
+        let id = session.id.clone();
+        let owner = self.store.instance().map(str::to_owned);
+        let revision = self.host.agent_revision();
+        let instance = owner.clone().unwrap_or_default();
+        let job =
+            cx.background_spawn(async move { host.agent_command(&instance, agent, Some(id)) });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                match this.agent_answer(owner.as_deref(), revision, result) {
+                    Ok((command, _)) => this.copy_text(key, command, cx),
+                    Err(e) => {
+                        this.error = Some(e.to_string());
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
     }
     /// Opens a conversation by its CLI id, as clicking its sidebar row does.
     #[cfg(feature = "visual-test")]

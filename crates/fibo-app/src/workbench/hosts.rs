@@ -64,6 +64,7 @@ pub(super) enum HostEvent {
     Home,
     Receipt(requests::Receipt),
     WorkBegan,
+    AgentsChanged,
     CancelPendingNotice,
     RevealWorkbench,
     /// Its sidebar toggle or ⌘\: the window's own sidebar folds or comes back.
@@ -118,6 +119,10 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         cx.subscribe_in(view, window, |this, view, event, window, cx| match event {
+            HostEvent::AgentsChanged => {
+                this.name_machine(&view.read(cx).host);
+                cx.notify();
+            }
             HostEvent::Receipt(receipt) => this.remote_receipt(receipt, cx),
             HostEvent::WorkBegan => this.work_began_on_view(view, cx),
             HostEvent::Home => this.show_home(window, cx),
@@ -305,7 +310,7 @@ impl Workbench {
                             this.see_remote_peek(cx);
                         })
                         .detach();
-                        this.name_machine(&host, &root);
+                        this.name_machine(&view.read(cx).host);
                         this.feed_machine(&host, &view, cx);
                         this.time_machine(host.clone(), socket_of(&root), window, cx);
                         this.hosts.views.push((host.clone(), view.clone()));
@@ -458,25 +463,10 @@ impl Workbench {
         }
     }
     /// Its name and id as its host gives them to phones, read when it was reached.
-    fn name_machine(&mut self, host: &str, root: &std::path::Path) {
-        let Some((id, name)) = crate::attach::Host::of(root).machine() else {
-            return;
-        };
-        let Some(machine) = self.machine_of(host) else {
-            return;
-        };
-        let agent_names = (fibo_core::agent::Agent::all().into_iter())
-            .map(|a| (a.key().to_lowercase(), a.name().to_owned()))
-            .collect();
-        crate::sync::lock(&machine.view).machine = Some(fibo_remote::protocol::Machine {
-            id: if id.is_empty() { host.to_owned() } else { id },
-            name: if name.is_empty() {
-                host.to_owned()
-            } else {
-                name
-            },
-            agent_names,
-        });
+    fn name_machine(&self, owner: &crate::attach::Host) {
+        if let Some(machine) = self.machine_of(&owner.name()) {
+            crate::sync::lock(&machine.view).machine = owner.machine_info();
+        }
     }
     /// The workbench of machine `host` in machines.json, once reached; drawn or not.
     pub(super) fn machine_view_by_host(&self, host: &str) -> Option<Entity<Workbench>> {

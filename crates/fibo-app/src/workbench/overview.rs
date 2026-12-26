@@ -446,7 +446,7 @@ impl Workbench {
                         .child(label(format!(
                             "{} · {} · {} · {}",
                             self.session_hidden(s).unwrap_or(""),
-                            s.runtime.executable(),
+                            self.host.agent_executable(s.runtime),
                             s.cli_session_id,
                             s.cwd
                         )))

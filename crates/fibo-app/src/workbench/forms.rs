@@ -213,31 +213,56 @@ impl Workbench {
         if self.tasks.found.is_some() || self.tasks.probing {
             return;
         }
+        let host = self.host.clone();
+        let instance = self.store.instance().map(str::to_owned);
+        if host.attached() && instance.is_none() {
+            return;
+        }
         self.tasks.probing = true;
-        let names: Vec<String> = Agent::all()
-            .into_iter()
-            .map(|a| a.executable().to_owned())
-            .collect();
+        let asked = self.host.agent_revision();
+        let expected = instance.clone();
         let socket = self.store.socket().to_owned();
         cx.spawn(async move |this, cx| {
-            use fibo_core::protocol::{Reply, Request, rpc};
-            let asked = names;
-            let found = cx
+            let answer = cx
                 .background_spawn(async move {
-                    match rpc(&socket, &Request::AgentCommands) {
-                        Ok(Reply::AgentCommands(Some(names))) => Some(names.into_iter().collect()),
-                        // An old host or unsupported shell cannot tell us what's missing.
-                        _ => None,
+                    if host.attached() {
+                        host.ask_agent(
+                            instance.as_deref().unwrap_or_default(),
+                            &Request::AgentChoices,
+                        )
+                    } else {
+                        rpc(&socket, &Request::AgentCommands)
                     }
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let now: Vec<String> = Agent::all()
-                    .into_iter()
-                    .map(|a| a.executable().to_owned())
-                    .collect();
-                if this.tasks.probe_answered(&asked, &now, found) {
+                if this.host.attached() && expected.as_deref() != this.store.instance() {
+                    this.tasks.probing = false;
                     this.probe_agents(cx);
+                    return;
+                }
+                let (agents, found, error) = match answer {
+                    Ok(Reply::AgentChoices { agents, found }) => (Some(agents), found, None),
+                    Ok(Reply::AgentCommands(found)) if !this.host.attached() => (None, found, None),
+                    Err(e) if this.host.attached() => (None, None, Some(e.to_string())),
+                    _ => (None, None, None),
+                };
+                if this.tasks.probe_answered(
+                    asked,
+                    this.host.agent_revision(),
+                    found.map(|names| names.into_iter().collect()),
+                ) {
+                    this.probe_agents(cx);
+                } else if let Some(e) = error {
+                    this.error = Some(e);
+                } else if let Some(agents) = agents {
+                    this.host.set_agents(agents);
+                    if this.hosts.embedded {
+                        cx.emit(hosts::HostEvent::AgentsChanged);
+                    }
+                    if let Some(view) = &this.settings {
+                        view.update(cx, |_, cx| cx.notify());
+                    }
                 }
                 cx.notify();
             });

@@ -482,22 +482,21 @@ impl Workbench {
         let mut this = Self::initial(host, store, workspace, nav, search, cx);
         this.sidebar = sidebar_list::SidebarPrefs::load();
         this.machines = Self::start_machines(&this.host);
+        // An attached machine supplies its choices after the first greeting.
+        let welcome = this.first_run.on;
+        this.first_run.on &= !this.host.attached();
         if embedded {
             this.hosts.embedded = true;
-            // The welcome is this machine's (its marker is read here), never another's.
-            this.first_run.on = false;
             return this;
         }
         this.sync_panes(cx);
         this.follow_machines_file(cx);
         this.read_hooks(cx);
-        // Which Agent CLIs this machine has, once, in the background: the empty tab greys
-        // out the missing ones instead of starting a shell that says 「command not found」.
         this.probe_agents(cx);
         // A fresh install is greeted where the empty tab is, instead of with a bare shell.
         if this.first_run.on {
             this.start_first_run(cx);
-        } else if this.workspace.terminals.is_empty() && !this.nav.overview() {
+        } else if !welcome && this.workspace.terminals.is_empty() && !this.nav.overview() {
             this.launch(false, None, cx);
         }
         this

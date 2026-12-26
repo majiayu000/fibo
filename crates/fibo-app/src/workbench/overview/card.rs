@@ -90,7 +90,7 @@ impl Workbench {
             } else {
                 t!("托管")
             },
-            session.runtime.executable(),
+            self.host.agent_executable(session.runtime),
             (self.workspace.session_space(&session))
                 .and_then(|id| self.workspace.spaces.iter().find(|s| s.id == id))
                 .map_or(t!("外部"), |s| s.name.as_str()),

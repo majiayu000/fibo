@@ -77,6 +77,25 @@ impl Workbench {
             .filter(|o| o.origin.still_here(self))
     }
 
+    /// A command in flight during a plugin refresh or a host restart is stale,
+    /// even when the new declaration has the same key and executable.
+    pub(super) fn agent_answer(
+        &self,
+        instance: Option<&str>,
+        revision: u64,
+        result: std::io::Result<(String, Vec<String>)>,
+    ) -> std::io::Result<(String, Vec<String>)> {
+        if instance != self.store.instance() {
+            return Err(std::io::Error::other(t!(
+                "后台连接已更换，请重新打开后再试"
+            )));
+        }
+        if revision != self.host.agent_revision() {
+            return Err(std::io::Error::other(t!("Agent 声明已更新，请重新选择")));
+        }
+        result
+    }
+
     pub(super) fn launch(&mut self, split: bool, task: Option<String>, cx: &mut Context<Self>) {
         self.launch_in_slot(
             Launch {
@@ -105,6 +124,11 @@ impl Workbench {
         if self.store.busy() {
             // The picks wait with the launch they were made for, not in the window.
             (launch.agent, launch.run, launch.beside) = (agent, run, beside);
+            if self.host.attached()
+                && (agent.is_some() || launch.task.is_some() || launch.resume.is_some())
+            {
+                launch.agent_instance = Some(self.store.instance().unwrap_or_default().to_owned());
+            }
             self.store.admit_launch(&launch);
             return;
         }
@@ -134,6 +158,7 @@ impl Workbench {
             another,
             worktree,
             resume,
+            agent_instance,
             ..
         } = launch;
         // A queued ordinary start may resume after a peer's workspace already arrived.
@@ -264,20 +289,35 @@ impl Workbench {
         let origin = task
             .zip(guarded_agent)
             .map(|(task, agent)| TaskLaunch::capture(self, task, agent));
-        let start = if resume.is_some() {
-            None
-        } else {
-            start_command(agent, task, pending.as_ref().map(|(c, _)| c.as_str())).map(
-                |(command, text)| {
-                    let handoff = task.map(|t| self.task_handoff(t));
-                    (command, handoff.or(text))
-                },
-            )
-        };
-        let command = resume.as_ref().map(|r| r.command.as_str()).or_else(|| {
-            guarded_agent.as_ref()?;
-            start.as_ref().map(|(command, _)| command.as_str())
+        // A plugin action wins over a stray pick, but never over a task.
+        let picked = branch
+            .as_ref()
+            .map(|b| b.agent)
+            .or_else(|| task.map(|t| agent.unwrap_or(t.agent)))
+            .or_else(|| agent.filter(|_| pending.is_none()));
+        let remote = resume
+            .as_ref()
+            .map(|r| r.start.agent)
+            .or(picked)
+            .filter(|_| self.host.attached());
+        let owner = remote.map(|_| {
+            agent_instance.unwrap_or_else(|| self.store.instance().unwrap_or_default().to_owned())
         });
+        let revision = self.host.agent_revision();
+        let handoff = task
+            .filter(|_| resume.is_none())
+            .map(|t| self.task_handoff(t));
+        let mut start = if resume.is_some() || remote.is_some() {
+            None
+        } else if let Some(b) = &branch {
+            Some(b.agent.command())
+        } else {
+            start_command(agent, task, pending.as_ref().map(|(c, _)| c.as_str())).map(|s| s.0)
+        };
+        let command = resume
+            .as_ref()
+            .and_then(|r| r.command.as_deref())
+            .or_else(|| guarded_agent.and(start.as_deref()));
         let argv = launch_argv(self.host.shell(), command);
         let mut tab = if split {
             let tab = match replace.as_deref() {
@@ -397,7 +437,7 @@ impl Workbench {
         // The conversation it resumes is the one this terminal runs: the host is told, for a
         // CLI whose command line it reads no conversation from (OpenCode).
         let resumed = resume.map(|r| r.start);
-        let request = Request::Launch {
+        let mut request = Request::Launch {
             id: terminal.clone(),
             space: space.id,
             argv,
@@ -419,6 +459,7 @@ impl Workbench {
             && task_id.is_none()
             && worktree.is_none()
             && branch.is_none()
+            && remote.is_none()
             && start.is_none();
         if direct {
             self.layout.opening = Some(Opening {
@@ -440,17 +481,56 @@ impl Workbench {
         let spaces =
             (!direct && new_tab && branch.is_none()).then(|| self.workspace.spaces.clone());
         let sent = self.store.instance().map(str::to_owned);
-        let job = cx.background_spawn(self.store.launch(
-            cwd_source,
-            worktree,
-            spaces,
-            request,
-            place,
-            task_id.clone(),
-            (direct || guarded_agent.is_some()).then(|| tab_id.clone()),
-            direct,
-        ));
+        let host = self.host.clone();
         cx.spawn(async move |this, cx| {
+            // Resolve before making a worktree or opening a shell. Only this
+            // workbench's own launch and pane ever receive the resolved line.
+            if let Some(agent) = remote {
+                let resume = resuming.clone();
+                let instance = owner.clone().unwrap_or_default();
+                let resolved = cx
+                    .background_spawn(async move { host.agent_command(&instance, agent, resume) })
+                    .await;
+                let Ok(Some((command, invocation))) = this.update(cx, |this, cx| {
+                    match this.agent_answer(owner.as_deref(), revision, resolved) {
+                        Ok(answer) => Some(answer),
+                        Err(e) => {
+                            this.end_busy();
+                            this.error = Some(t!("没能启动：{e}", e));
+                            this.run_waiting(cx);
+                            None
+                        }
+                    }
+                }) else {
+                    return;
+                };
+                if let Request::Launch {
+                    argv,
+                    start: Some(_),
+                    ..
+                } = &mut request
+                {
+                    *argv = invocation;
+                }
+                if resuming.is_none() {
+                    start = Some(command);
+                }
+            }
+            let Ok(job) = this.update(cx, |this, cx| {
+                cx.background_spawn(this.store.launch(
+                    cwd_source,
+                    worktree,
+                    spaces,
+                    request,
+                    place,
+                    task_id,
+                    (direct || guarded_agent.is_some()).then(|| tab_id.clone()),
+                    direct,
+                    owner.clone(),
+                ))
+            }) else {
+                return;
+            };
             let (instance, reply, sync_error, stream) = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.end_busy();
@@ -468,6 +548,13 @@ impl Workbench {
                         this.apply_host_workspace(instance.as_deref(), w, cx);
                         if new_work && this.hosts.embedded {
                             cx.emit(super::hosts::HostEvent::WorkBegan);
+                        }
+                        if remote.is_some() && revision != this.host.agent_revision() {
+                            this.error = Some(
+                                t!("终端已打开，但 Agent 声明已更新，请先核对启动结果").into(),
+                            );
+                            this.run_waiting(cx);
+                            return;
                         }
                         if direct {
                             let opening = this.layout.opening.take().filter(|o| {
@@ -527,25 +614,43 @@ impl Workbench {
                             if this.workspace.terminals.iter().any(|t| {
                                 t.id == terminal && t.cwd == branch.cwd && t.space == branch.space
                             }) {
-                                if let Some(pane) = &destination {
+                                if let (Some(pane), Some(command)) = (&destination, start) {
                                     pane.update(cx, |pane, cx| {
-                                        pane.start_reply_draft(branch.agent, branch.draft, cx)
+                                        pane.start_reply_draft(
+                                            branch.agent,
+                                            command,
+                                            branch.draft,
+                                            owner,
+                                            cx,
+                                        )
                                     });
                                 }
                             } else {
                                 this.error = Some(t!("原会话目录已不可用，支线草稿未放入").into());
                                 cx.notify();
                             }
-                        } else if let (Some((command, text)), Some(pane)) = (&start, &destination) {
+                        } else if let (Some(command), Some(pane)) = (start, &destination) {
                             pane.update(cx, |pane, cx| {
-                                pane.start_agent(command, text.clone(), guarded_agent, cx)
+                                pane.start_agent(
+                                    picked,
+                                    command,
+                                    handoff,
+                                    guarded_agent.is_some(),
+                                    owner,
+                                    cx,
+                                )
                             });
                         }
                         if this.store.behind(this.workspace.revision) {
                             this.sync(cx);
                         }
                     }
-                    Ok(Reply::Workspace(_)) => this.sync(cx),
+                    Ok(Reply::Workspace(_)) => {
+                        if remote.is_some() {
+                            this.error = Some(t!("后台连接已更换，请重新打开后再试").into());
+                        }
+                        this.sync(cx);
+                    }
                     Ok(_) => {
                         if let Some(e) = sync_error {
                             this.error =

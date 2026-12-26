@@ -75,12 +75,13 @@ impl Workbench {
     pub(super) fn plugins_read_again(&mut self, cx: &mut Context<Self>) {
         forget();
         self.sidebar.wasm = Default::default();
-        self.tasks.found = None;
-        // The welcome page lists what the shell finds and nothing else asks for it there.
-        if self.first_run.on {
-            self.probe_agents(cx);
-        }
+        self.refresh_agent_choices(cx);
         cx.refresh_windows();
+    }
+    fn refresh_agent_choices(&mut self, cx: &mut Context<Self>) {
+        self.host.forget_agents();
+        self.tasks.found = None;
+        self.probe_agents(cx);
     }
     /// Only this machine's host can invalidate the process-wide plugin directory.
     pub(super) fn follow_plugins(&mut self, revision: u64, cx: &mut Context<Self>) {
@@ -91,7 +92,11 @@ impl Workbench {
             }
             Some(PluginRefresh::Attached) => {
                 self.host.ask_quotas_again();
+                self.refresh_agent_choices(cx);
                 cx.notify();
+            }
+            None if self.host.attached() && self.host.agent_revision() == 0 => {
+                self.refresh_agent_choices(cx);
             }
             None => (),
         }
