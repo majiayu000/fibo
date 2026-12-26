@@ -59,6 +59,7 @@ pub(super) enum Hit {
         hidden: usize,
     },
 }
+#[derive(Clone)]
 pub(super) struct Section {
     pub title: Option<&'static str>,
     /// What the heading says at its right: the count, sometimes with a note.
@@ -117,6 +118,7 @@ pub(super) struct Search {
     field: Entity<Field>,
     view: Entity<PaletteView>,
     last_key: std::cell::RefCell<PaletteKey>,
+    sessions: std::cell::RefCell<Option<search::SessionSections>>,
     observed_query: String,
     /// The selected row in the palette, counted across all groups.
     index: usize,
@@ -182,6 +184,7 @@ impl Search {
             field: search,
             view,
             last_key: std::cell::RefCell::new(PaletteKey::default()),
+            sessions: Default::default(),
             observed_query: String::new(),
             index: 0,
             scroll: gpui::ScrollHandle::new(),
@@ -234,6 +237,7 @@ impl Search {
     /// Hides the palette without the refocus that closing it from its own keys does.
     pub(super) fn hide(&mut self) {
         self.open = false;
+        self.sessions.take();
         self.message_search = None;
         self.remote_searches.clear();
         self.opened_message = None;
@@ -444,7 +448,7 @@ impl Workbench {
                 })
             })
             .child(if query.is_empty() {
-                let sessions = self.searchable().len();
+                let sessions = self.visible_sessions().count();
                 t!("只搜索已索引的内容 · {sessions} 个会话", sessions)
             } else {
                 t!("只搜索已索引的内容").into()
@@ -554,7 +558,7 @@ impl Workbench {
     /// Nothing matched: what was searched, smaller searches that do find something, and
     /// a session to start instead.
     fn no_results(&self, query: &str, cx: &Context<Self>) -> gpui::Div {
-        let visible = self.searchable();
+        let visible = self.visible_sessions().count();
         let tries: Vec<String> = split_terms(query)
             .into_iter()
             .filter(|t| !self.search_sections(t).is_empty())
@@ -613,7 +617,7 @@ impl Workbench {
                     .text_size(px(T::META))
                     .text_color(T::color(T::muted()))
                     .font_features(T::tabular())
-                    .child(t!("会话标题 {len}", len = visible.len()))
+                    .child(t!("会话标题 {len}", len = visible))
                     .child(t!("待办 {len}", len = self.workspace.tasks.len())),
             )
             .child(suggestions)

@@ -188,3 +188,38 @@ fn a_search_result_cannot_install_from_the_previous_connection(cx: &mut TestAppC
         assert_eq!(p.search.current_match, Some(2));
     });
 }
+
+#[gpui::test]
+fn searching_a_snapshot_preserves_scrollback_rows_and_wide_cells(cx: &mut TestAppContext) {
+    let (pane, cx) = pane(cx);
+    let expected = pane.update_in(cx, |p, window, cx| {
+        let mut vt = fibo_core::terminal::Vt::new(40, 3).unwrap();
+        vt.feed("a中e\u{301}\r\nsecond\r\nthird\r\nlast中e\u{301}".as_bytes());
+        let expected = vt.search("中e\u{301}").unwrap();
+        assert_eq!(
+            (expected[0].row, expected[0].col, expected[0].cols),
+            (0, 1, 3)
+        );
+        p.connection.state.lock().unwrap().vt = Some(vt);
+        p.open_restored_search("中e\u{301}", true, None, window, cx);
+        expected
+    });
+    cx.run_until_parked();
+    pane.read_with(cx, |p, _| assert_eq!(p.search.matches, expected));
+}
+
+#[gpui::test]
+fn editing_while_a_search_runs_discards_the_old_response(cx: &mut TestAppContext) {
+    let (pane, cx) = pane(cx);
+    pane.update_in(cx, |p, window, cx| {
+        p.connection.state.lock().unwrap().vt = Some(search_history("old"));
+        p.open_restored_search("needle", true, None, window, cx);
+        p.search
+            .field
+            .as_ref()
+            .unwrap()
+            .update(cx, |f, _| f.set_text("other"));
+    });
+    cx.run_until_parked();
+    pane.read_with(cx, |p, _| assert!(p.search.matches.is_empty()));
+}
