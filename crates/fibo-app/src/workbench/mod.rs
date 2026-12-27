@@ -474,7 +474,9 @@ impl Workbench {
         let nav = Nav::new(space, tab, overview);
         let mut this = Self::initial(host, store, workspace, nav, search, cx);
         this.sidebar = sidebar_list::SidebarPrefs::load();
-        this.machines = Self::start_machines(&this.host);
+        if !embedded {
+            this.machines = Self::start_machines(&this.host);
+        }
         // An attached machine supplies its choices after the first greeting.
         let welcome = this.first_run.on;
         this.first_run.on &= !this.host.attached();

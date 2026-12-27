@@ -288,3 +288,157 @@ fn a_new_manager_dismisses_the_previous_terminals_confirmation(cx: &mut TestAppC
     click(cx, "manager-again");
     assert!(cx.debug_bounds("manager-with-claude").is_some());
 }
+
+fn linked_window(
+    cx: &mut TestAppContext,
+    workspace: Workspace,
+) -> (Entity<Workbench>, Entity<Workbench>, &mut VisualTestContext) {
+    let (view, cx) = window(cx, stepped(1));
+    let duty = view.update_in(cx, |w, window, cx| {
+        w.leave_overview(cx);
+        let duty = cx.new(|cx| {
+            let (tx, _) = futures::channel::mpsc::unbounded();
+            let socket = std::env::temp_dir().join(format!("duty-{}.sock", id()));
+            let store = Store::new(socket, tx);
+            let host = crate::attach::Host::of(store.socket());
+            let search = Search::new(window, cx);
+            let mut duty = Workbench::initial(host, store, workspace, Nav::default(), search, cx);
+            duty.hosts.embedded = true;
+            duty
+        });
+        w.subscribe_host(&duty, window, cx);
+        w.hosts.views.push(("local:manager".into(), duty.clone()));
+        duty
+    });
+    cx.run_until_parked();
+    (view, duty, cx)
+}
+
+#[gpui::test]
+fn linked_manager_reuses_the_running_conversation_in_the_same_window(cx: &mut TestAppContext) {
+    let (view, duty, cx) = linked_window(cx, managed(ProcessState::Running, None, true));
+    for _ in 0..2 {
+        click(cx, "manager");
+        assert_eq!(
+            view.read_with(cx, |w, _| w.hosted_view()),
+            Some(duty.clone())
+        );
+        assert!(duty.read_with(cx, |w, _| w.manager_open()
+            && w.talk_terminal() == Some("m")));
+        assert!(cx.debug_bounds("manager-talk").is_some());
+        assert!(cx.debug_bounds("manager-step-a-部署").is_some());
+        assert!(cx.debug_bounds("manager-again").is_none());
+        assert!(!starting(&duty, cx));
+        click(cx, "manager");
+        assert!(view.read_with(cx, |w, _| w.hosted_view().is_none() && !w.manager_open()));
+    }
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn unavailable_link_does_not_offer_to_start_another_manager(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, stepped(1));
+    let dir = std::env::temp_dir().join(format!("fibo-offline-{}", id()));
+    std::fs::create_dir(&dir).unwrap();
+    let link = dir.join("manager-host");
+    std::os::unix::fs::symlink("manager-on-offline", &link).unwrap();
+    view.update(cx, |w, cx| {
+        w.leave_overview(cx);
+        let (tx, _) = futures::channel::mpsc::unbounded();
+        w.store = Store::new(dir.join("workbench.sock"), tx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click(cx, "manager");
+    assert!(view.read_with(cx, |w, _| w.error.is_some()
+        && !w.manager_open()
+        && w.hosted_view().is_none()));
+    assert!(cx.debug_bounds("manager-start").is_none());
+    assert!(!starting(&view, cx));
+    std::fs::remove_file(link).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
+fn waiting_for_me() -> Workspace {
+    let mut w = managed(ProcessState::Running, None, true);
+    let mut ask = step(
+        "定负责人",
+        &[],
+        StepMark::Asks("请负责人先检查日志可以吗？".into()),
+    );
+    ask.from = Some("ms".into());
+    w.task_steps.as_mut().unwrap().insert(
+        "a".into(),
+        vec![
+            ask,
+            step("查看日志", &[("a", "定负责人")], StepMark::Open),
+            step("回复工单", &[("a", "查看日志")], StepMark::Open),
+        ],
+    );
+    w
+}
+#[gpui::test]
+fn linked_progress_uses_the_width_left_after_the_sidebar(cx: &mut TestAppContext) {
+    let (_view, _duty, cx) = linked_window(cx, waiting_for_me());
+    click(cx, "manager");
+    let node = cx.debug_bounds("manager-step-a-定负责人").unwrap();
+    assert!(
+        node.size.width >= px(grid::COLUMN_MIN),
+        "visible step width = {:?}",
+        node.size.width
+    );
+    click(cx, "manager-step-a-定负责人");
+    assert!(cx.debug_bounds("manager-detail").is_some());
+    click(cx, "manager-question-a-定负责人");
+    assert!(cx.debug_bounds("manager-detail").is_none());
+}
+#[gpui::test]
+fn linked_answer_names_the_question_and_focuses_the_same_manager(cx: &mut TestAppContext) {
+    let (_view, duty, cx) = linked_window(cx, waiting_for_me());
+    click(cx, "manager");
+    click(cx, "manager-answer-a-定负责人");
+    assert!(duty.read_with(cx, |w, _| w.manager_open()
+        && w.talk_terminal() == Some("m")));
+    assert!(cx.debug_bounds("manager-reply-context").is_some());
+    assert!(typing(&duty, cx));
+    assert!(!starting(&duty, cx));
+    click(cx, "manager-hide");
+    click(cx, "manager-answer-a-定负责人");
+    assert!(cx.debug_bounds("manager-reply-context").is_some());
+    assert!(typing(&duty, cx));
+}
+
+#[gpui::test]
+fn remote_space_opens_the_same_duty_manager(cx: &mut TestAppContext) {
+    let (view, duty, cx) = linked_window(cx, waiting_for_me());
+    let remote = view.update_in(cx, |w, window, cx| {
+        let remote = cx.new(|cx| {
+            let (tx, _) = futures::channel::mpsc::unbounded();
+            let socket = std::env::temp_dir().join(format!("remote-{}/workbench.sock", id()));
+            let store = Store::new(socket, tx);
+            let path = store.socket();
+            let host = crate::attach::as_far(path, || crate::attach::Host::of(path));
+            assert!(host.attached());
+            let search = Search::new(window, cx);
+            let mut space = fixture();
+            space.spaces[0].name = "Project".into();
+            let mut child = Workbench::initial(host, store, space, Nav::default(), search, cx);
+            child.hosts.embedded = true;
+            child
+        });
+        w.subscribe_host(&remote, window, cx);
+        w.hosts.views.push(("studio".into(), remote.clone()));
+        w.draw_host("studio".into(), cx);
+        cx.notify();
+        remote
+    });
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |w, _| w.hosted_view() == Some(remote.clone())));
+    click(cx, "manager");
+    assert!(view.read_with(cx, |w, _| w.hosted_view() == Some(duty.clone())));
+    assert!(duty.read_with(cx, |w, _| w.manager_open()
+        && w.talk_terminal() == Some("m")));
+    assert!(cx.debug_bounds("manager-step-a-定负责人").is_some());
+    assert!(cx.debug_bounds("manager-again").is_none());
+    assert!(!starting(&remote, cx) && !starting(&duty, cx));
+}

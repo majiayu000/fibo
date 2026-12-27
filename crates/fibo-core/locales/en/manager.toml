@@ -1,6 +1,13 @@
 # The window's 总管 page (workbench/overview/manager).
 
 [manager]
+"正在回答「{name}」" = "Answering “{name}”"
+"带入题目" = "Insert reference"
+"只把任务和步骤名放入输入框，按回车才发送" = "Insert the task and step names. Press Enter to send."
+"关于「{title}」的「{name}」，我的回答是" = "My answer for “{name}” in “{title}” is "
+"暂时连不上正在值守的总管，请稍后再点「总管」重试。{e}" = "Cannot reach the manager on duty. Click Manager to retry in a moment. {e}"
+"值守总管暂时离线，恢复连接后可继续原对话。" = "The manager on duty is offline. Continue this conversation when it reconnects."
+"值守总管没有在运行" = "The manager on duty is not running"
 "总管" = "Manager"
 "总管的对话已变化，请重新确认要结束的对话" = "The manager's conversation changed. Confirm which one to end again."
 "总管还没有对话可以接着，先开始一个" = "The manager has no conversation to go on with yet; start one first"

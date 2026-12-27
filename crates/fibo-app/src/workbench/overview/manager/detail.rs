@@ -61,33 +61,69 @@ impl Workbench {
             true => t!("{step}：{line}", step = step.at.name, line = text),
             false => text,
         };
+        let line = self.line_under(
+            self.step_glyph(step.state, cx),
+            text,
+            step.state == StepState::Waits,
+        );
+        let select = (f.task.id.clone(), step.at.name.clone());
+        let row = format!("manager-question-{}-{}", f.task.id, step.at.name);
+        Some(
+            line.id(gpui::SharedString::from(row.clone()))
+                .debug_selector(move || row)
+                .cursor_pointer()
+                .rounded(px(T::CONTROL_RADIUS))
+                .hover(|s| s.bg(T::color(T::button_hover())))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_step(&select, cx)))
+                .children(self.step_action(f, step, false, cx))
+                .into_any_element(),
+        )
+    }
+    fn step_action(
+        &self,
+        f: &Flow,
+        step: &FlowStep,
+        detail: bool,
+        cx: &Context<Self>,
+    ) -> Option<gpui::AnyElement> {
         // A question written down is answered where it was written; a conversation's own, in it.
         let listed = |id: &String| self.workspace.agent_sessions.iter().any(|s| s.id == *id);
         let answer = match step.state {
             StepState::Asks => (step.at.from.clone().filter(listed))
                 .or_else(|| step.session.map(|s| s.id.clone()))
                 .map(|id| (id, t!("去回答"))),
-            StepState::Session(_) => step.session.map(|s| (s.id.clone(), t!("打开会话"))),
+            _ if detail || matches!(step.state, StepState::Session(_)) => {
+                step.session.map(|s| (s.id.clone(), t!("打开会话")))
+            }
             _ => None,
         };
-        let line = self.line_under(
-            self.step_glyph(step.state, cx),
-            text,
-            step.state == StepState::Waits,
-        );
-        let key = format!("manager-answer-{}-{}", f.task.id, step.at.name);
-        Some(
-            line.children(answer.map(|(id, label)| {
-                quiet(button(key, label))
-                    .h(px(T::SEGMENT_HEIGHT))
-                    .mt(px(-T::S2))
-                    .flex_shrink_0()
-                    .on_click(cx.listener(move |this, _, window, cx| {
+        let target = (f.task.id.clone(), step.at.name.clone());
+        let key = if detail {
+            "manager-detail-answer".to_owned()
+        } else {
+            format!("manager-answer-{}-{}", f.task.id, step.at.name)
+        };
+        answer.map(|(id, label)| {
+            quiet(button(key.clone(), label))
+                .debug_selector(move || key)
+                .h(px(T::SEGMENT_HEIGHT))
+                .mt(px(-T::S2))
+                .flex_shrink_0()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    if let Manager::Up {
+                        session: Some(s), ..
+                    } = this.workspace.manager()
+                        && s.id == id
+                    {
+                        this.overview.manager.talk.answering = Some(target.clone());
+                        this.hide_talk(false, cx);
+                    } else {
                         this.open_by_id(&id, window, cx);
-                    }))
-            }))
-            .into_any_element(),
-        )
+                    }
+                }))
+                .into_any_element()
+        })
     }
     /// The todo is done when the user says so; the note is what they go by.
     fn finished_line(&self, f: &Flow, cx: &Context<Self>) -> gpui::AnyElement {
@@ -118,6 +154,9 @@ impl Workbench {
         let w = &self.workspace;
         let mut words: Vec<(&'static str, String)> = vec![];
         match (&step.at.mark, step.state) {
+            (StepMark::Asks(text), StepState::Asks) | (StepMark::Waits(text), StepState::Waits) => {
+                words.push((step.state.label(), text.clone()));
+            }
             (StepMark::Done { said, left }, _) => {
                 words.push((t!("结果"), said.clone()));
                 words.extend(left.iter().map(|left| (t!("没做到"), left.clone())));
@@ -137,10 +176,7 @@ impl Workbench {
             }
             _ => {}
         }
-        // Its own words are its result until one is written down; what it asks stands above.
-        if let (Some(session), StepState::Session(status)) = (step.session, step.state)
-            && !status.blocked()
-        {
+        if let (Some(session), StepState::Session(status)) = (step.session, step.state) {
             let label = match status.moving() {
                 true => t!("交代的"),
                 false => t!("最后说"),
@@ -149,11 +185,10 @@ impl Workbench {
         }
         words.push((t!("记录于"), fibo_core::time::ago(step.at.at, at)));
         let agent = step.agent();
-        let open = step.session.map(|s| s.id.clone());
         let who = step.who(w);
         Some(
             div()
-                .mt(px(T::S12))
+                .mb(px(T::S8))
                 .p(px(T::S12))
                 .rounded(px(T::CARD_RADIUS))
                 .bg(T::color(T::raised()))
@@ -163,7 +198,14 @@ impl Workbench {
                 .text_size(px(T::BODY_SIZE))
                 .child(
                     div()
+                        .text_size(px(T::SMALL))
+                        .text_color(T::color(T::secondary()))
+                        .child(f.task.title.clone()),
+                )
+                .child(
+                    div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap(px(T::S8))
                         .children(
@@ -189,13 +231,7 @@ impl Workbench {
                                     who.unwrap_or_else(|| StepState::Unassigned.label().to_owned()),
                                 ),
                         )
-                        .children(open.map(|id| {
-                            quiet(button("manager-open-step", t!("打开会话")))
-                                .h(px(T::SEGMENT_HEIGHT))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.open_by_id(&id, window, cx);
-                                }))
-                        }))
+                        .children(self.step_action(f, step, true, cx))
                         .child(
                             button("manager-close-step", t!("收起"))
                                 .h(px(T::SEGMENT_HEIGHT))
@@ -221,8 +257,6 @@ impl Workbench {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .line_clamp(8)
-                                .text_ellipsis()
                                 .text_color(T::color(T::body()))
                                 .child(text),
                         )

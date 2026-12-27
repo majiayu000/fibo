@@ -402,6 +402,7 @@ impl Theme {
     pub const VIEW_GLYPH: f32 = 14.;
     pub const CARD_MIN: f32 = 300.;
     pub const OVERVIEW_X: f32 = 28.;
+    pub const MANAGER_QUESTION_MAX_HEIGHT: f32 = 128.;
     pub const SEARCH_HEIGHT: f32 = 260.;
     pub const MENU_WIDTH: f32 = 230.;
     pub const HERE_WIDTH: f32 = 340.;

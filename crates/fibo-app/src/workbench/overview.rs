@@ -182,6 +182,10 @@ impl Workbench {
     }
     /// Back to the tab that was in view, its focused pane taking the keyboard again.
     pub(super) fn leave_overview(&mut self, cx: &mut Context<Self>) {
+        if self.linked_manager() && self.manager_open() {
+            cx.emit(hosts::HostEvent::Home);
+            return;
+        }
         if self.hosts.embedded && (self.overview.show_closed || self.nav.drawer_over_board) {
             self.overview.show_closed = false;
             self.overview.drawer = None;

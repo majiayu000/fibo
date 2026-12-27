@@ -15,7 +15,7 @@ const LANE: f32 = 6.;
 /// How far a wire to the next row goes out past the boxes.
 const AROUND: f32 = 10.;
 /// Narrower than this a box says nothing.
-const COLUMN_MIN: f32 = 150.;
+pub(super) const COLUMN_MIN: f32 = 150.;
 const COLUMNS_MOST: usize = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

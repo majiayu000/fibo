@@ -217,14 +217,15 @@ impl Workbench {
         );
         self.node(format!("manager-step-{task}-{name}"), &look)
             .aria_label(t!("{step}：{line}", step = name, line))
-            .when(chosen, |d| d.border_color(T::color(T::secondary())))
+            .when(chosen, |d| {
+                d.border_color(T::color(T::link()))
+                    .bg(T::color(T::selection()))
+            })
             .child(first)
             .child(second)
             .on_click(cx.listener(move |this, _, _, cx| {
                 let step = (task.clone(), name.clone());
-                let page = &mut this.overview.manager;
-                page.selected = (page.selected.as_ref() != Some(&step)).then_some(step);
-                cx.notify();
+                this.toggle_step(&step, cx);
             }))
             .into_any_element()
     }

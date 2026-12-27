@@ -15,6 +15,8 @@ const BOTH: f32 = 900.;
 pub(in crate::workbench) struct Talk {
     /// 收起: only the progress is shown.
     pub(super) hidden: bool,
+    /// Which task and step the user is answering, without touching their draft.
+    pub(super) answering: Option<(String, String)>,
     /// The terminal asked for, until it appears or the host answers.
     pub(super) starting: Option<String>,
     /// Why it did not start.
@@ -46,9 +48,12 @@ impl Workbench {
     }
     /// The main column's width.
     pub(super) fn page_width(&self, window: &Window) -> f32 {
-        let sidebar = match self.sidebar.collapsed || self.hosts.embedded {
-            true => 0.,
-            false => self.sidebar_width(),
+        let sidebar = if self.hosts.embedded {
+            self.hosts.beside.unwrap_or(0.)
+        } else if self.sidebar.collapsed {
+            0.
+        } else {
+            self.sidebar_width()
         };
         f32::from(window.viewport_size().width) - sidebar
     }
@@ -70,8 +75,17 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         if self.hosts.embedded {
-            cx.emit(hosts::HostEvent::Overview(true));
-        } else if !self.manager_open() {
+            cx.emit(if self.linked_manager() {
+                hosts::HostEvent::Home
+            } else {
+                hosts::HostEvent::Overview(true)
+            });
+            return;
+        }
+        if self.open_linked_manager(window, cx) {
+            return;
+        }
+        if !self.manager_open() {
             self.show_manager(cx);
         } else if self.typing_to_manager(window, cx) || self.talk_terminal().is_none() {
             self.leave_overview(cx);
@@ -89,6 +103,7 @@ impl Workbench {
         let page = &mut self.overview.manager;
         page.on = true;
         page.selected = None;
+        page.talk.answering = None;
         (page.talk.hidden, page.talk.opened, page.talk.again) = (false, true, None);
         self.open_overview(cx);
     }
@@ -138,7 +153,11 @@ impl Workbench {
         if arrived {
             (talk.starting, talk.opened) = (None, false);
         }
-        if !self.manager_open() || !self.has_manager() || self.overview.manager.talk.hidden {
+        if self.linked_manager()
+            || !self.manager_open()
+            || !self.has_manager()
+            || self.overview.manager.talk.hidden
+        {
             return;
         }
         let talk = &self.overview.manager.talk;
@@ -269,7 +288,7 @@ impl Workbench {
         icon_button("manager", "icons/manager.svg", words.clone())
             .debug_selector(|| "manager".into())
             .relative()
-            .when(!terminal_style, |d| {
+            .map(|d| {
                 d.w_auto()
                     .px(px(T::S8))
                     .gap(px(T::S6))

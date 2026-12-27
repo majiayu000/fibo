@@ -6,6 +6,7 @@ use super::*;
 use crate::machines::Link;
 use std::sync::Arc;
 
+mod manager;
 mod reload;
 
 #[derive(Default)]
@@ -24,6 +25,8 @@ pub(super) struct Hosts {
     wanted: Option<(String, Option<String>)>,
     /// This workbench is another machine's, drawn in a window of this one.
     pub(super) embedded: bool,
+    /// This view was opened for the linked manager, regardless of its transport.
+    linked_manager: bool,
     /// Embedded and the one drawn now. Kept undrawn it only follows its machine's
     /// workspace for the sidebar: it opens no terminal there and takes no input (`undrawn`).
     shown: bool,
@@ -134,6 +137,7 @@ impl Workbench {
             HostEvent::ChooseSidebarPreset(id) => this.choose_sidebar_preset(id, cx),
             HostEvent::NextWaiting => this.next_waiting(window, cx),
             HostEvent::Back => this.go_back(window, cx),
+            HostEvent::Overview(true) if this.open_linked_manager(window, cx) => {}
             HostEvent::Overview(manager) => this.show_board_or_manager(*manager, cx),
             HostEvent::BackToBoard => {
                 this.leave_host(cx);

@@ -186,7 +186,7 @@ impl Workbench {
             .child(message)
             .child(div().flex_1())
             .when(reconnect, |d| {
-                let text = if self.reconnecting {
+                let text = if self.reconnecting || self.linked_manager() {
                     t!("连接中…")
                 } else {
                     t!("重新连接")
@@ -217,7 +217,10 @@ impl Workbench {
     /// reconnects by itself, and a restart under way starts its own host.
     pub(in crate::workbench) fn start_lost_host(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        if self.restarting || crate::attach::Host::of(self.store.socket()).attached() {
+        if self.restarting
+            || self.linked_manager()
+            || crate::attach::Host::of(self.store.socket()).attached()
+        {
             return;
         }
         if self.store.start_host_once() {
