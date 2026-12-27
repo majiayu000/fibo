@@ -132,6 +132,21 @@ impl Workbench {
             .flex()
             .flex_col()
             .child(self.manager_header(cx))
+            .children(
+                flows
+                    .iter()
+                    .find_map(|f| self.step_detail(f, at, cx))
+                    .map(|detail| {
+                        div()
+                            .id("manager-detail-scroll")
+                            .debug_selector(|| "manager-detail".into())
+                            .mx(px(T::OVERVIEW_X))
+                            .max_h(px(f32::from(window.viewport_size().height) * 0.35))
+                            .flex_shrink_0()
+                            .overflow_y_scroll()
+                            .child(detail)
+                    }),
+            )
             .child(
                 div()
                     .id("manager-todos")
@@ -236,6 +251,7 @@ impl Workbench {
     ) -> gpui::Div {
         let id = &f.task.id;
         let unfolded = self.overview.manager.unfolded.contains(id);
+        let room = if f.columns.len() == 1 { 1 } else { room };
         let grid = grid::Grid::new(f, |on| task_flow::met(&self.workspace, on), room, unfolded);
         let refold = (grid.folds && unfolded).then(|| {
             let id = id.clone();
@@ -263,8 +279,7 @@ impl Workbench {
                     .min_w_0()
                     .child(self.flow_view(f, grid, at, cx))
                     .children(refold.map(|b| div().flex().child(b)))
-                    .children(self.asks_of(f, cx))
-                    .children(self.step_detail(f, at, cx)),
+                    .children(self.asks_of(f, cx)),
             )
     }
     fn band_head(&self, f: &Flow, folds: bool, cx: &Context<Self>) -> gpui::Div {
@@ -273,6 +288,7 @@ impl Workbench {
             .map_or(String::new(), |s| s.name.clone());
         let note = (self.workspace.task_logs.get(&id)).and_then(|log| log.notes.last());
         let open = id.clone();
+        let source = id.clone();
         div()
             .flex()
             .flex_col()
@@ -281,6 +297,10 @@ impl Workbench {
                 div()
                     .id(gpui::SharedString::from(format!("manager-todo-{id}")))
                     .role(gpui::accesskit::Role::Button)
+                    .debug_selector({
+                        let id = id.clone();
+                        move || format!("manager-todo-{id}")
+                    })
                     .aria_label(t!("打开待办 {title}", title = f.task.title))
                     .text_size(px(TODO_TITLE))
                     .line_height(gpui::relative(1.4))
@@ -328,6 +348,16 @@ impl Workbench {
             // What it came to stands with 标记完成 once every step is done.
             .children(note.filter(|_| !f.finished()).map(|note| {
                 div()
+                    .id(gpui::SharedString::from(format!("manager-note-{source}")))
+                    .debug_selector({
+                        let source = source.clone();
+                        move || format!("manager-note-{source}")
+                    })
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(T::color(T::link())))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.go(Navigate::Task(source.clone()), cx)
+                    }))
                     .text_size(px(T::SMALL))
                     .line_height(gpui::relative(1.5))
                     .text_color(T::color(T::secondary()))
@@ -414,6 +444,12 @@ impl Workbench {
                     cx.notify();
                 })),
         )
+    }
+
+    fn toggle_step(&mut self, step: &(String, String), cx: &mut Context<Self>) {
+        let selected = &mut self.overview.manager.selected;
+        *selected = (selected.as_ref() != Some(step)).then(|| step.clone());
+        cx.notify();
     }
 
     /// Opens a conversation by id, as the host lists it now.

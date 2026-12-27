@@ -6,6 +6,7 @@ use super::*;
 use crate::machines::Link;
 use std::sync::Arc;
 
+mod manager;
 mod reload;
 
 #[derive(Default)]
@@ -134,6 +135,7 @@ impl Workbench {
             HostEvent::ChooseSidebarPreset(id) => this.choose_sidebar_preset(id, cx),
             HostEvent::NextWaiting => this.next_waiting(window, cx),
             HostEvent::Back => this.go_back(window, cx),
+            HostEvent::Overview(true) if this.open_linked_manager(window, cx) => {}
             HostEvent::Overview(manager) => this.show_board_or_manager(*manager, cx),
             HostEvent::BackToBoard => {
                 this.leave_host(cx);

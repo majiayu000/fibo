@@ -1,6 +1,24 @@
 use super::*;
 use fibo_core::protocol::{CONTROL, Reply, Request, receive, send};
 
+/// A second Unix socket on the same authenticated SSH connection, only when
+/// the window has selected that machine's existing manager. Nothing listens on TCP.
+fn manager_route(forward: &Forward) -> Option<(PathBuf, PathBuf)> {
+    let dir = forward.local.parent()?;
+    let runtime = dir.parent()?;
+    let target = std::fs::read_link(runtime.join("manager-host")).ok()?;
+    if target != Path::new(&format!("manager-on-{}", forward.spec.host))
+        || target.components().count() != 1
+    {
+        return None;
+    }
+    let remote = crate::sync::lock(&forward.remote);
+    let peer = Path::new(&*remote)
+        .parent()?
+        .join("manager-host/workbench.sock");
+    Some((runtime.join(target).join("workbench.sock"), peer))
+}
+
 /// What keeps the forward: `ssh -L` to its socket, or `fibo remote dial` through the relay.
 fn forward_argv(forward: &Forward, via: Via) -> io::Result<Vec<String>> {
     let listen = ssh_pending(&forward.local);
@@ -28,9 +46,15 @@ fn forward_argv(forward: &Forward, via: Via) -> io::Result<Vec<String>> {
             listen.display(),
             crate::sync::lock(&forward.remote)
         ),
-        "--".into(),
-        forward.spec.host.clone(),
     ]);
+    if let Some((_, peer)) = manager_route(forward) {
+        let next = forward.local.with_file_name("mgr-next");
+        argv.extend([
+            "-L".into(),
+            format!("{}:{}", next.display(), peer.display()),
+        ]);
+    }
+    argv.extend(["--".into(), forward.spec.host.clone()]);
     Ok(argv)
 }
 
@@ -285,7 +309,15 @@ fn admit_ssh(forward: &Forward, opened: bool) -> io::Result<()> {
         return Err(io::ErrorKind::Interrupted.into());
     }
     accept_identity(forward, actual, opened)?;
-    std::fs::rename(pending, forward.listen(Via::Ssh))
+    std::fs::rename(pending, forward.listen(Via::Ssh))?;
+    // Publish only after the host identity check. A missing manager cannot
+    // disable the window's ordinary terminal connection.
+    if let Some((socket, _)) = manager_route(forward)
+        && let Err(e) = std::fs::rename(forward.local.with_file_name("mgr-next"), socket)
+    {
+        log::warn!("manager forward {}: {e}", forward.spec.host);
+    }
+    Ok(())
 }
 
 pub(super) fn accept_identity(
@@ -335,4 +367,44 @@ pub(super) fn accept_identity(
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_selected_ssh_link_carries_the_running_manager() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("fibo-route-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let link = root.join("manager-host");
+        let forward = Forward::new(
+            Spec::new("studio".into()),
+            root.join("_a/workbench.sock"),
+            false,
+        );
+        *crate::sync::lock(&forward.remote) = "/work/rt/workbench.sock".into();
+        let sockets = || {
+            let args = forward_argv(&forward, Via::Ssh).unwrap();
+            args.windows(2)
+                .filter(|a| a[0] == "-L")
+                .map(|a| a[1].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sockets().len(), 1);
+        symlink("manager-on-other", &link).unwrap();
+        assert_eq!(sockets().len(), 1);
+        std::fs::remove_file(&link).unwrap();
+        symlink("manager-on-studio", &link).unwrap();
+        let args = sockets();
+        assert_eq!(args.len(), 2);
+        assert!(args[1].ends_with("/_a/mgr-next:/work/rt/manager-host/workbench.sock"));
+        assert_eq!(
+            manager_route(&forward).unwrap().0,
+            root.join("manager-on-studio/workbench.sock")
+        );
+        std::fs::remove_file(link).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
 }

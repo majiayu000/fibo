@@ -21,6 +21,7 @@ impl Workbench {
                     .border_color(T::color(T::border()))
             })
             .child(self.talk_bar(alone, cx))
+            .children(self.answer_context(cx))
             .when_some(
                 terminal.filter(|id| talk.again.as_deref() == Some(*id)),
                 |d, id| d.child(self.talk_again(id, cx)),
@@ -43,6 +44,91 @@ impl Workbench {
             )
     }
 
+    fn answer_context(&self, cx: &Context<Self>) -> Option<gpui::Div> {
+        let (task, name) = self.overview.manager.talk.answering.as_ref()?;
+        let title = &self.workspace.tasks.iter().find(|t| t.id == *task)?.title;
+        let step = self
+            .workspace
+            .steps(task)
+            .iter()
+            .find(|s| s.name == *name)?;
+        let StepMark::Asks(question) = &step.mark else {
+            return None;
+        };
+        let Manager::Up {
+            session: Some(session),
+            ..
+        } = self.workspace.manager()
+        else {
+            return None;
+        };
+        if step.from.as_ref() != Some(&session.id) {
+            return None;
+        }
+        let reference = t!("关于「{title}」的「{name}」，我的回答是", title, name);
+        Some(
+            div()
+                .debug_selector(|| "manager-reply-context".into())
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .p(px(T::S12))
+                .gap(px(T::S6))
+                .bg(T::color(T::raised()))
+                .text_size(px(T::BODY_SIZE))
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(t!("正在回答「{name}」", name)),
+                )
+                .child(
+                    div()
+                        .id("manager-question-text")
+                        .max_h(px(128.))
+                        .overflow_y_scroll()
+                        .child(
+                            div()
+                                .text_color(T::color(T::secondary()))
+                                .child(title.clone()),
+                        )
+                        .child(div().child(question.clone())),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(T::S6))
+                        .child(
+                            button("manager-insert", t!("带入题目"))
+                                .debug_selector(|| "manager-insert".into())
+                                .tooltip(diagnostics::tip(vec![
+                                    t!("只把任务和步骤名放入输入框，按回车才发送").into(),
+                                ]))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if let Some(pane) = this
+                                        .talk_terminal()
+                                        .and_then(|id| this.layout.panes.get(id))
+                                        .cloned()
+                                    {
+                                        pane.update(cx, |p, cx| {
+                                            p.place_text(reference.clone(), cx)
+                                        });
+                                        this.focus_manager(window, cx);
+                                    }
+                                })),
+                        )
+                        .child(
+                            button("manager-stop-reply", t!("收起")).on_click(cx.listener(
+                                |this, _, _, cx| {
+                                    this.overview.manager.talk.answering = None;
+                                    cx.notify();
+                                },
+                            )),
+                        ),
+                ),
+        )
+    }
+
     fn talk_bar(&self, alone: bool, cx: &Context<Self>) -> gpui::Div {
         let manager = self.workspace.manager();
         let status = self.manager_status();
@@ -50,6 +136,7 @@ impl Workbench {
         // What a list calls 等你验收 is an answer to read here, with nothing to accept.
         let said = status.filter(|s| s.blocked() || s.moving());
         let up = match manager {
+            _ if self.linked_manager() => None,
             Manager::Up { terminal, .. } => Some(terminal.id.clone()),
             _ => None,
         };
@@ -78,7 +165,15 @@ impl Workbench {
                     .text_size(px(T::MONO_SIZE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(T::color(T::primary()))
-                    .child(t!("总管")),
+                    .child(
+                        self.workspace
+                            .tabs
+                            .iter()
+                            .rev()
+                            .find(|tab| tab.space == MANAGER_SPACE && self.linked_manager())
+                            .map(|tab| self.tab_name(tab, cx))
+                            .unwrap_or_else(|| t!("总管").to_owned()),
+                    ),
             )
             .children(said.map(|s| {
                 div()
@@ -117,7 +212,7 @@ impl Workbench {
     /// The user's own rules, once the folder is there; None in a window on another computer,
     /// which has the file.
     fn manager_rules(&self, _: &Context<Self>) -> Option<std::path::PathBuf> {
-        if self.host.attached() {
+        if self.host.attached() || self.linked_manager() {
             return None;
         }
         let folder = self.workspace.manager_folder()?;
@@ -225,6 +320,13 @@ impl Workbench {
         let words = |text: String| div().max_w(px(WORDS)).child(text);
         if self.overview.manager.talk.starting.is_some() {
             return middle.child(t!("正在开始…")).into_any_element();
+        }
+        if self.linked_manager() {
+            return middle
+                .child(words(
+                    t!("值守总管暂时离线，恢复连接后可继续原对话。").to_owned(),
+                ))
+                .into_any_element();
         }
         let first = self.workspace.settings.default_agent;
         match self.workspace.manager() {
