@@ -28,6 +28,14 @@ pub struct ControlTarget {
     pub turn: String,
 }
 
+impl ControlTarget {
+    /// A receipt can identify the previous approval even when its first
+    /// turn key arrived late. Answering still requires the exact target.
+    pub fn can_check_next_approval(&self, current: &Self) -> bool {
+        self == current || (self.turn.is_empty() && self.session == current.session)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum AgentControl {
     /// Both the key and its confirmation name the execution that owns the turn.

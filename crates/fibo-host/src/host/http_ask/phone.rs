@@ -215,6 +215,7 @@ mod tests {
                     session: "ses_1".into(),
                     question: "src/lib.rs".into(),
                     kind: "read".into(),
+                    menu_pattern: Some("src/lib.rs".into()),
                     notice_path: Some("src/lib.rs".into()),
                     always: String::new(),
                 },

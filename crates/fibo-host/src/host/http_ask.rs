@@ -64,6 +64,44 @@ impl ScopedAsk {
         self.delivery = Delivery::Used;
         true
     }
+
+    // OpenCode can report a new request before it repaints. Delay the
+    // screen update only when the visible prompt identifies the old one.
+    // This comparison never authorizes an answer.
+    fn still_shows_answered(&self, screen: &crate::screen_rules::Explained, next: &Self) -> bool {
+        let Ok(hit) = &screen.found else { return false };
+        let action = hit
+            .question
+            .strip_prefix("→ ")
+            .and_then(|s| s.split_once(' '));
+        let command = hit.question.strip_prefix("$ ");
+        let subject = command
+            .or_else(|| {
+                hit.evidence
+                    .iter()
+                    .find_map(|line| line.strip_prefix("Path: "))
+            })
+            .or_else(|| action.map(|(_, subject)| subject));
+        let Some(text) = subject.filter(|s| !s.is_empty()) else {
+            return false;
+        };
+        // The question can be absolute while the prompt shows a relative path.
+        // Compare the full provider label, including any parent directories.
+        let names = |ask: &Asked| {
+            text == ask.question || (command.is_none() && Some(text) == ask.menu_pattern.as_deref())
+        };
+        if !names(&self.ask) {
+            return false;
+        }
+        if let Some((verb, _)) = action {
+            let old = verb.eq_ignore_ascii_case(&self.ask.kind);
+            if old != verb.eq_ignore_ascii_case(&next.ask.kind) {
+                return old;
+            }
+        }
+        !names(&next.ask)
+    }
+
     fn same_provider_request(&self, other: &Self) -> bool {
         self.run == other.run
             && self.endpoint == other.endpoint
@@ -224,7 +262,10 @@ impl Host {
             .http_asks
             .get(id)
             .filter(|entry| entry.delivery == Delivery::Answered)?;
-        if self.approval_target(id).as_ref() != Some(&entry.target) {
+        if !entry
+            .target
+            .can_check_next_approval(&self.approval_target(id)?)
+        {
             return None;
         }
         let (_, pid, agent) = self.answers_of(id)?;
@@ -329,9 +370,11 @@ impl Host {
                 if previous != previous_read.as_ref() {
                     return;
                 }
+                let receipt = previous.filter(|old| {
+                    old.consumed() && old.target.can_check_next_approval(&target) && old.run == run
+                });
                 if followup.is_some()
-                    && !previous
-                        .is_some_and(|e| e.target == target && e.delivery == Delivery::Answered)
+                    && !receipt.is_some_and(|old| old.delivery == Delivery::Answered)
                 {
                     return;
                 }
@@ -340,6 +383,19 @@ impl Host {
                         let Some(endpoint) = endpoint else { return };
                         let entry = ScopedAsk::new(target, sessions, ask, run, endpoint);
                         let attached = host.ask_for_wait(&id);
+                        // A quiet redraw can detach the wait while the POST is in flight.
+                        // Its receipt still identifies the answered menu on either read path.
+                        let screen = followup
+                            .as_ref()
+                            .map(|(seen, ..)| seen)
+                            .or_else(|| host.screen_waits.get(&id));
+                        if let (Some(seen), Some(old)) = (screen, receipt) {
+                            if old.endpoint == entry.endpoint
+                                && old.still_shows_answered(seen, &entry)
+                            {
+                                return;
+                            }
+                        }
                         // Learning a turn can invalidate an offered button. It cannot
                         // make a POST to this same provider request available again.
                         if attached.is_some_and(|current| current.same_request(&entry))
@@ -351,10 +407,9 @@ impl Host {
                         } else {
                             // A new provider ID advances the wait only if the screen
                             // or log hasn't already announced the next question.
-                            if !host.waits.contains_key(&id)
-                                || attached
-                                    .is_some_and(|current| !current.same_provider_request(&entry))
-                            {
+                            let replaces = attached
+                                .is_some_and(|current| !current.same_provider_request(&entry));
+                            if replaces || !host.waits.contains_key(&id) {
                                 host.observe_wait(&id, true);
                             }
                             host.set_http_ask(id.clone(), entry);
@@ -365,15 +420,17 @@ impl Host {
                     None => host.http_asks.remove(&id).is_some(),
                 };
                 if changed {
-                    let result = if let Some((seen, _, _)) = followup.filter(|_| {
-                        !host
-                            .screen_waits
-                            .get(&id)
-                            .is_some_and(|screen| screen.waiting())
-                    }) {
-                        host.set_screen_wait(&id, Some(seen))
-                    } else {
-                        host.bump_overlay_revision()
+                    // Publish each new action with its own screen, even if a redraw
+                    // already advanced the reminder. Don't advance it a second time.
+                    let result = match followup {
+                        Some((seen, ..)) => match host.screen_waits.get_mut(&id) {
+                            Some(shown) if shown.waiting() => {
+                                *shown = seen;
+                                host.bump_overlay_revision()
+                            }
+                            _ => host.set_screen_wait(&id, Some(seen)),
+                        },
+                        None => host.bump_overlay_revision(),
                     };
                     if let Err(e) = result {
                         log::warn!("cli api: {e}");
@@ -387,16 +444,22 @@ impl Host {
         let Some(entry) = self.http_asks.get(terminal) else {
             return;
         };
+        let Some(target) = self.approval_target(terminal) else {
+            return;
+        };
         if entry.instance != instance
-            || self.approval_target(terminal).as_ref() != Some(&entry.target)
+            || !entry.target.can_check_next_approval(&target)
             || self.run_token(terminal) != Some(&entry.run)
         {
             return;
         }
+        let same_display = entry.target == target;
         if let Some(entry) = self.http_asks.get_mut(terminal) {
             entry.delivery = Delivery::Answered;
         }
-        approval::finish_display(self, terminal, started);
+        if same_display {
+            approval::finish_display(self, terminal, started);
+        }
     }
 
     /// What the API said, over the card's approval.
@@ -524,6 +587,7 @@ mod tests {
                             .clone(),
                         question: question.into(),
                         kind: "fixture".into(),
+                        menu_pattern: None,
                         notice_path: None,
                         always: String::new(),
                     },
@@ -558,6 +622,8 @@ mod tests {
             host.approval_target(terminal).unwrap()
         };
         assert!(read(&shared, before_turn).is_err());
+        let first = lock(&shared).unwrap().http_asks[terminal].clone();
+        assert!(first.target.can_check_next_approval(&b));
         let c = {
             let mut host = lock(&shared).unwrap();
             host.workspace.agent_sessions[0].current = false;
@@ -565,6 +631,16 @@ mod tests {
             cache(&mut host, "Only C");
             host.approval_target(terminal).unwrap()
         };
+        assert!(
+            !first.target.can_check_next_approval(&c),
+            "another conversation"
+        );
+        let mut known = first;
+        known.target.turn = "earlier".into();
+        assert!(
+            !known.target.can_check_next_approval(&b),
+            "another known turn"
+        );
         assert!(read(&shared, b).is_err());
         let Reply::Approval(ask) = read(&shared, c).unwrap() else {
             panic!("the new conversation owns its approval");

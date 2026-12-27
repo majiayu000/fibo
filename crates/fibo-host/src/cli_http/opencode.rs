@@ -134,6 +134,7 @@ fn read(entry: &Value, session: &str) -> Option<Asked> {
         question: details.join("\n"),
         // A v2 resource may refer to a remote location. Never resolve it
         // against the local client's worktree for a one-tap notification.
+        menu_pattern: None,
         notice_path: None,
         always: String::new(),
     })
