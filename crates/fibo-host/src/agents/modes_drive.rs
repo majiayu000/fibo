@@ -129,7 +129,11 @@ impl<'a> Steps<'a> {
     /// otherwise go out with Enter, as a message to the Agent.
     fn open(&self, command: &str, title: &str) -> io::Result<Menu> {
         self.run(command)?;
-        let menu = self.wait(Duration::from_secs(3), |t| read::menu(t, title))?;
+        // A title and key hint can precede the rows. Keep reading the same menu
+        // instead of closing it and reporting an empty list to the phone.
+        let menu = self.wait(Duration::from_secs(3), |t| {
+            read::menu(t, title).filter(|m| !m.rows.is_empty())
+        })?;
         menu.ok_or_else(|| io::Error::other(t!("菜单没有打开，请打开终端看一眼")))
     }
 
