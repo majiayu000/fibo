@@ -674,12 +674,16 @@ impl Host {
         // Terminals that just got their Agent conversation. The quiet-screen check after
         // the last output skipped them while unbound; a dialog drawn before binding (an
         // Agent that starts on an approval, or a slow identification under load) would
-        // otherwise never be seen, since the screen stays still.
+        // otherwise never be seen, since the screen stays still. A permission
+        // can also gain its turn ID without another change to the menu.
         let (was, is) = (self.workspace.current_agents(), next.current_agents());
         let bound: Vec<String> = (next.agent_sessions.iter())
             .filter(|s| s.current)
             .filter_map(|s| s.terminal.clone())
-            .filter(|t| was.get(t.as_str()).map(|s| &s.id) != is.get(t.as_str()).map(|s| &s.id))
+            .filter(|t| {
+                was.get(t.as_str()).map(|s| &s.id) != is.get(t.as_str()).map(|s| &s.id)
+                    || self.permission_gained_turn(t, &next)
+            })
             .collect();
         let hooked = !fibo_core::hook::all().is_empty();
         if hooked && !self.hooks.seeded() {
