@@ -36,13 +36,15 @@ Fibo 是原生 macOS 工作台。用独立终端运行 Claude Code、Codex 等 [
 
 </div>
 
-在 macOS 14 及以上版本，[下载 DMG](https://github.com/majiayu000/fibo/releases/latest) 或用 Homebrew 安装。
+在 macOS 14 及以上版本，[下载 DMG](https://github.com/majiayu000/fibo/releases/latest)，Apple 芯片选 `arm64`，Intel 选 `x86_64`。打开后把 Fibo 拖进「应用程序」。也可以用 Homebrew 安装。
 
 ```sh
 brew install --cask majiayu000/tap/fibo
 ```
 
-先安装并登录你要用的 Agent CLI。用 Fibo 打开项目，在它的终端里运行 `claude` 或 `codex`，左栏就会列出这个会话。
+1. 在 Fibo 欢迎页点「选择项目文件夹…」，选一个有 README 的项目。如果还没有 CLI，先看「安装说明」，装好后点「装好了，重新查找」。启动 Claude Code（`claude`）或 Codex（`codex`），按提示登录。
+2. 让它「用一句话概括 README，不要修改文件」。按 <kbd>⌘T</kbd> 打开第二个终端，运行 `ls`。点左上角红色按钮关掉窗口，再打开 Fibo，两个标签应该都还在。
+3. 左栏出现「要你处理」时，按 <kbd>⌘J</kbd> 跳回去。看到「等你回答」就在终端里回复。看到「等你验收」就核对摘要，再点「标记完成」。
 
 ## 能做什么
 
@@ -84,7 +86,7 @@ brew install --cask majiayu000/tap/fibo
   <tr>
     <td width="50%" valign="top">
       <img src="docs/readme/machines.svg" alt="远端电脑上的兔子举起问号。本机左栏亮起，点开后显示同一条提问。" width="100%" /><br />
-      <b>两台电脑，一个窗口。</b> 通过免密 SSH 连接另一台装有 Fibo 的电脑，点左栏就能打开远端会话。
+      <b>两台电脑，一个窗口。</b> 通过免密 SSH 连接另一台装有 Fibo 的电脑，点左栏就能打开远端会话。使用开发版远程终端时，先更新远端电脑上的 Fibo 后台，再更新本机。
     </td>
     <td width="50%" valign="top">
       <img src="docs/readme/checks.svg" alt="PR #42 的三项检查依次通过，兔子举起绿旗。" width="100%" /><br />
@@ -193,7 +195,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ./run.sh
 
 桌面端可以独立使用，无需 Fibo 账号或服务器。手机端目前需要自行构建 Expo 应用和[自建中继](docs/relay/self-host.md)，还没有公开安装包或默认托管中继。
 
-1. 桌面端和手机端使用同一次提交的代码。桌面版 v0.1.10 对应[这个版本的手机源码](https://github.com/majiayu000/fibo/tree/v0.1.10/mobile)。
+1. 桌面端和手机端使用同一次提交的代码。桌面版 v0.1.10 对应[这个版本的手机源码](https://github.com/majiayu000/fibo/tree/v0.1.10/mobile)。参见 [Android 安装与首次连接](docs/phone-app/install.md)。
 2. 在桌面端「设置 › 手机与远程」填写中继地址和注册密钥，启用后用手机扫码配对。两端通过 Noise 端到端加密。
 3. 要接收提醒，还需[配置推送](mobile/README.md#optional-phone-notifications)。Android 锁屏通知里的「允许一次」需要包含[这次修复](https://github.com/majiayu000/fibo/commit/0956503747374bef87279b1c7b67be103a483f16)的版本，v0.1.10 尚未包含。点通知正文只会打开对话。只有能核实的 OpenCode 单文件读取请求，才会提供图中的快捷审批。
 
