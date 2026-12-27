@@ -91,12 +91,28 @@ fn a_turn_that_ended_without_finishing_shows_in_the_records() {
     };
     assert_eq!(turn("message-aborted"), Some("interrupted".into()));
     assert_eq!(turn("message-error"), Some("error".into()));
-    // Rejecting the permission prompt ends the turn with nothing after the tool's error.
-    let rejected = events
-        .iter()
-        .find(|e| e["when"]["/status"] == "error")
-        .unwrap();
-    assert_eq!(rejected["turn"], "interrupted");
+}
+
+#[test]
+fn only_explicit_dismissals_interrupt_a_tool_wait() {
+    use fibo_core::agent::{EventRule, TurnEvent};
+    let rules: Vec<EventRule> =
+        serde_json::from_value(agent()["transcripts"]["events"].take()).unwrap();
+    let turn = |tool: &str, error: &str| {
+        let record = serde_json::json!({
+            "type": "tool", "tool": tool, "status": "error", "tool_error": error
+        });
+        rules
+            .iter()
+            .filter(|e| e.matches(&record))
+            .find_map(|e| e.turn)
+    };
+    let dismissal = "The user dismissed this question";
+    let denied = "The user rejected permission to use this specific tool call.";
+    assert_eq!(turn("question", dismissal), Some(TurnEvent::Interrupted));
+    assert_eq!(turn("read", denied), Some(TurnEvent::Interrupted));
+    assert_eq!(turn("read", dismissal), None);
+    assert_eq!(turn("question", "request timed out"), None);
 }
 
 /// Undoing `input_hint` leaves `fibo run opencode` and a todo's 开始 waiting for an arrow
