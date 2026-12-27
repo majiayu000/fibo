@@ -382,8 +382,11 @@ fn linked_progress_uses_the_width_left_after_the_sidebar(cx: &mut TestAppContext
     let (_view, _duty, cx) = linked_window(cx, waiting_for_me());
     click(cx, "manager");
     let node = cx.debug_bounds("manager-step-a-定负责人").unwrap();
-    eprintln!("visible step width = {:?}", node.size.width);
-    assert!(node.size.width >= px(150.));
+    assert!(
+        node.size.width >= px(grid::COLUMN_MIN),
+        "visible step width = {:?}",
+        node.size.width
+    );
     click(cx, "manager-step-a-定负责人");
     assert!(cx.debug_bounds("manager-detail").is_some());
     click(cx, "manager-question-a-定负责人");

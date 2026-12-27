@@ -84,7 +84,7 @@ impl Workbench {
                 .child(
                     div()
                         .id("manager-question-text")
-                        .max_h(px(128.))
+                        .max_h(px(T::MANAGER_QUESTION_MAX_HEIGHT))
                         .overflow_y_scroll()
                         .child(
                             div()
