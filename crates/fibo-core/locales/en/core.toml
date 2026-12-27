@@ -31,6 +31,7 @@
 "没启动起来" = "Didn’t start"
 "{agent} 没启动起来：电脑上找不到这个命令" = "{agent} didn’t start: the computer can’t find the command"
 "{agent} 没启动起来 · 退出码 {code}" = "{agent} didn’t start · exit code {code}"
+"Codex 恢复会话失败，服务正在关闭（serverShuttingDown）· 退出码 {code}" = "Codex couldn’t resume the conversation because the server is shutting down (serverShuttingDown) · exit code {code}"
 "已退出" = "Exited"
 "{agent} 已退出，没有开始对话" = "{agent} exited before a conversation began"
 

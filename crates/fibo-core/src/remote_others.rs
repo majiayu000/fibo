@@ -203,7 +203,7 @@ pub fn launch(
     terminal: &str,
     now: u64,
 ) -> Option<rp::Launch> {
-    let (start, state, exit) = if let Some(start) = w.agent_starts.get(terminal) {
+    let (start, state, exit, shutdown) = if let Some(start) = w.agent_starts.get(terminal) {
         // A host from before `at` was kept cannot say how long it has been.
         let late = start.at > 0 && now.saturating_sub(start.at) >= LATE_SECS;
         let state = if late {
@@ -211,12 +211,19 @@ pub fn launch(
         } else {
             LaunchState::Starting
         };
-        (start, state, None)
+        (start, state, None, false)
     } else {
         let ended = seen.terminal_launches.get(terminal)?;
         // One picked up there since (typed by hand) is what this terminal was used for.
-        let used = (w.agent_sessions.iter())
-            .any(|s| s.terminal.as_deref() == Some(terminal) && w.session_updated(s) >= ended.at);
+        let used = w.agent_sessions.iter().any(|s| {
+            if s.terminal.as_deref() != Some(terminal) {
+                return false;
+            }
+            // The failed resume itself can have bound by argv in the same second.
+            let updated = w.session_updated(s);
+            updated > ended.at
+                || (updated == ended.at && !(ended.server_shutting_down && ended.start.resumes(s)))
+        });
         if used || now.saturating_sub(ended.at) > FAILED_SECS {
             return None;
         }
@@ -227,7 +234,7 @@ pub fn launch(
         } else {
             LaunchState::Exited
         };
-        (&ended.start, state, ended.exit)
+        (&ended.start, state, ended.exit, ended.server_shutting_down)
     };
     let agent = start.agent.name();
     let (label, line) = match (state, exit) {
@@ -242,6 +249,13 @@ pub fn launch(
         (LaunchState::Failed, Some(127)) => (
             t!("没启动起来"),
             t!("{agent} 没启动起来：电脑上找不到这个命令", agent),
+        ),
+        (LaunchState::Failed, Some(code)) if shutdown => (
+            t!("没启动起来"),
+            t!(
+                "Codex 恢复会话失败，服务正在关闭（serverShuttingDown）· 退出码 {code}",
+                code
+            ),
         ),
         (LaunchState::Failed, code) => (
             t!("没启动起来"),

@@ -429,7 +429,7 @@ impl Host {
             return;
         }
         // Whoever runs a command there knows by now that the Agent did not come up.
-        self.recognition.terminal_launches.remove(terminal);
+        self.clear_launch_notice(terminal);
         let placed = self.workspace.terminals.iter().find(|t| t.id == terminal);
         let space = placed
             .and_then(|t| self.workspace.spaces.iter().find(|p| p.id == t.space))
@@ -703,6 +703,7 @@ impl Host {
                 self.http_asks.remove(terminal);
             }
         }
+        self.note_bound_resumes(&bound, &is);
         self.log_waits(&next, &is);
         // Reopening a pane supersedes its close, including any armed grace timer.
         self.closed.retain(|id, closing| {

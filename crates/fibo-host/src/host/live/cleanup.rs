@@ -27,7 +27,7 @@ pub(super) fn clear_terminal_runtime(host: &mut Host, id: &str) -> bool {
     let mut changed = false;
     changed |= host.recognition.terminal_titles.remove(id).is_some();
     changed |= host.recognition.terminal_commands.remove(id).is_some();
-    changed |= host.recognition.terminal_launches.remove(id).is_some();
+    changed |= host.clear_launch_notice(id);
     changed |= host.recognition.terminal_reports.remove(id).is_some();
     changed |= host.recognition.terminal_trust.remove(id).is_some();
     changed |= host.recognition.terminal_update.remove(id).is_some();
@@ -79,6 +79,7 @@ mod tests {
             fibo_core::model::EndedStart {
                 start: fibo_core::model::AgentStart::new(Agent::Claude, None),
                 exit: None,
+                server_shutting_down: false,
                 at: 1,
             },
         );
