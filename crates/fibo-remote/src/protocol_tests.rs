@@ -319,6 +319,7 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
         },
         Op::File {
             terminal: "t".into(),
+            session: Some("s".into()),
             path: "README.md".into(),
         },
         Op::Transcribe {

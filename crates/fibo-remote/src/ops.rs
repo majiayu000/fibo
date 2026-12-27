@@ -587,6 +587,8 @@ pub enum Op {
     /// [`crate::protocol::FileRead`].
     File {
         terminal: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
         path: String,
     },
     /// Transcribes a base64-encoded audio recording locally on the host: `{text}`.

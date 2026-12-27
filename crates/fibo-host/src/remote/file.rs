@@ -229,6 +229,15 @@ pub(super) fn file(socket: &Path, request: &Value) -> io::Result<Value> {
     let w = super::held::workspace(socket)?;
     let term = (w.terminals.iter().find(|x| x.id == terminal))
         .ok_or_else(|| io::Error::other(t!("终端不存在")))?;
+    // The phone's card can lag behind a terminal changing conversations.
+    if request.get("session").is_some() {
+        let session = super::text(request, "session")?;
+        if w.current_agent(terminal).is_none_or(|s| s.id != session) {
+            return Err(io::Error::other(t!(
+                "终端中的对话或轮次已变，请看一下再操作"
+            )));
+        }
+    }
     let (full, kind) = resolve(Path::new(&w.terminal_cwd(term)), path)?;
     Ok(json!(read(&full, kind)?))
 }
