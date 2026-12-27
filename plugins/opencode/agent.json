@@ -149,6 +149,15 @@
       },
       {
         "when": {
+          "/type": "tool",
+          "/tool": "question",
+          "/status": "error",
+          "/tool_error": "The user dismissed this question"
+        },
+        "turn": "interrupted"
+      },
+      {
+        "when": {
           "/type": "message-aborted"
         },
         "turn": "interrupted"

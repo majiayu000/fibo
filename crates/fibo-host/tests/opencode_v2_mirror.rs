@@ -135,6 +135,48 @@ fn opencode_v2_sessions_upgrade_live_and_project_state_evidence_and_subagents() 
     assert_eq!(card(&index, &v1_path).title, "v1 ask");
     assert_eq!(card(&index, &v1_path).turn, Turn::Completed);
 
+    // In 1.19.5 Esc updates the same question part. No message-aborted or
+    // step-finish/stop follows it, so poll once while the question is live.
+    db.execute(
+        "INSERT INTO part VALUES('p_q', 'm_v1_a', 'ses_v1', ?1, ?2)",
+        params![
+            t_v1 + 20,
+            json!({
+                "type":"tool", "tool":"question", "callID":"call_q",
+                "state":{"status":"running","input":{"questions":[{"question":"Which format?"}]}}
+            })
+            .to_string()
+        ],
+    )
+    .unwrap();
+    db.execute("UPDATE session SET time_updated = ?1", [t_v1 + 20])
+        .unwrap();
+    mirror.poll(source, &mut reader).unwrap();
+    index.update_many([v1_path.clone()], 2).unwrap();
+    let asking = card(&index, &v1_path);
+    assert_eq!(asking.turn, Turn::Waiting);
+    assert_eq!(asking.waiting, "Which format?");
+
+    db.execute(
+        "UPDATE part SET time_updated = ?1, data = json_set(data,
+         '$.state.status', 'error', '$.state.error', 'The user dismissed this question')
+         WHERE id = 'p_q'",
+        [t_v1 + 30],
+    )
+    .unwrap();
+    db.execute(
+        r#"INSERT INTO part VALUES('p_end', 'm_v1_a', 'ses_v1', ?1, '{"type":"step-finish","reason":"tool-calls"}')"#,
+        [t_v1 + 31],
+    )
+    .unwrap();
+    db.execute("UPDATE session SET time_updated = ?1", [t_v1 + 31])
+        .unwrap();
+    mirror.poll(source, &mut reader).unwrap();
+    index.update_many([v1_path.clone()], 3).unwrap();
+    let dismissed = card(&index, &v1_path);
+    assert_eq!(dismissed.turn, Turn::Interrupted);
+    assert!(dismissed.waiting.is_empty() && dismissed.choices.is_empty());
+
     // 2. Live upgrade to OpenCode v2: session_part appears, old v1 rows stay frozen, new v2 sessions land in v2 tables.
     create_v2_tables(&db);
     let t0 = (now - 100) * 1000;
