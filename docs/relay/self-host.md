@@ -9,7 +9,7 @@
 
 ## 一条命令（机器上还没有网站时）
 
-机器的 80 和 443 端口空着，域名已经指过来，就用这个：
+在服务器上准备好 Git、curl 和带 Compose 的 Docker。将域名指向服务器，确认 80 和 443 端口空闲且对外开放。把下面的 `relay.example.com` 换成自己的域名，不带 `https://`。请单独检出主线，v0.1.10 标签里还没有这个脚本。
 
 ```sh
 git clone https://github.com/majiayu000/fibo && cd fibo && sh packaging/relay/up.sh relay.example.com
@@ -27,14 +27,15 @@ git clone https://github.com/majiayu000/fibo && cd fibo && sh packaging/relay/up
 ## 1. 启动中继
 
 ```sh
-git clone https://github.com/majiayu000/fibo && cd fibo
-docker build -f crates/fibo-relay/Dockerfile -t fibo-relay .
+git clone https://github.com/majiayu000/fibo && cd fibo &&
+docker build -f crates/fibo-relay/Dockerfile -t fibo-relay . &&
+key="$(openssl rand -hex 24)" && test -n "$key" &&
 docker run -d --name fibo-relay --restart unless-stopped \
   --log-opt max-size=20m --log-opt max-file=10 \
   -p 127.0.0.1:8787:8787 \
-  -e RELAY_REGISTRATION_KEY="$(openssl rand -hex 24)" \
+  -e RELAY_REGISTRATION_KEY="$key" \
   -e RELAY_TRUST_PROXY=1 \
-  fibo-relay
+  fibo-relay &&
 docker exec fibo-relay printenv RELAY_REGISTRATION_KEY   # 记下这个密钥，第 3 步要填
 ```
 
@@ -81,7 +82,7 @@ location / {
 | 中继地址 | `https://relay.example.com` |
 | 中继密钥 | 第 1 步记下的注册密钥 |
 
-状态变成「中继已连上」后，点配对，用手机扫二维码。命令行也可以：`fibo remote --enable --relay https://relay.example.com --relay-key <密钥>`。
+启用后等到「中继已连上」，再用手机扫码，见 [Android 安装与配对](../phone-app/install.md)。命令行也可以：`fibo remote --enable --relay https://relay.example.com --relay-key <密钥>`。
 
 ## 两台中继（国内外各一台）
 
@@ -107,17 +108,17 @@ fibo remote --enable --relay https://<国内中继> --also ""   # 去掉第二�
 中继可以直接跑在装了 Fibo 的这台电脑上，或者家里另一台一直开着的机器上。让它监听一个手机能访问到的地址，在 Fibo 里用 `http://` 填这个地址。
 
 1. 找到地址。局域网用电脑自己的地址，例如 `192.168.1.20`（macOS：`ipconfig getifaddr en0`）。电脑和手机都装了 Tailscale 时，用 `tailscale ip -4` 打印的地址，例如 `100.101.102.103`。
-2. 编译中继，生成一次密钥并保存好，然后在这个地址上启动。只需要 Rust；`printf` 那一行把桌面 App 排除在外，编它要装的东西多得多：
+2. 准备 Git、Rust 和 OpenSSL。在专门为中继克隆的目录里，`printf` 会改写 `Cargo.toml`，只保留中继需要的包。把下面的 `192.168.1.20` 换成上一步的地址。
 
    ```sh
-   git clone --depth 1 https://github.com/majiayu000/fibo fibo-relay && cd fibo-relay
-   printf '[workspace]\nresolver = "2"\nmembers = ["crates/fibo-core/types", "crates/fibo-remote", "crates/fibo-relay"]\n' > Cargo.toml
-   cargo build --release -p fibo-relay
-   (umask 077; openssl rand -hex 24 > ~/.fibo-relay-key)
-   RELAY_REGISTRATION_KEY="$(cat ~/.fibo-relay-key)" target/release/fibo-relay --listen 192.168.1.20:8787
+   git clone --depth 1 https://github.com/majiayu000/fibo fibo-relay && cd fibo-relay &&
+   printf '[workspace]\nresolver = "2"\nmembers = ["crates/fibo-core/types", "crates/fibo-remote", "crates/fibo-relay"]\n' > Cargo.toml &&
+   cargo build --release -p fibo-relay &&
+   (test -e ~/.fibo-relay-key || (umask 077; openssl rand -hex 24 > ~/.fibo-relay-key)) &&
+   key="$(cat ~/.fibo-relay-key)" && test -n "$key" && RELAY_REGISTRATION_KEY="$key" target/release/fibo-relay --listen 192.168.1.20:8787
    ```
 
-   关掉终端它就停了。想开机自动运行，用 launchd 或 systemd 启动它。
+   备份 `~/.fibo-relay-key`。关掉终端后中继会停止，再次启动时在 `fibo-relay` 目录里只执行最后一行，沿用原密钥。想开机自动运行，用 launchd 或 systemd 启动它。
 3. 在同一网络的另一台设备上运行 `curl http://192.168.1.20:8787/healthz`，应该返回 `"ok":true`。不通就在电脑的防火墙里放行 `fibo-relay`。
 4. 在 **设置 › 手机与远程** 里，中继地址填 `http://192.168.1.20:8787`，中继密钥填 `~/.fibo-relay-key` 里的那一串，再按[第 3 步](#3-在-fibo-里填两个值)配对手机。`http://` 要写上，不写会当成 `https://`。
 
