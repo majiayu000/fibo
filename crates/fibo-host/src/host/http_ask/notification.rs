@@ -219,6 +219,7 @@ mod tests {
             session: "ses_test".into(),
             question: "src/main.rs".into(),
             kind: "read".into(),
+            menu_pattern: Some("src/main.rs".into()),
             notice_path: Some("src/main.rs".into()),
             always: String::new(),
         };

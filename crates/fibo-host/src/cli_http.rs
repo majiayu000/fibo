@@ -21,6 +21,9 @@ pub struct Asked {
     pub session: String,
     pub question: String,
     pub kind: String,
+    /// The provider's single pattern can identify the relative label in a menu.
+    /// It does not grant notification actions.
+    pub menu_pattern: Option<String>,
     /// A complete target short enough to show inline, when this provider gave one.
     pub notice_path: Option<String>,
     /// What 「always」 grants, in words; empty when it has no such option.
@@ -124,6 +127,10 @@ fn read(api: &Answers, entry: &Value) -> Option<Asked> {
         .and_then(Value::as_array)
         .map(|l| l.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
+    let pattern = match entry["patterns"].as_array().map(Vec::as_slice) {
+        Some([only]) => only.as_str(),
+        _ => None,
+    };
     use sha2::Digest;
     Some(Asked {
         scope: sha2::Sha256::digest(serde_json::to_vec(entry).ok()?).into(),
@@ -136,7 +143,10 @@ fn read(api: &Answers, entry: &Value) -> Option<Asked> {
             .and_then(text)
             .unwrap_or_default()
             .to_owned(),
-        notice_path: notice_path(entry).map(str::to_owned),
+        menu_pattern: pattern.map(str::to_owned),
+        notice_path: pattern
+            .filter(|path| entry["permission"] == "read" && safe_notice_path(path))
+            .map(str::to_owned),
         always: if always.is_empty() {
             String::new()
         } else {
@@ -146,19 +156,10 @@ fn read(api: &Answers, entry: &Value) -> Option<Asked> {
 }
 // A generic permission name or the first of several targets would not show what is
 // being approved. Leave those requests to the full prompt in the workbench.
-fn notice_path(entry: &Value) -> Option<&str> {
-    if entry["permission"] != "read" {
-        return None;
-    }
-    let patterns = entry["patterns"].as_array()?;
-    let [pattern] = patterns.as_slice() else {
-        return None;
-    };
-    let path = pattern.as_str()?;
-    (path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+fn safe_notice_path(path: &str) -> bool {
+    path.split('/').all(|part| !matches!(part, "" | "." | ".."))
         && !path.contains(['*', '?', '[', ']', '\\'])
-        && safe_banner_path(path))
-    .then_some(path)
+        && safe_banner_path(path)
 }
 
 fn safe_banner_path(path: &str) -> bool {
@@ -349,7 +350,9 @@ mod tests {
         }
         let mut unsafe_to_show = value;
         unsafe_to_show["permission"] = json!("external_directory");
-        assert!(read(&api(), &unsafe_to_show).unwrap().notice_path.is_none());
+        let other = read(&api(), &unsafe_to_show).unwrap();
+        assert_eq!(other.menu_pattern.as_deref(), Some("src/main.rs"));
+        assert!(other.notice_path.is_none());
     }
     /// A one-request server; what it was sent comes back through the handle.
     fn serve(reply: &'static str) -> (u16, std::thread::JoinHandle<String>) {

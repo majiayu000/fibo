@@ -9,20 +9,34 @@ use std::sync::mpsc;
 #[test]
 fn only_the_displayed_request_can_receive_one_post() {
     let test = "host::http_ask::provider_tests::only_the_displayed_request_can_receive_one_post";
-    if std::env::var_os("FIBO_TEST_ASK_CHILD").is_none() {
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", test, "--nocapture"])
-            .env("FIBO_TEST_ASK_CHILD", "1")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&child.stdout);
-        assert!(
-            child.status.success() && stdout.contains("1 passed"),
-            "{stdout} {}",
-            String::from_utf8_lossy(&child.stderr)
-        );
+    let Ok(mode) = std::env::var("FIBO_TEST_ASK_CHILD") else {
+        for redraw in [
+            "quiet",
+            "busy",
+            "same",
+            "generic",
+            "kind",
+            "reverse",
+            "other",
+            "edit",
+            "nested-read",
+            "nested-edit",
+        ] {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", test, "--nocapture"])
+                .env("FIBO_TEST_ASK_CHILD", redraw)
+                .env("OPENCODE_SERVER_PASSWORD", "loopback-test")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&child.stdout);
+            assert!(
+                child.status.success() && stdout.contains("1 passed"),
+                "{redraw}: {stdout} {}",
+                String::from_utf8_lossy(&child.stderr)
+            );
+        }
         return;
-    }
+    };
     let root = std::env::temp_dir().join(format!("fibo-ask-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&root).unwrap();
     fs::write(
@@ -37,6 +51,16 @@ fn only_the_displayed_request_can_receive_one_post() {
     let state = Arc::new(AtomicUsize::new(1));
     let (tx, requests) = mpsc::channel();
     let (resume, rx) = mpsc::channel();
+    let (before, after, next_file) = match mode.as_str() {
+        "kind" => ("Read", "Edit", "project.txt"),
+        "reverse" => ("Edit", "Read", "project.txt"),
+        "other" => ("Edit", "Read", "notes.txt"),
+        "edit" => ("Edit", "Edit", "notes.txt"),
+        "nested-read" => ("Read", "Read", "src/project.txt"),
+        "nested-edit" => ("Edit", "Edit", "src/project.txt"),
+        _ => ("", "", ""),
+    };
+    let file_prompt = !before.is_empty();
     let worker = {
         let state = state.clone();
         thread::spawn(move || {
@@ -72,9 +96,23 @@ fn only_the_displayed_request_can_receive_one_post() {
                 let sent = String::from_utf8_lossy(&buf[..n]);
                 let number = state.load(Ordering::SeqCst);
                 if sent.starts_with("GET /permission ") {
-                    let body = format!(
-                        r#"[{{"id":"per_{number}","sessionID":"ses","permission":"bash","metadata":{{"command":"echo same"}}}}]"#
-                    );
+                    let body = if file_prompt {
+                        let (verb, file) = if number == 8 {
+                            (after, next_file)
+                        } else {
+                            (before, "project.txt")
+                        };
+                        let kind = verb.to_ascii_lowercase();
+                        format!(
+                            r#"[{{"id":"per_{number}","sessionID":"ses","permission":"{kind}","patterns":["{file}"],"metadata":{{"filePath":"/demo/{file}"}}}}]"#
+                        )
+                    } else {
+                        // The next command is also a suffix of the previous one.
+                        let command = if number == 8 { "same" } else { "echo same" };
+                        format!(
+                            r#"[{{"id":"per_{number}","sessionID":"ses","permission":"bash","metadata":{{"command":"{command}"}}}}]"#
+                        )
+                    };
                     respond(stream, &body);
                 } else {
                     tx.send(sent.lines().next().unwrap().to_owned()).unwrap();
@@ -91,7 +129,14 @@ fn only_the_displayed_request_can_receive_one_post() {
         .content
         .insert("ses".into(), Arc::new(Content::default()));
     host.bind_process(std::process::id(), "t", "ses");
-    let menu = "┃  △ Permission required\n┃  $ echo same\n┃   Allow once   Allow always   Reject\n";
+    let file_menu = format!("┃  △ Permission required\n┃  → {before} project.txt\n┃   Allow once   Allow always   Reject\n");
+    let menu = if file_prompt {
+        file_menu.as_str()
+    } else if mode == "generic" {
+        "┃  △ Permission required\n┃  Read outside workspace\n┃   Allow once   Always allow   Reject\n"
+    } else {
+        "┃  △ Permission required\n┃  $ echo same\n┃   Allow once   Allow always   Reject\n"
+    };
     let screen = || crate::screen_rules::explain(crate::screen_rules::rules(agent), menu);
     // OpenCode can keep drawing every 80 ms, never reaching the quiet screen check.
     let read_file = "┃  △ Permission required\n┃  → Read notes.txt\n┃   Allow once   Allow always   Reject    ctrl+f fullscreen  ⇆ select  enter confi\n";
@@ -124,7 +169,12 @@ fn only_the_displayed_request_can_receive_one_post() {
         Host::read_http_ask(&shared, "t", None).join().unwrap();
         let host = lock(&shared).unwrap();
         let shown = host.http_approval("t").unwrap();
-        assert_eq!(shown.subject, "echo same");
+        let expected = if file_prompt {
+            "/demo/project.txt"
+        } else {
+            "echo same"
+        };
+        assert_eq!(shown.subject, expected);
         let instance = shown.instance.unwrap();
         assert_eq!(
             host.snapshot().content["ses"].wait_instance.as_deref(),
@@ -203,17 +253,35 @@ fn only_the_displayed_request_can_receive_one_post() {
         lock(&shared).unwrap().http_approval("t").is_none(),
         "the same provider id is still in flight after the turn becomes known"
     );
-    {
-        let mut host = lock(&shared).unwrap();
-        host.set_screen_wait("t", None).unwrap();
-        host.http_ask_read(&shared, "t", false).unwrap();
-        host.set_screen_wait("t", Some(screen())).unwrap();
+    if mode == "quiet" {
+        {
+            let mut host = lock(&shared).unwrap();
+            host.set_screen_wait("t", None).unwrap();
+            host.http_ask_read(&shared, "t", false).unwrap();
+            host.set_screen_wait("t", Some(screen())).unwrap();
+        }
+        Host::read_http_ask(&shared, "t", None).join().unwrap();
+        assert!(
+            lock(&shared).unwrap().http_approval("t").is_none(),
+            "a redraw cannot rearm a POST"
+        );
     }
-    Host::read_http_ask(&shared, "t", None).join().unwrap();
-    assert!(
-        lock(&shared).unwrap().http_approval("t").is_none(),
-        "a redraw cannot rearm a POST"
-    );
+    let follow = |tail: &str| {
+        lock(&shared)
+            .unwrap()
+            .follow_notification(&shared, "t", tail)
+    };
+    assert!(follow(menu).is_none(), "a pending POST is not an answer");
+    if mode == "busy" {
+        // The provider already moved on, but its reply to our POST is still pending.
+        state.store(8, Ordering::SeqCst);
+        Host::read_http_ask(&shared, "t", None).join().unwrap();
+        assert!(
+            lock(&shared).unwrap().http_approval("t").is_none(),
+            "old menu while the POST is pending"
+        );
+        assert!(follow(menu).is_none());
+    }
     resume.send(()).unwrap();
     assert!(matches!(reply.join().unwrap(), Ok(Reply::Ok)));
     assert!(client::dispatch(&shared, second).is_err());
@@ -221,6 +289,73 @@ fn only_the_displayed_request_can_receive_one_post() {
         !lock(&shared).unwrap().busy_permission_changed("t", menu),
         "a spinning answered menu must not rearm the request"
     );
+    // The turn arrived while the provider held the POST. Only a different
+    // request from the same provider can become actionable on a busy screen.
+    follow(menu)
+        .expect("late turn, same session")
+        .join()
+        .unwrap();
+    assert!(lock(&shared).unwrap().http_approval("t").is_none());
+    if mode == "busy" || mode == "quiet" || file_prompt {
+        let before_change = event();
+        state.store(8, Ordering::SeqCst);
+        // The API has advanced but the last frame still belongs to the first prompt.
+        follow(menu).unwrap().join().unwrap();
+        assert!(
+            lock(&shared).unwrap().http_approval("t").is_none(),
+            "old menu, new request"
+        );
+        assert_eq!(before_change, event());
+        if mode == "quiet" {
+            Host::read_http_ask(&shared, "t", None).join().unwrap();
+            assert!(
+                lock(&shared).unwrap().http_approval("t").is_none(),
+                "settled old menu, new request"
+            );
+        }
+        let next = if file_prompt {
+            menu.replace(before, after)
+                .replace("project.txt", next_file)
+        } else {
+            menu.replace("echo same", "same")
+        };
+        follow(&next).unwrap().join().unwrap();
+        assert_ne!(second_event, event());
+        if mode == "quiet" {
+            assert_eq!(
+                before_change,
+                event(),
+                "the redraw already created this wait"
+            );
+        }
+        let host = lock(&shared).unwrap();
+        assert_eq!(host.http_ask("t").unwrap().id, "per_8");
+        assert!(
+            !host.busy_permission_changed("t", &next),
+            "the first card already has the next screen"
+        );
+        assert!(requests.try_recv().is_err());
+    } else if mode == "generic" {
+        state.store(8, Ordering::SeqCst);
+        follow(menu).unwrap().join().unwrap();
+        assert_eq!(
+            lock(&shared)
+                .unwrap()
+                .http_ask("t")
+                .expect("generic title does not identify the old request")
+                .id,
+            "per_8"
+        );
+    } else if mode == "same" {
+        state.store(9, Ordering::SeqCst);
+        follow(menu).unwrap().join().unwrap();
+        assert_eq!(lock(&shared).unwrap().http_ask("t").unwrap().id, "per_9");
+        assert_ne!(
+            second_event,
+            event(),
+            "new provider id with the same wording"
+        );
+    }
     state.store(3, Ordering::SeqCst);
     // A quiet frame retired the previous wait, but not its POST receipt.
     // The next screen can already have notified before its provider replies.
@@ -257,10 +392,7 @@ fn only_the_displayed_request_can_receive_one_post() {
     assert!(client::dispatch(&shared, third).is_err());
     // A new prompt can replace the old one without an intervening quiet frame.
     let fourth_event = event();
-    let prompt = crate::screen_rules::explain(
-        crate::screen_rules::rules(agent),
-        "┃  △ Permission required\n┃   Allow once   Allow always   Reject\n",
-    );
+    let prompt = crate::screen_rules::explain(crate::screen_rules::rules(agent), read_file);
     assert_ne!(prompt.question(), screen().question());
     lock(&shared)
         .unwrap()
