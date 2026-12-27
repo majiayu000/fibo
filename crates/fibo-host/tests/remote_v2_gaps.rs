@@ -101,6 +101,61 @@ fn cards_say_branch_time_doing_model_and_permission_for_a_running_turn() {
     );
 }
 
+/// A permission prompt or a sleeping volume can stall an ordinary HEAD read.
+#[test]
+fn a_blocked_head_does_not_hold_up_phone_sync() {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let h = Host::start();
+    let slow = scratch(&h, "slow");
+    let local = scratch(&h, "local");
+    for dir in [&slow, &local] {
+        fs::create_dir(dir.join(".git")).unwrap();
+    }
+    fs::write(local.join(".git/HEAD"), "ref: refs/heads/ready\n").unwrap();
+    let path = slow.join(".git/HEAD");
+    assert!(std::process::Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .unwrap()
+        .success());
+    h.launch("slow", &slow, "sleep 60");
+    h.launch("local", &local, "sleep 60");
+    let mut r = Remote::open(&h, None, &[]);
+    let (release, wait) = std::sync::mpsc::channel();
+    let writer = std::thread::spawn(move || {
+        // Never write to our own read end: wait for the remote's real reader.
+        let mut fifo = None;
+        until("HEAD reader did not start", || {
+            fifo = fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&path)
+                .ok();
+            fifo.is_some()
+        });
+        let mut fifo = fifo.unwrap();
+        // Release the old implementation too, so a regression fails without hanging.
+        let in_time = wait.recv_timeout(Duration::from_secs(5)).is_ok();
+        writeln!(fifo, "ref: refs/heads/resumed").unwrap();
+        in_time
+    });
+    let first = r.ok(json!({"op":"cards"}));
+    let rows = first["changed"].as_array().unwrap();
+    let find = |id: &str| rows.iter().find(|c| c["id"] == id).unwrap();
+    assert!(find("local").is_object());
+    assert!(find("slow").get("branch").is_none());
+    until("a slow folder also hid the local branch", || {
+        card(&mut r, "local")["branch"] == "ready"
+    });
+    let _ = release.send(());
+    assert!(writer.join().unwrap(), "cards and list waited for HEAD");
+    until("late branch never appeared", || {
+        card(&mut r, "slow")["branch"] == "resumed"
+    });
+}
+
 /// Claude Code's and Codex's own words for a mode, from lines as real logs have them.
 #[test]
 fn model_and_permission_come_from_each_clis_log() {
