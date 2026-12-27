@@ -31,7 +31,15 @@ libghostty_patch=$PWD/patches/libghostty-rerun-if-changed.patch
 if ! git -C .deps/libghostty-rs apply --reverse --check "$libghostty_patch" 2>/dev/null; then
   git -C .deps/libghostty-rs apply "$libghostty_patch"
 fi
-if [ "${1:-}" = --ghostty-only ]; then exit 0; fi
+if [ "${1:-}" = --ghostty-only ]; then
+  test -f .deps/zbus-5.19.0/Cargo.toml || {
+    echo "Missing patched zbus. Run python3 -I patches/zbus/prepare.py once." >&2; exit 1;
+  }
+  exit 0
+fi
+
+# Cargo resolves the Linux desktop dependencies on every platform.
+python3 -I patches/zbus/prepare.py
 
 # Later patches change lines earlier ones added, so an earlier patch can look unapplied
 # once a later one is in. Everything before the last patch that is in is in as well.

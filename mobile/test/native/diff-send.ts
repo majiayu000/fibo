@@ -47,15 +47,15 @@ mock.module('../../src/remote/hub', () => ({
 mock.module('../../src/store/reviewed', () => ({ useReviewed: () => ({ has: () => false, toggle: () => {} }) }));
 const writes: unknown[][] = [];
 const errors: string[] = [];
-let finish!: (fail: boolean, held?: boolean) => void;
+let finish!: (fail: boolean, kept?: 'queued' | 'held') => void;
 mock.module('../../src/actions', () => ({
   oops: (message: string) => errors.push(message),
 }));
 mock.module('../../src/remote/sendMessage', () => ({
   sendToConversation: (...args: unknown[]) => {
     writes.push(args);
-    return new Promise<boolean>((resolve, reject) => {
-      finish = (fail, held = false) => fail ? reject(Error('declined')) : resolve(held);
+    return new Promise((resolve, reject) => {
+      finish = (fail, kept) => fail ? reject(Error('declined')) : resolve(kept);
     });
   },
 }));
@@ -120,8 +120,13 @@ finish(false);
 await flush();
 const before = errors.length;
 draw()['让它提交'].onPress();
-finish(false, true);
+finish(false, 'held');
 await flush();
 const held = errors.splice(before);
 writes.pop();
-console.log(JSON.stringify({ held, writes, errors, commitPending, retry, changePending, ready, end: disabled() }));
+draw()['让它提交'].onPress();
+finish(false, 'queued');
+await flush();
+const queued = errors.splice(before);
+writes.pop();
+console.log(JSON.stringify({ held, queued, writes, errors, commitPending, retry, changePending, ready, end: disabled() }));

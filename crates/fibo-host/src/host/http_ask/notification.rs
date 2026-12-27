@@ -4,6 +4,7 @@ use super::*;
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Action {
     token: String,
+    wait_instance: String,
     pid: u32,
     endpoint: cli_http::Endpoint,
     path: String,
@@ -12,6 +13,7 @@ pub(super) struct Action {
 #[derive(Clone, PartialEq, Eq)]
 struct Scope {
     target: ControlTarget,
+    wait_instance: Option<String>,
     sessions: Vec<String>,
     run: String,
     pid: u32,
@@ -36,6 +38,7 @@ fn scope(host: &Host, terminal: &str) -> Option<(&'static Answers, Scope)> {
         api,
         Scope {
             target: host.approval_target(terminal)?,
+            wait_instance: host.wait_instance(terminal),
             sessions: host.approval_sessions(owner).map(str::to_owned).collect(),
             pid: pid?,
             run: host.run_token(terminal)?.into(),
@@ -55,6 +58,7 @@ impl ScopedAsk {
         self.notification.as_ref().filter(|action| {
             !self.consumed()
                 && action.token == token
+                && scope.wait_instance.as_ref() == Some(&action.wait_instance)
                 && action.pid == scope.pid
                 && self.run == scope.run
                 && self.target == scope.target
@@ -130,16 +134,19 @@ pub(in crate::host) fn notification(shared: &Shared, session: &str, key: &str) -
         }
         entry.instance = current.instance;
     }
-    entry.notification = Some(Action {
+    // The first claim can itself supply the provider ID needed for a wait instance.
+    host.set_http_ask(terminal.clone(), entry);
+    if first {
+        host.bump_overlay_revision().ok()?;
+    }
+    let wait_instance = host.wait_instance(&terminal)?;
+    host.http_asks.get_mut(&terminal)?.notification = Some(Action {
         token: token.clone(),
+        wait_instance,
         pid,
         endpoint: at,
         path,
     });
-    host.set_http_ask(terminal, entry);
-    if first {
-        host.bump_overlay_revision().ok()?;
-    }
     Some(Reply::ApprovalNotification { token, subject })
 }
 
@@ -205,6 +212,7 @@ mod tests {
     #[test]
     fn a_notification_is_consumed_by_its_original_request_once() {
         let original = Scope {
+            wait_instance: Some("original-read".into()),
             target: ControlTarget {
                 session: "fibo-session".into(),
                 turn: "turn-1".into(),
@@ -232,6 +240,7 @@ mod tests {
         );
         entry.notification = Some(Action {
             token: "token-issued-by-host".into(),
+            wait_instance: "original-read".into(),
             path: "/repo/src/main.rs".into(),
             pid: original.pid,
             endpoint: cli_http::fixture_endpoint(),
@@ -263,6 +272,11 @@ mod tests {
         changed_scope.sessions = different_children;
         assert!(!entry.use_notification(token, &changed_scope, &expected));
         let mut new_scope = original.clone();
+        new_scope.wait_instance = Some("changed-menu".into());
+        assert!(!entry.use_notification(token, &new_scope, &expected));
+        new_scope.wait_instance = None;
+        assert!(!entry.use_notification(token, &new_scope, &expected));
+        new_scope = original.clone();
         new_scope.pid += 1;
         assert!(!entry.use_notification(token, &new_scope, &expected));
         new_scope = original.clone();

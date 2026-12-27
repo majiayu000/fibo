@@ -47,6 +47,13 @@ fn pasted(text: &str) -> String {
     format!("\x1b[200~{text}\x1b[201~")
 }
 
+fn draft_instance(reply: &Value) -> &str {
+    reply["draft_instance"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| panic!("no draft instance: {reply}"))
+}
+
 #[test]
 fn a_message_waits_for_the_words_in_the_box_until_told_to_join_them() {
     let h = Host::start();
@@ -79,11 +86,161 @@ fn a_message_waits_for_the_words_in_the_box_until_told_to_join_them() {
         }
         phone.error(message(json!({"draft":"clear"})));
         assert_eq!(got(&h, kind), "", "{kind}: nothing may be typed");
-        // The very id that was held goes in once told to.
-        assert_eq!(phone.ok(message(json!({"draft":"join"}))), json!({}));
-        phone.ok(message(json!({"draft":"join"})));
+        // A previous phone's blind join must not submit an unseen draft.
+        let why = phone.error(message(json!({"draft":"join"})));
+        assert!(why.contains("消息未发送，请重新查看草稿"), "{why}");
+        let held = phone.ok(message(json!({})));
+        let join = message(json!({"draft_instance":draft_instance(&held)}));
+        assert_eq!(phone.ok(join.clone()), json!({}));
+        phone.ok(join);
         assert_eq!(got(&h, kind), format!("{}\r", pasted("hi")), "{kind}");
     }
+}
+
+#[test]
+fn a_numbered_draft_survives_a_reconnect_and_joins_a_picture_only_once() {
+    let h = Host::start();
+    open(&h, "codex", "1. first draft");
+    let mut phone = Remote::open(&h, None, &[]);
+    let image = phone.ok(json!({"op":"image","data":"iVBORw0KGgo="}))["path"].clone();
+    let ask = json!({"op":"send","terminal":"codex","text":" from phone","images":[image],
+        "enter":true,"draft":"ask","request":"one-picture"});
+    let held = phone.ok(ask.clone());
+    assert_eq!(held["draft"], "1. first draft");
+    let mut join = ask.clone();
+    join["draft_instance"] = draft_instance(&held).into();
+    drop(phone);
+    let mut phone = Remote::open(&h, None, &[]);
+    assert_eq!(phone.ok(ask.clone()), held);
+    assert_eq!(got(&h, "codex"), "");
+    assert_eq!(phone.ok(join.clone()), json!({}));
+    drop(phone);
+    let mut phone = Remote::open(&h, None, &[]);
+    assert_eq!(phone.ok(join), json!({}));
+    assert_eq!(phone.ok(ask), json!({}));
+    h.wait_screen("codex", "1. first draft[Image #1] from phone");
+    assert_eq!(
+        got(&h, "codex"),
+        format!(
+            "{}{}\r",
+            pasted(image.as_str().unwrap()),
+            pasted(" from phone")
+        )
+    );
+}
+
+#[test]
+fn blank_lines_inside_a_draft_are_not_the_footer() {
+    for kind in ["codex", "claude"] {
+        let h = Host::start();
+        open(&h, kind, "\n\nfirst paragraph\n\nsecond paragraph");
+        let mut phone = Remote::open(&h, None, &[]);
+        let held = phone.ok(json!({"op":"send","terminal":kind,"text":"hi",
+            "enter":true,"draft":"ask","request":"paragraphs"}));
+        assert_eq!(
+            held["draft"], "first paragraph\n\nsecond paragraph",
+            "{kind}"
+        );
+        assert_eq!(got(&h, kind), "");
+    }
+}
+
+#[test]
+fn an_edit_past_the_preview_holds_text_queue_and_pictures_until_seen() {
+    let h = Host::start();
+    let mut phone = Remote::open(&h, None, &[]);
+    let original = format!("{0}\n{0}\n{0}", "x".repeat(75));
+    for kind in ["claude", "codex"] {
+        open(&h, kind, &original);
+        let image = phone.ok(json!({"op":"image","data":"iVBORw0KGgo="}))["path"].clone();
+        let session = h.workspace().current_agent(kind).unwrap().id.clone();
+        let mut ask = json!({"op":"send","terminal":kind,"session":session,"text":"suffix",
+            "enter":true,"draft":"ask","request":format!("{kind}-edit")});
+        let first = phone.ok(ask.clone());
+        ask["draft_instance"] = draft_instance(&first).into();
+        h.call(Request::SendText {
+            id: kind.into(),
+            session: Some(session),
+            text: "EDIT".into(),
+            submit: false,
+        })
+        .unwrap();
+        h.wait_screen(kind, "EDIT");
+        let changed = phone.ok(ask.clone());
+        assert_eq!(
+            changed["draft"], first["draft"],
+            "the preview did not change"
+        );
+        assert_ne!(draft_instance(&changed), draft_instance(&first));
+        for extra in [
+            json!({"how":"queue"}),
+            json!({"how":"steer"}),
+            json!({"images":[image]}),
+        ] {
+            let mut stale = ask.clone();
+            stale
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            assert_eq!(phone.ok(stale), changed);
+        }
+        assert_eq!(got(&h, kind), pasted("EDIT"));
+        ask["draft_instance"] = draft_instance(&changed).into();
+        assert_eq!(phone.ok(ask.clone()), json!({}));
+        assert_eq!(phone.ok(ask), json!({}));
+        assert_eq!(
+            got(&h, kind),
+            format!("{}{}\r", pasted("EDIT"), pasted("suffix"))
+        );
+    }
+}
+
+#[test]
+fn a_join_cannot_target_a_missing_or_retyped_draft() {
+    let h = Host::start();
+    open(&h, "claude", "same words");
+    let mut phone = Remote::open(&h, None, &[]);
+    let ask = json!({"op":"send","terminal":"claude","text":"suffix","enter":true,
+        "draft":"ask","request":"gone"});
+    let first = phone.ok(ask.clone());
+    let mut join = ask.clone();
+    join["draft_instance"] = draft_instance(&first).into();
+    h.call(Request::SendKeys {
+        id: "claude".into(),
+        keys: vec!["enter".into()],
+    })
+    .unwrap();
+    h.wait_screen("claude", "❯ same words\n\n⏺ READY");
+    let why = phone.error(join.clone());
+    assert!(why.contains("消息未发送，请重新查看草稿"), "{why}");
+    assert_eq!(got(&h, "claude"), "\r");
+    h.call(Request::SendText {
+        id: "claude".into(),
+        session: None,
+        text: "same words".into(),
+        submit: false,
+    })
+    .unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while h.screen("claude").matches("❯ same words").count() != 2 {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let again = phone.ok(join);
+    assert_eq!(again["draft"], "same words");
+    assert_ne!(draft_instance(&again), draft_instance(&first));
+    assert_eq!(got(&h, "claude"), format!("\r{}", pasted("same words")));
+}
+
+#[test]
+fn send_now_must_not_submit_a_draft_alongside_the_queue() {
+    let h = Host::start();
+    open(&h, "claude", "still typing");
+    let mut phone = Remote::open(&h, None, &[]);
+    let now = phone.scoped(json!({"op":"sendnow","terminal":"claude","request":"queue-now"}));
+    let why = phone.error(now);
+    assert!(why.contains("输入框"), "{why}");
+    assert_eq!(got(&h, "claude"), "");
 }
 
 #[test]

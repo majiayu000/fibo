@@ -374,7 +374,7 @@ function remote(machine: string) {
         return { session: f.session, turn: f.turn, instance: `wait-${f.terminal}`, question: 'Do you want to proceed?', kind: 'Bash command', subject: 'git push origin main', note: '推送 main 到远端', always: '允许，git push 命令以后不再询问' };
       case 'send':
         // Starting with 「草稿」 it meets words somebody left in the computer's input box.
-        return f.draft === 'ask' && String(f.text).startsWith('草稿') ? { draft: '把侧栏的额度条换成' } : {};
+        return f.draft === 'ask' && f.draft_instance !== 'demo-draft' && String(f.text).startsWith('草稿') ? { draft: '把侧栏的额度条换成', draft_instance: 'demo-draft' } : {};
       case 'suggestion':
         return { session: `sess-${f.terminal}`, text: '跑一下测试再提交' };
       case 'chat':

@@ -1,9 +1,21 @@
 import { expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { codeTap, onComputer, previewLocation, previewable, tapOf } from '../src/ui/md/filelink';
 
 /** A computer whose `file` reads documents only, and one that also shows pictures and source. */
 const KEPT = { media: false };
 const MEDIA = { media: true };
+
+test('a preview ignores late replies and does not reopen the same path in a replacement conversation', () => {
+  const result = execFileSync(process.execPath, [new URL('./native/file-preview.ts', import.meta.url).pathname], {
+    cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8', timeout: 5000, env: { ...process.env, FIBO_PHONE_LANG: 'zh' },
+  });
+  const file = { terminal: 't', session: 'A', path: 'note.md' };
+  expect(JSON.parse(result)).toEqual({
+    route: { machine: 'mac', ...file }, reads: [file], writes: [],
+    switched: '这段对话已经不在这个终端里了', reconnected: '这段对话已经不在这个终端里了',
+  });
+});
 
 test('a file link in a chat opens the preview, a web link the system, other files copy', () => {
   expect(tapOf('https://fibo.page', KEPT)).toEqual({ kind: 'open', url: 'https://fibo.page' });

@@ -138,6 +138,75 @@ fn delayed_report(shared: Shared, terminal: LiveTerminal, id: &'static str) {
     .unwrap();
 }
 
+#[test]
+fn a_join_rechecks_the_full_draft_and_run_when_the_pty_writer_is_ready() {
+    check_writer(|shared, terminal, id| {
+        let pid = lock(&terminal).unwrap().pid;
+        lock(&shared).unwrap().bind_process(pid, id, "old");
+        let draw = |last: &str| {
+            let screen = format!("\x1b[2J\x1b[H› {0}\r\n  {0}\r\n  {0}{last}", "x".repeat(70));
+            lock(&terminal).unwrap().vt.feed(screen.as_bytes());
+        };
+        draw("first");
+        let message = Request::SendText {
+            id: id.into(),
+            session: Some("old".into()),
+            text: "stale".into(),
+            submit: true,
+        };
+        let held = |reply| match reply {
+            Reply::DraftHeld { words, instance } => (words, instance),
+            other => panic!("expected a held draft, got {other:?}"),
+        };
+        let (preview, original) =
+            held(draft::send(&shared, message.clone(), draft::Check::Ask).unwrap());
+
+        // Hold the writer until the initial check has passed. The tail changes
+        // without any input: neither the preview nor the input count can tell.
+        let input = lock(&terminal).unwrap().input.clone();
+        let (stalled, reached) = channel();
+        let (release, resume) = channel();
+        let blocker = thread::spawn(move || {
+            input.write_checked(vec![], move || {
+                stalled.send(()).unwrap();
+                let _ = resume.recv();
+                Ok(())
+            })
+        });
+        reached.recv_timeout(Duration::from_secs(5)).unwrap();
+        let sending = {
+            let shared = shared.clone();
+            let message = message.clone();
+            let check = draft::Check::Join(original.clone());
+            thread::spawn(move || draft::send(&shared, message, check))
+        };
+        let until = Instant::now() + Duration::from_secs(5);
+        while lock(&terminal).unwrap().input_at.is_none() {
+            assert!(Instant::now() < until);
+            thread::sleep(Duration::from_millis(5));
+        }
+        draw("other");
+        release.send(()).unwrap();
+        blocker.join().unwrap().unwrap();
+        let (same_preview, changed) = held(sending.join().unwrap().unwrap());
+        assert_eq!(same_preview, preview);
+        assert_ne!(changed, original);
+
+        lock(&shared).unwrap().agent_pids.clear();
+        let join = || {
+            draft::send(
+                &shared,
+                message.clone(),
+                draft::Check::Join(changed.clone()),
+            )
+        };
+        assert!(not_typed_error(&join().unwrap_err()));
+        lock(&shared).unwrap().bind_process(pid, id, "old");
+        assert_ne!(held(join().unwrap()).1, changed);
+        send_text(&shared, id, "current", true, Some("old")).unwrap();
+    });
+}
+
 /// What the user ticked to go out later meets the terminal as it is then: a half-typed line
 /// is not sent along, and an empty box takes it.
 #[test]

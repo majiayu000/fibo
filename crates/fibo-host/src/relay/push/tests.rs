@@ -273,6 +273,10 @@ fn a_wait_has_one_delivery_until_a_verified_action_becomes_available() {
     let ready = alert(&d, Kind::Approval, true);
     assert_eq!(state.send(&d, alert(&d, Kind::Waiting, false), 1001), None);
     assert_eq!(state.send(&d, alert(&d, Kind::Approval, false), 1002), None);
+    // A late provider reply cannot upgrade a snapshot that had no action.
+    let mut early = ready.clone();
+    early.event.action = None;
+    assert_eq!(state.send(&d, early, 1002), None);
     assert_eq!(state.send(&d, ready.clone(), 1003), Some(()));
     let notice = state.pending.keys().next().unwrap().clone();
     let mut revised = ready.clone();
@@ -446,7 +450,7 @@ fn a_phone_claim_converts_only_the_exact_same_read_into_a_local_named_approval()
         p.opened(&notice),
         json!({
             "device":f.phone,"notice":notice,"terminal":"t","session":"s","turn":"turn-1","kind":"approval","expires":1300,
-            "approval":{"claim":claim,"kind":"read","question":"src/lib.rs","subject":"src/lib.rs","detail":"","path":"/fixture/src/lib.rs"}
+            "approval":{"claim":claim,"instance":"provider-a","kind":"read","question":"src/lib.rs","subject":"src/lib.rs","detail":"","path":"/fixture/src/lib.rs"}
         })
     );
     let raw = json!({"op":"pushanswer","claim":claim,"request":format!("push-{notice}"),"terminal":"t",

@@ -67,6 +67,10 @@ class WorkflowPrograms(unittest.TestCase):
                     env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}"},
                 ).returncode
 
+            self.assertEqual(run("run.sh"), 1, "an older checkout needs the zbus patch")
+            zbus = root / ".deps/zbus-5.19.0"
+            zbus.mkdir()
+            (zbus / "Cargo.toml").touch()
             for script in ("run.sh", "scripts/guards.sh"):
                 source.write_text("old\n")
                 self.assertEqual(run(script), 42)

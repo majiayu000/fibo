@@ -46,6 +46,7 @@ class PathSelection(unittest.TestCase):
         for changed, linux, windows in [
             (["crates/fibo-core/src/lib.rs"], True, True),
             (["crates/fibo-app/src/main.rs"], False, True),
+            (["patches/zbus/5.19.0.patch"], True, False),
             (["mobile/src/remote/link.ts", "mobile/bun.lock"], True, False),
             (["mobile/src/ui/inbox.ts"], True, False),
             (["mobile/test/consistency.ts"], True, False),

@@ -22,8 +22,8 @@ pub(super) struct Target {
     pub(super) review: Option<u64>,
     /// Typed while its user is not there: see `say::left_alone`.
     pub(super) unattended: bool,
-    /// The next paste must find nobody's words in the input box: see `typing::draft`.
-    pub(super) unless_draft: bool,
+    /// Check the input box before pasting the first attachment.
+    pub(super) draft: typing::draft::Check,
 }
 
 impl Target {
@@ -50,7 +50,7 @@ impl Target {
             strict,
             review: None,
             unattended: false,
-            unless_draft: false,
+            draft: typing::draft::Check::Direct,
         })
     }
 
@@ -65,7 +65,7 @@ impl Target {
             strict: true,
             review: None,
             unattended: false,
-            unless_draft: false,
+            draft: typing::draft::Check::Direct,
         })
     }
 
@@ -102,8 +102,8 @@ impl Target {
         let target = self.clone();
         write_message_checked(shared, &self.live, id, bytes, pasting, move |host, id| {
             target.check_session(host, id)?;
-            if pasting && target.unless_draft {
-                typing::draft::none_left(host, id)?;
+            if pasting {
+                target.draft.at_writer(host, id)?;
             }
             if let Some(seen) = target.control.as_ref().filter(|_| target.unattended) {
                 typing::say::left_alone(host, id, seen, pasting)?;
@@ -124,12 +124,16 @@ impl Target {
     }
 }
 
-pub(super) fn send(shared: &Shared, input: &PictureInput, unless_draft: bool) -> io::Result<()> {
+pub(super) fn send(
+    shared: &Shared,
+    input: &PictureInput,
+    draft: typing::draft::Check,
+) -> io::Result<()> {
     let id = &input.id;
     let ready = || -> io::Result<_> {
         crate::pictures::check_files(&input.images)?;
         let mut target = Target::capture(shared, id, input.session.as_deref())?;
-        target.unless_draft = unless_draft;
+        target.draft = draft;
         let submit = match input.steer {
             Some(steer) => Some(turn_submit(shared, id, &input.text, steer)?),
             None => input.submit.then_some(b"\r".as_slice()),
@@ -152,7 +156,7 @@ pub(super) fn send(shared: &Shared, input: &PictureInput, unless_draft: bool) ->
             return Err(check_terminal(error));
         }
         // The box now holds this message's own pictures.
-        target.unless_draft = false;
+        target.draft = typing::draft::Check::Direct;
         if let Some(before) = seen.filter(|_| target.strict) {
             // A first attachment might be numbered #17 with no earlier marker in view.
             // Each path has to cause a new marker, however its number changed.

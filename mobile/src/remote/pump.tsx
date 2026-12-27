@@ -73,7 +73,7 @@ export function Pump() {
           ...(u.session ? { session: u.session } : {}), ...(sending.how ? { how: sending.how } : {}),
           ...(sending.images?.length ? { images: sending.images } : {}),
         };
-        return sendMessage(m, u.machine, fields, device, sending.draft)
+        return sendMessage(m, u.machine, fields, device, sending.draftInstance)
           .then((held) => (held === undefined ? drop(u.id) : hold(u.id, held, heldBack())), (e) => mark(u.id, (e as Error).message, e instanceof Refused));
       })
         .catch(failed)

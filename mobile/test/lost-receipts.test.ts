@@ -6,7 +6,14 @@ const run = (file: string) => JSON.parse(execFileSync(process.execPath, [new URL
 }));
 
 test('an open whose answer was lost keeps its request until something in the form changes', () => {
-  const { ids, uploads, resumed, refused, models, created, pickedUp } = run('lost-receipts.ts');
+  const { ids, uploads, resumed, refused, models, created, pickedUp, firstSpace } = run('lost-receipts.ts');
+  const [initial, retry, picked, moved, edited] = firstSpace;
+  expect(initial.space).toBeUndefined();
+  expect(retry).toEqual(initial);
+  expect(picked.space).toBe('other');
+  expect(moved).toMatchObject({ cwd: '/work/sub', space: 'auto' });
+  expect(edited).toMatchObject({ prompt: 'edited', space: 'auto' });
+  expect(new Set([initial.request, picked.request, moved.request, edited.request]).size).toBe(4);
   expect(created).toEqual({ refreshing: 't', went: { pathname: '/chat', params: { machine: 'mac', terminal: 't', newConversation: '1' } } });
   expect(pickedUp).toEqual({
     refreshing: 'picked-up', text: 'unsent',
@@ -28,6 +35,13 @@ test('an open whose answer was lost keeps its request until something in the for
   const [usual, luna, lunaAgain, harder] = models;
   expect(lunaAgain).toBe(luna);
   expect(new Set([usual, luna, harder]).size).toBe(3);
+});
+
+test('a late resume moves the original draft without replacing the newly selected conversation', () => {
+  expect(run('lost-receipts.ts').switched).toEqual({
+    refreshing: 'resumed-elsewhere', old: 'old words', other: 'other words',
+    went: { pathname: '/chat', params: { machine: 'mac', terminal: 'previous' } },
+  });
 });
 
 test('a todo with nothing open asks which Agent, and tapping again starts it once', () => {

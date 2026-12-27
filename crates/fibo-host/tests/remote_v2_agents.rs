@@ -469,6 +469,22 @@ fn remote_stop_says_so_when_the_agent_keeps_working() {
 }
 
 #[test]
+fn a_file_preview_cannot_follow_a_terminal_to_another_conversation() {
+    let h = Host::start();
+    let work = scratch(&h, "project").canonicalize().unwrap();
+    std::fs::write(work.join("note.md"), "current").unwrap();
+    let user = json!({"type":"user","uuid":"u","cwd":work,"entrypoint":"cli","userType":"external","message":{"content":"read note.md"}});
+    h.claude("preview", &work, &[user], "sleep 60");
+    let mut r = Remote::open(&h, None, &[]);
+    let mut request = json!({"op":"file","terminal":"preview","path":"note.md"});
+    assert_eq!(r.ok(request.clone())["text"], "current");
+    request["session"] = json!(h.workspace().current_agent("preview").unwrap().id);
+    assert_eq!(r.ok(request.clone())["text"], "current");
+    request["session"] = json!("previous");
+    assert!(r.error(request).contains("终端中的对话或轮次已变"));
+}
+
+#[test]
 fn remote_chat_tools_sum_what_the_agent_did_before_each_message() {
     let h = Host::start();
     let work = scratch(&h, "work");

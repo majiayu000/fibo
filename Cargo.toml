@@ -2,7 +2,11 @@
 resolver = "2"
 members = ["crates/fibo-platform", "crates/fibo-core", "crates/fibo-core/types", "crates/fibo-host", "crates/fibo-remote", "crates/fibo-relay", "crates/fibo-app", "crates/fibo-plugin-host"]
 default-members = ["crates/fibo-platform", "crates/fibo-core", "crates/fibo-core/types", "crates/fibo-host", "crates/fibo-remote", "crates/fibo-relay"]
-exclude = [".deps/zed", ".deps/libghostty-rs", "plugins"]
+exclude = [".deps/zed", ".deps/libghostty-rs", ".deps/zbus-5.19.0", "plugins"]
+
+# Backport RUSTSEC-2026-0724 while AccessKit and AT-SPI still require zbus 5.
+[patch.crates-io]
+zbus = { path = ".deps/zbus-5.19.0" }
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive", "rc"] }

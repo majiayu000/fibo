@@ -264,6 +264,7 @@ pub enum Reply {
     /// [`Request::UnlessDraft`] typed nothing: the input box holds `words` (redacted, cut short).
     DraftHeld {
         words: String,
+        instance: String,
     },
     /// [`AgentControl::AwaitInterrupt`]: the turn ended; whether a command it left was closed too.
     Interrupted {

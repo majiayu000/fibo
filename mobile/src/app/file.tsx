@@ -20,33 +20,36 @@ import { tr } from '@/i18n';
 
 const noGap = () => <View />;
 
+type FileRoute = { machine: string; terminal: string; session: string; path: string };
+
 export default function FileScreen() {
-  const { machine, terminal, path } = useLocalSearchParams<{ machine: string; terminal: string; path: string }>();
-  return <FileDetail key={JSON.stringify([machine, terminal, path])} machine={machine} terminal={terminal} path={path} />;
+  const { machine, terminal, session, path } = useLocalSearchParams<FileRoute>();
+  return <FileDetail key={JSON.stringify([machine, terminal, session, path])} machine={machine} terminal={terminal} session={session} path={path} />;
 }
 
-function FileDetail({ machine, terminal, path }: { machine: string; terminal: string; path: string }) {
+function FileDetail({ machine, terminal, session, path }: FileRoute) {
   const t = useTheme();
   const bottom = useBottom();
   const { machines } = useHub();
   const m = machines.find((x) => x.id === machine);
   const online = m?.status === 'online';
   const can = supports(m, 'file');
+  const current = !!session && m?.cards.some((c) => c.id === terminal && c.session === session);
   const [read, setRead] = useState<FileRead | null>(null);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState('');
 
   useEffect(() => {
-    const r = online && can ? remote(machine) : null;
+    const r = online && can && current ? remote(machine) : null;
     if (!r) return;
     let live = true;
-    r.request<FileRead>('file', { terminal, path })
+    r.request<FileRead>('file', { terminal, session, path })
       .then((f) => live && (setRead(f), setError('')))
       .catch((e) => live && setError((e as Error).message));
     return () => {
       live = false;
     };
-  }, [online, can, machine, terminal, path]);
+  }, [online, can, current, machine, terminal, session, path]);
 
   // A lesser pairing is told so; an older computer lists no `file` for any phone.
   const why = !online
@@ -55,14 +58,14 @@ function FileDetail({ machine, terminal, path }: { machine: string; terminal: st
       ? m?.role && m.role !== 'full'
         ? tr('这台手机的配对权限不能读电脑上的文件')
         : tr(NOT_YET)
-      : error;
+      : !current ? tr('这段对话已经不在这个终端里了') : error;
   const full = read?.path ?? path;
   const copy = () => {
     Clipboard.setStringAsync(full).catch(() => undefined);
     setCopied(tr('已复制路径 {path}', { path: full }));
   };
   const { name, near } = useMemo(() => previewLocation(full), [full]);
-  const files = useFiles(m, terminal, near);
+  const files = useFiles(m, terminal, session, near);
   // Prose wraps; source keeps its lines, and only the rows on screen are drawn.
   const prose = !!read && (read.markdown || /\.txt$/i.test(full));
   const rows = useMemo(() => (read && !prose && !read.image ? textRows(read.text) : []), [read, prose]);

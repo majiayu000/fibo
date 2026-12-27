@@ -212,6 +212,17 @@ fn only_the_displayed_request_can_receive_one_post() {
     }
     let first = read();
     assert_eq!(event(), screen_event, "the same question after a re-read");
+    if mode == "kind" {
+        let mut host = lock(&shared).unwrap();
+        let instance = host.http_approval("t").unwrap().instance;
+        for suffix in ["    ctrl+f fullscreen", "    ctrl+f", ""] {
+            let clipped = format!("{}{suffix}\n", menu.trim_end());
+            assert!(!host.busy_permission_changed("t", &clipped));
+            let seen = crate::screen_rules::explain(crate::screen_rules::rules(agent), &clipped);
+            host.set_screen_wait("t", Some(seen)).unwrap();
+            assert_eq!(host.http_approval("t").unwrap().instance, instance);
+        }
+    }
     state.store(2, Ordering::SeqCst);
     assert!(client::dispatch(&shared, first.clone()).is_err());
     let second = read();

@@ -167,7 +167,8 @@ export default function NewTask() {
     const started = visit.current;
     if (!currentForm(started)) return false;
     const promptAtStart = getDraft().prompt;
-    const requestKey = openKey(m.id, device, land.space?.id, cwd, agent.id, model, effort, resumeId, worktree, prompt, pictures.map((p) => p.uri));
+    // The first open can create the computer's first space before its receipt reaches us.
+    const requestKey = openKey(m.id, device, draft.space, cwd, agent.id, model, effort, resumeId, worktree, prompt, pictures.map((p) => p.uri));
     lastLookup.current++;
     setBusy(true);
     try {

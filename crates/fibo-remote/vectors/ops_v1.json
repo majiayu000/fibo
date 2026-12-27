@@ -235,7 +235,8 @@
       "used"
     ],
     "SendReply": [
-      "draft"
+      "draft",
+      "draft_instance"
     ],
     "Space": [
       "cwd",
@@ -991,7 +992,8 @@
       ]
     },
     "send_held": {
-      "draft": "half a sentence"
+      "draft": "half a sentence",
+      "draft_instance": "draft-17"
     },
     "todo": {
       "acceptance": [
