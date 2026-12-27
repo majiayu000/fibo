@@ -16,7 +16,7 @@ import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
 import { chatDraft, chatDraftKey, hasWords } from '@/store/chatDraft';
 import { type Unsent, enqueue, useOutbox } from '@/store/outbox';
-import { type Pending, addPending, beginQueuedNow, pendingDisplayMatches, queuedNowReceipt, retainOpenChatPending, retireLogged, schedulePendingExpiry, updatePending, usePending, useQueuedNowInFlight } from '@/store/pending';
+import { type Pending, addPending, beginQueuedNow, pendingDisplayMatches, queuedForNow, queuedNowReceipt, retainOpenChatPending, retireLogged, schedulePendingExpiry, updatePending, usePending, useQueuedNowInFlight } from '@/store/pending';
 import { pairSent, rememberSent, useSentPictures } from '@/store/sentPictures';
 import { countUse } from '@/store/suggestionCounts';
 import { suggestionStats } from '@/store/suggestions';
@@ -193,7 +193,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
   });
   const sendingQueue = useQueuedNowInFlight(draftTarget, displayedTurn);
   const canSendNow = !!running && !!displayedSession && !!displayedTurn && scopedControls
-    && supports(m, 'sendnow') && sendsNow(card?.controls) && !sendingQueue;
+    && supports(m, 'sendnow') && sendsNow(card?.controls) && !sendingQueue && pending.some((p) => queuedForNow(p, displayedTurn));
   // What asks you in another conversation: said here, or it waits until you go back home.
   const elsewhere = useMemo(() => asksElsewhereLine(asksElsewhere(machines, machine, terminal, cardSession)), [machines, machine, terminal, cardSession]);
   // Keep the closing animation, but never reuse a prior snapshot on the next open.
@@ -486,8 +486,8 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
       // Kept before the send, so the log line that retires its bubble finds whose pictures it has.
       const copies = rememberSent(machine, terminal, to, images, pictures);
       if (copies) setPending((p) => p.map((x) => (x.id === sending ? { ...x, copies } : x)));
-      const held = await sendOrKeep(m, { machine, device, terminal, session: to, text: words, images }, how);
-      setPending((p) => (held ? p.filter((x) => x.id !== sending) : p.some((x) => x.id === sending) ? p.map((x) => (x.id === sending ? { ...x, delivered: true } : x)) : p));
+      const kept = await sendOrKeep(m, { machine, device, terminal, session: to, text: words, images }, how);
+      setPending((p) => (kept ? p.filter((x) => x.id !== sending) : p.some((x) => x.id === sending) ? p.map((x) => (x.id === sending ? { ...x, delivered: true } : x)) : p));
       showActionNotice('');
       return true;
     } catch (e) {
@@ -504,7 +504,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
     const { turn: requestedTurn } = displayedQueue;
     const finish = beginQueuedNow(draftTarget, requestedTurn);
     if (!finish) return;
-    const settle = queuedNowReceipt(pending);
+    const settle = queuedNowReceipt(pending, requestedTurn);
     try {
       await writeAgentControl(machine, 'sendnow', { terminal, ...displayedQueue });
       setPending(settle);
@@ -761,7 +761,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
       )}
       {displayedQueue && (
         <QueuedSheet
-          texts={pending.filter((p) => p.how === 'queue' && !p.now).map(pendingText)}
+          texts={pending.filter((p) => queuedForNow(p, displayedTurn)).map(pendingText)}
           onSendNow={sendNow}
           onClose={closeQueue}
         />

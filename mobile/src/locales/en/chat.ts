@@ -66,6 +66,7 @@ export const chat: Record<string, Entry> = {
   '没发出去：{why}': 'Not sent: {why}',
   '没发出去：电脑的输入框里有没发的字「{words}」。在电脑上处理完，点一下重发；按住删除': "Not sent: the computer's input box has unsent words, “{words}”. Deal with them there and tap to retry, or hold to delete",
   '没发出去：电脑的输入框里有没发的字。这条在对话的「未发送」里，可以在那里选择一起发': "Not sent: the computer's input box has unsent words. This message is kept as unsent in the conversation, where you can send both together.",
+  '前面还有消息待发，这条已存到对话的「未发送」里': 'Queued behind earlier messages. You can find it under Not sent in the conversation.',
   '电脑的输入框里有没发的字，这条也没能存进「未发送」，草稿已保留，请重试': "The computer's input box has unsent words, and this message couldn't be saved as unsent. Your draft is kept; try again.",
   电脑的输入框里有没发的字: "The computer's input box has unsent words",
   接在那些字后面一起发: 'Send both together',

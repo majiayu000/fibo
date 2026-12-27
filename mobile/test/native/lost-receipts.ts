@@ -2,7 +2,7 @@
 // what each write hears back.
 import { mock } from 'bun:test';
 import { rn } from '../rn';
-import type { Machine, Other } from '../../src/remote/types';
+import type { Card, Machine, Other } from '../../src/remote/types';
 
 const React = await import('react');
 mock.module('react', () => ({
@@ -28,9 +28,9 @@ mock.module('../../src/ui/theme', () => ({ useTheme: () => ({}), ago: () => '' }
 mock.module('../../src/store/kv', () => ({ remembered: (_k: string, v: object) => ({ get: () => v, set: () => undefined, subscribe: () => () => undefined }) }));
 mock.module('../../src/store/sentPictures', () => ({ rememberSent: () => undefined }));
 const { UnknownWrite } = await import('../../src/remote/named');
-const machine = { id: 'mac', status: 'online', link: { device: 'pair' }, ops: ['open', 'openimages', 'image'], cards: [], spaceList: [] };
+const machine = { id: 'mac', status: 'online', link: { device: 'pair' }, ops: ['open', 'openimages', 'image'], cards: [], spaceList: [] as { id: string; name: string; cwd: string }[] };
 let answer: () => unknown = () => { throw new UnknownWrite('lost'); };
-const opened: string[] = [];
+const opened: { request: string; space?: string }[] = [];
 let uploads = 0;
 mock.module('../../src/remote/hub', () => ({
   useHub: () => ({ machines: [machine] }), getMachine: () => machine, remote: () => null,
@@ -38,7 +38,7 @@ mock.module('../../src/remote/hub', () => ({
   speaksV2: () => true, supports: (_m: unknown, op: string) => machine.ops.includes(op), transcribe: async () => '',
   write: async (_m: string, op: string, f: { request: string }) => {
     if (op === 'image') return { path: `/p/${++uploads}` };
-    opened.push(f.request);
+    opened.push(f);
     return answer();
   },
 }));
@@ -61,8 +61,17 @@ const picture = [{ uri: 'file:///one', base64: 'aa' }];
 const tap = async (words: string, draft: object = {}, pictures = picture) => {
   setDraft({ machine: 'mac', device: 'pair', cwd: '/work', agent: 'claude', ...draft });
   await (find(NewTask(), 'Composer')!.props!.onSend as (t: string, p: unknown[]) => Promise<boolean>)(words, pictures);
-  return opened.at(-1)!;
+  return opened.at(-1)!.request;
 };
+// The first open creates its own space. The next list knows about it even if the receipt was lost.
+await tap('first', {}, []);
+machine.spaceList.push({ id: 'auto', name: 'Work', cwd: '/work' }, { id: 'other', name: 'Other', cwd: '' });
+await tap('first', {}, []);
+await tap('first', { space: 'other' }, []);
+await tap('first', { space: undefined, cwd: '/work/sub' }, []);
+await tap('edited', {}, []);
+const firstSpace = opened.splice(0);
+machine.spaceList.length = 0;
 const ids = [await tap('fix it'), await tap('fix it')];
 const after1 = uploads;
 ids.push(await tap('fix it now'), await tap('fix it', { agent: 'codex' }));
@@ -84,11 +93,24 @@ const { keepChatDraft, chatDraft } = await import('../../src/store/chatDraft');
 const draft = { machine: 'mac', device: 'pair', terminal: 'previous', session: 'old' };
 keepChatDraft(draft, (d) => ({ ...d, text: 'unsent' }));
 answer = () => ({ terminal: 'picked-up' });
-const panel = EndedPanel({
+const panel = (taken?: Card) => EndedPanel({
   m: machine as unknown as Machine, draft,
-  target: { state: 'ended', terminal: draft.terminal, session: draft.session, held: null, other: { session: 'old', resumable: true } as Other },
+  target: { state: 'ended', terminal: draft.terminal, session: draft.session, held: null, other: { session: 'old', resumable: true } as Other, taken },
 });
-(find(panel, 'Btn')!.props!.onPress as () => void)();
+(find(panel(), 'Btn')!.props!.onPress as () => void)();
 await Bun.sleep(0);
 const pickedUp = { refreshing, went, text: chatDraft({ ...draft, terminal: 'picked-up' }).text };
-console.log(JSON.stringify({ ids, uploads: after1, resumed, refused, models, created, pickedUp }));
+
+// The terminal has changed conversations. Choosing it while the old one resumes wins.
+const late = Promise.withResolvers<{ terminal: string }>();
+answer = () => late.promise;
+const other = { ...draft, session: 'other' };
+keepChatDraft(draft, (d) => ({ ...d, text: 'old words' }));
+keepChatDraft(other, (d) => ({ ...d, text: 'other words' }));
+const [resumeOld, seeOther] = panel({ id: other.terminal, session: other.session } as Card)!.props.children as Node[];
+(resumeOld.props!.onPress as () => void)();
+(seeOther.props!.onPress as () => void)();
+late.resolve({ terminal: 'resumed-elsewhere' });
+await Bun.sleep(0);
+const switched = { refreshing, went, old: chatDraft({ ...draft, terminal: 'resumed-elsewhere' }).text, other: chatDraft(other).text };
+console.log(JSON.stringify({ ids, uploads: after1, resumed, refused, models, created, pickedUp, switched, firstSpace }));

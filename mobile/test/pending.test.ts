@@ -22,14 +22,16 @@ const target = (terminal: string, session: string, device = 'first', machine = '
 test('a bubble stays in its own conversation when the same terminal is reused', () => {
   const a = target('t', 's1');
   const b = target('t', 's2');
-  const first = addPending(a, { ...draft, how: 'queue' });
-  updatePending(a, queuedNowReceipt(pendingFor(a)));
+  const queued = { ...draft, how: 'queue', sentTurn: 'one', delivered: true } as const;
+  const first = addPending(a, queued);
+  const settle = queuedNowReceipt(pendingFor(a), 'one');
   expect(pendingFor(target('t', 's1', 'first', 'other-mac'))).toEqual([]);
   expect(pendingFor(b)).toEqual([]);
   const second = addPending(b, draft);
   const third = addPending(b, draft);
   updatePending(b, (p) => p.filter((x) => x.id !== second));
-  expect(pendingFor(a)).toEqual([{ ...draft, id: first, how: 'queue', now: true }]);
+  updatePending(a, settle);
+  expect(pendingFor(a)).toEqual([{ ...queued, id: first, now: true }]);
   expect(pendingFor(b)).toEqual([{ ...draft, id: third }]);
 });
 
@@ -104,11 +106,11 @@ test('send now claims only the current turn and pairing until its own reply', ()
 });
 
 test('a successful queue control marks its remaining messages after a history update', () => {
-  const first = { ...draft, id: 1, how: 'queue' } as const;
+  const first = { ...draft, id: 1, how: 'queue', sentTurn: 'one', delivered: true } as const;
   const second = { ...first, id: 2, text: '再跑编译' };
   const steered = { ...first, id: 3, text: '检查结果', how: 'steer' } as const;
   const later = { ...second, id: 4, after: 4, at: 101 };
-  const settle = queuedNowReceipt([first, second, steered]);
+  const settle = queuedNowReceipt([first, second, steered], 'one');
   const logged = { role: 'user', seq: 4, at: 100, text: first.text };
   const remaining = retireLogged([first, second, steered, later], [logged], 'a');
   expect(remaining[0]).not.toBe(second);
@@ -117,6 +119,19 @@ test('a successful queue control marks its remaining messages after a history up
     { ...steered, after: 4 },
     later,
   ]);
+});
+
+test('send now only covers messages already queued in the displayed turn when tapped', () => {
+  const ctx = { awaitingLog: false, running: true, waiting: false, currentTurn: 'two', canSendNow: true };
+  const ready = { ...draft, id: 1, how: 'queue', sentTurn: 'two', delivered: true } as const;
+  const uploading = { ...ready, id: 2, pictures: 1, delivered: undefined };
+  const earlier = { ...ready, id: 3, sentTurn: 'one' };
+  expect(pendingBubbleState(uploading, ctx)).toEqual({ kind: 'pending', reason: 'sending' });
+  expect(pendingBubbleState(earlier, ctx).kind).not.toBe('queued-tap');
+  expect(pendingBubbleState(ready, ctx).kind).toBe('queued-tap');
+  const settle = queuedNowReceipt([ready, uploading, earlier], ctx.currentTurn);
+  const arrivedLater = { ...uploading, delivered: true };
+  expect(settle([ready, arrivedLater, earlier])).toEqual([{ ...ready, now: true }, arrivedLater, earlier]);
 });
 
 afterEach(() => {

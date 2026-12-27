@@ -48,7 +48,7 @@ mock.module('expo-secure-store', () => ({
 mock.module('../../src/actions', () => ({ confirm: async () => false, oops: () => undefined }));
 
 const machine = { id: 'host-1', status: 'online', link: { device: 'dev-1' }, cards: [] as Partial<Card>[], ops: ['send'] };
-const calls: { terminal: string; text: string; hasSession: boolean; request: unknown; how: unknown; draft: unknown; images: unknown; resolve: (reply?: unknown) => void; reject: (e: Error) => void }[] = [];
+const calls: { terminal: string; text: string; session: unknown; hasSession: boolean; request: unknown; how: unknown; draft: unknown; images: unknown; resolve: (reply?: unknown) => void; reject: (e: Error) => void }[] = [];
 mock.module('../../src/remote/hub', () => ({
   getMachine: () => machine,
   useHub: () => ({ loaded: true, machines: [machine] }),
@@ -58,6 +58,7 @@ mock.module('../../src/remote/hub', () => ({
       calls.push({
         terminal: String(fields.terminal),
         text: String(fields.text),
+        session: fields.session,
         hasSession: 'session' in fields,
         request: fields.request,
         how: fields.how,
@@ -207,11 +208,20 @@ try {
   // Words in the computer's input box hold a message back: nothing was typed, so it stays, with
   // those words, and blocks its lane until the person tries again or chooses to send both.
   assert.ok(calls.every((c) => c.draft === undefined), 'a computer that cannot tell is not asked');
+  const { sendOrKeep } = await import('../../src/remote/sendMessage');
   machine.ops = ['send', 'steer', 'senddraft'];
   machine.cards = [{ id: 't1', phase: 'working', controls }];
+  machine.status = 'offline';
   const over = await outbox.enqueue({ ...item, text: 'over a draft', images: ['/kept/a.png'], steer: true });
   await outbox.enqueue({ ...item, text: 'behind it' });
+  await outbox.enqueue({ ...item, text: 'third' });
   await renderPump();
+  assert.equal(calls.length, 14);
+  await outbox.reloadOutbox();
+  machine.status = 'online';
+  await renderPump();
+  await renderPump();
+  assert.equal(calls.length, 15, 'another render while awaiting the receipt must not resend');
   assert.deepEqual([calls[14].draft, calls[14].how, calls[14].images], ['ask', 'steer', ['/kept/a.png']]);
   calls[14].resolve({ draft: 'half a sentence' });
   await Bun.sleep(10);
@@ -219,6 +229,12 @@ try {
   assert.equal(calls.length, 15);
   assert.equal(outbox.unsent()[0].held, 'half a sentence');
   assert.ok(outbox.unsent()[0].error);
+  // The computer is online now. A new send from the page must still wait its turn.
+  const fourth = sendOrKeep(machine as never, { ...item, text: 'fourth', images: ['/kept/c.png'] }, 'steer');
+  assert.equal(calls.length, 15, 'a live send must not overtake the held head');
+  assert.equal(await fourth, 'queued');
+  await outbox.reloadOutbox();
+  assert.deepEqual(outbox.unsent().map(u => u.text), ['over a draft', 'behind it', 'third', 'fourth']);
   // Held twice says nothing about its id, unlike the same refusal twice.
   await outbox.retry(over.id);
   await renderPump();
@@ -231,24 +247,33 @@ try {
   assert.deepEqual([calls[16].request, calls[16].draft], [over.id, 'join']);
   calls[16].resolve({});
   await Bun.sleep(10);
-  await renderPump();
-  assert.deepEqual([calls[17].text, calls[17].draft], ['behind it', 'ask'], 'the choice was for that one message');
-  calls[17].resolve({});
-  await Bun.sleep(10);
+  for (const text of ['behind it', 'third', 'fourth']) {
+    await renderPump();
+    const next = calls.at(-1)!;
+    assert.deepEqual([next.session, next.text, next.draft], [item.session, text, 'ask'], 'the choice was for that one message');
+    next.resolve({});
+    await Bun.sleep(10);
+  }
+  assert.deepEqual([calls[19].how, calls[19].images], ['steer', ['/kept/c.png']]);
   assert.deepEqual(outbox.unsent(), []);
 
   // Sent from a page: held, it is kept as such a row; else nothing is kept.
-  const { sendOrKeep } = await import('../../src/remote/sendMessage');
   const page = async (reply: unknown) => {
     const sent = sendOrKeep(machine as never, { ...item, text: 'from a page', images: ['/kept/b.png'] }, 'steer');
     calls.at(-1)!.resolve(reply);
     return sent;
   };
-  assert.equal(await page({}), false);
+  assert.equal(await page({}), undefined);
   assert.deepEqual(outbox.unsent(), []);
-  assert.equal(await page({ draft: 'typed there' }), true);
+  assert.equal(await page({ draft: 'typed there' }), 'held');
   const { held: words, text, images, steer, error, tried } = outbox.unsent()[0];
   assert.deepEqual([words, text, images, steer, !!error, tried], ['typed there', 'from a page', ['/kept/b.png'], true, true, 0]);
+  const otherChat = sendOrKeep(machine as never, { ...item, terminal: 't2', session: 's2', text: 'elsewhere' });
+  const live = calls.at(-1)!;
+  assert.deepEqual([live.terminal, live.session, live.text], ['t2', 's2', 'elsewhere']);
+  live.resolve({});
+  assert.equal(await otherChat, undefined);
+  assert.deepEqual(outbox.unsent().map(u => u.session), ['s1']);
 
   console.log(JSON.stringify({ ok: true }));
 } finally {

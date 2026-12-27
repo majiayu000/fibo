@@ -1,7 +1,7 @@
 // Where the box is while a conversation can be written to: here, why it cannot, in the
 // computer's words, and the ways on. And an Agent that was asked for and is not up.
-import { router } from 'expo-router';
-import { useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { oops, setSpaceQuiet } from '../actions';
 import { hostWords, tr } from '../i18n';
@@ -29,6 +29,11 @@ function Panel({ text, more, tone, children }: { text: string; more?: string; to
 /** Not `live`: ended, its space put aside, or a terminal that has gone. */
 export function EndedPanel({ m, target, draft }: { m?: Machine; target: Target; draft: ChatDraftTarget }) {
   const [busy, setBusy] = useState(false);
+  const visit = useRef<symbol | null>(null);
+  useFocusEffect(useCallback(() => {
+    visit.current = Symbol();
+    return () => { visit.current = null; };
+  }, []));
   const { text, pictures } = useChatDraft(draft);
   const { other, aside, taken, session } = target;
   const online = m?.status === 'online';
@@ -53,20 +58,24 @@ export function EndedPanel({ m, target, draft }: { m?: Machine; target: Target; 
     );
   }
   async function resume() {
-    if (!m || !session) return;
+    const started = visit.current;
+    if (!m || !session || !started) return;
     // Its answer names the terminal it is in now: a new one, or the one it still runs in.
     const ok = await write<{ terminal?: string }>(m.id, 'open', { resume: session }, { device: draft.device });
     if (!ok?.terminal || getMachine(m.id)?.link.device !== draft.device) return;
     moveChatDraft(draft, { ...draft, terminal: ok.terminal, session });
     void refresh(m.id, ok.terminal);
-    router.replace({ pathname: '/chat', params: { machine: m.id, terminal: ok.terminal, session } });
+    if (visit.current === started) router.replace({ pathname: '/chat', params: { machine: m.id, terminal: ok.terminal, session } });
   }
   const can = online && !!other?.resumable && supports(m, 'open');
   const unsent = !!text || pictures.length > 0;
   return (
     <Panel text={closedWords(target, m, can)} more={unsent ? (can ? tr('没发的话还留着，接着聊时带过去：{text}', { text }) : tr('没发的话还留着：{text}', { text })) : undefined}>
       {can && <Btn primary disabled={busy} label={tr('接着聊')} onPress={() => void run(resume)} />}
-      {taken && <Btn label={tr('去看这个终端里的「{title}」', { title: cardTitle(taken) })} onPress={() => router.replace({ pathname: '/chat', params: { machine: m.id, terminal: taken.id } })} />}
+      {taken && <Btn label={tr('去看这个终端里的「{title}」', { title: cardTitle(taken) })} onPress={() => {
+        visit.current = null;
+        router.replace({ pathname: '/chat', params: { machine: m.id, terminal: taken.id } });
+      }} />}
     </Panel>
   );
 }
