@@ -187,6 +187,39 @@ fn a_wide_question_keeps_only_the_live_menu_in_the_left_column() {
 }
 
 #[test]
+fn a_clipped_permission_blocks_input_without_making_an_answerable_question() {
+    use fibo_host::screen_lines::{open_menu_at_bottom, OpenMenu};
+    // At 23 columns Allow once fits, but the shortcut and the next button wrap.
+    let panel = "  ┃
+  ┃  △ Permission
+  ┃    required
+  ┃    → Read
+  ┃      notes.txt
+  ┃
+  ┃  Path: notes.
+  ┃
+  ┃
+  ┃   Allow once   Allo
+  ┃                alwa
+  ┃
+  ┃  ctrl+f      ⇆ sele
+  ┃  fullscreen
+  ┃";
+    assert!(!explain(rules(), panel).waiting());
+    assert_eq!(open_menu_at_bottom(panel), Some(OpenMenu::Approval));
+    for other in [
+        format!("{panel}\n  ┃  Ask anything…"),
+        format!("{panel}\nDone"),
+        panel.replace("△", "✓"),
+        panel.replace("Allow once", "Allow only"),
+        panel.replace("fullscreen", "files"),
+        panel.replace("  ┃\n  ┃  ctrl+f", "\n  ┃  ctrl+f"),
+    ] {
+        assert_eq!(open_menu_at_bottom(&other), None, "{other}");
+    }
+}
+
+#[test]
 fn resizing_an_opencode_read_keeps_the_same_prompt_but_not_a_different_file() {
     let rules = rules();
     let read = "  ┃  △ Permission required\n  ┃    → Read notes.txt\n  ┃\n  ┃  Path: notes.txt";
