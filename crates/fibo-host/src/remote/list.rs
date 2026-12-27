@@ -5,33 +5,81 @@ use crate::control;
 use fibo_core::{git_head, model::*, protocol::*, status};
 use fibo_remote::{protocol as rp, role::Role};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 /// How long a directory's branch is believed: a checkout shows within this.
 const BRANCH_FOR: Duration = Duration::from_secs(3);
 /// Directories kept; past this the cache starts over.
 const BRANCHES: usize = 256;
-type Branches = HashMap<String, (Instant, Option<String>)>;
-static BRANCH: Mutex<Option<Branches>> = Mutex::new(None);
+/// Branches are optional. One filesystem prompt must not hold up the first
+/// snapshot, or leave a new reader behind on every phone reconnect.
+const BRANCH_WAIT: Duration = Duration::from_millis(150);
+const BRANCH_READERS: usize = 4;
+#[derive(Default)]
+struct Branches {
+    ready: HashMap<String, (Instant, Option<String>)>,
+    reading: HashSet<String>,
+}
+static BRANCH: LazyLock<Mutex<Branches>> = LazyLock::new(Mutex::default);
+static READ: Condvar = Condvar::new();
 
-fn branch(cwd: &str) -> Option<String> {
-    let mut cache = BRANCH.lock().ok()?;
-    let cache = cache.get_or_insert_with(HashMap::new);
-    if let Some((at, branch)) = cache.get(cwd) {
-        if at.elapsed() < BRANCH_FOR {
-            return branch.clone();
+fn read_branch(cwd: String) {
+    let branch = git_head::read_branch(Path::new(&cwd));
+    if let Ok(mut cache) = BRANCH.lock() {
+        cache.reading.remove(&cwd);
+        cache.ready.insert(cwd, (Instant::now(), branch));
+        READ.notify_all();
+    }
+}
+
+fn branches(cards: &mut [rp::Card]) {
+    let until = Instant::now() + BRANCH_WAIT;
+    let Ok(mut cache) = BRANCH.lock() else { return };
+    cache.ready.retain(|_, (at, _)| at.elapsed() < BRANCH_FOR);
+    // Readers outlive the request that started them. Share their result with
+    // simultaneous lists and spend at most one wait on the entire snapshot.
+    let mut dirs = cards.iter().map(|c| &c.cwd).peekable();
+    loop {
+        while cache.reading.len() < BRANCH_READERS {
+            let Some(cwd) = dirs.next() else { break };
+            if cache.ready.contains_key(cwd) || !cache.reading.insert(cwd.clone()) {
+                continue;
+            }
+            let path = cwd.clone();
+            if std::thread::Builder::new()
+                .spawn(move || read_branch(path))
+                .is_err()
+            {
+                cache.reading.remove(cwd);
+            }
+        }
+        if dirs.peek().is_none() && !cards.iter().any(|c| cache.reading.contains(&c.cwd)) {
+            break;
+        }
+        let Some(left) = until.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        let Ok((next, timeout)) = READ.wait_timeout(cache, left) else {
+            return;
+        };
+        cache = next;
+        if timeout.timed_out() {
+            break;
         }
     }
-    if cache.len() >= BRANCHES {
-        cache.clear();
+    for card in cards {
+        card.branch = cache
+            .ready
+            .get(&card.cwd)
+            .and_then(|(_, name)| name.clone());
     }
-    let read = git_head::read_branch(Path::new(cwd));
-    cache.insert(cwd.to_owned(), (Instant::now(), read.clone()));
-    read
+    if cache.ready.len() >= BRANCHES {
+        cache.ready.clear();
+    }
 }
 
 /// Spaces and running terminals as cards: what each Agent is doing and what it asks.
@@ -43,10 +91,9 @@ pub(super) fn list(
 ) -> io::Result<Value> {
     let now = fibo_core::content::now();
     // The rules are core's (`remote_cards`); what only this host can tell is added here.
-    let terminals: Vec<_> = (fibo_core::remote_cards::cards(w, seen, now).into_iter())
+    let mut terminals: Vec<_> = (fibo_core::remote_cards::cards(w, seen, now).into_iter())
         .map(|mut card| {
             card.controls = fibo_core::remote_cards::agent(w, seen, &card.id).map(controls);
-            card.branch = branch(&card.cwd);
             if !role.allows("outcome") {
                 card.outcome_seen = None;
                 card.outcome_version = None;
@@ -54,6 +101,7 @@ pub(super) fn list(
             card
         })
         .collect();
+    branches(&mut terminals);
     let (spaces, mut quiet) = fibo_core::remote_cards::spaces(w);
     for space in &mut quiet {
         // The window's own count beside a space put aside; what waits in it stays unlisted.
