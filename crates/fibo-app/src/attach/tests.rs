@@ -678,7 +678,11 @@ fn an_admitted_forward_opens_each_stream_in_one_round_trip() {
         assert!(matches!(req, Request::WatchPane { .. }));
         c.claim_input(b"secret".to_vec()).unwrap();
         if old_host {
-            send(&mut s, CONTROL, &Reply::Error("unsupported request".into())).unwrap();
+            send(
+                &mut s,
+                CONTROL,
+                &Reply::Error("unsupported or invalid request: unknown variant `WatchPane`, expected one of `Hello`, `Handoff`".into()),
+            ).unwrap();
         } else {
             send(
                 &mut s,
@@ -696,7 +700,10 @@ fn an_admitted_forward_opens_each_stream_in_one_round_trip() {
         futures::executor::block_on(wake.next()).unwrap();
         let state = crate::sync::lock(&c.state);
         assert!(!state.writable && state.claim.is_none());
-        assert_eq!(state.error.is_some(), old_host);
+        assert_eq!(
+            state.error.as_deref(),
+            old_host.then_some("请先在那台电脑上更新 Fibo，再打开远程终端")
+        );
         assert_eq!(state.request_error.is_some(), !old_host);
         drop(state);
         drop(c);

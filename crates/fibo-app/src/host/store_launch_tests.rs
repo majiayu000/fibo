@@ -62,6 +62,10 @@ fn serve(name: &str, refuse: &'static [&'static str], shown: bool) -> (PathBuf, 
                     {
                         Reply::Error("unsupported request".into())
                     }
+                    Request::OpenTerminal { .. } if refused("old") => Reply::Error(
+                        "unsupported or invalid request: unknown variant `OpenTerminal`, expected one of `Hello`, `Handoff`".into(),
+                    ),
+                    Request::OpenTerminal { .. } => Reply::Error("space is closed".into()),
                     // The host chose a suffix because the requested name was taken.
                     Request::NewWorktree { name, .. } => {
                         Reply::Text(format!("/app.worktrees/{name}-2"))
@@ -336,6 +340,39 @@ fn a_refused_task_split_never_falls_back_to_starting_an_unplaced_shell() {
         Request::LaunchTaskSplit { tab, target, task, axis: Axis::Down, .. }
             if tab == "existing" && target == "original" && task == "todo"
     ));
+}
+
+#[test]
+fn old_remote_host_explains_where_to_update_without_retrying_the_launch() {
+    for (name, refusal, expected) in [
+        (
+            "old-open",
+            &["old"][..],
+            "请先在那台电脑上更新 Fibo，再打开远程终端",
+        ),
+        ("closed-open", &[][..], "space is closed"),
+    ] {
+        let (socket, fake) = serve(name, refusal, false);
+        let (tx, _rx) = futures::channel::mpsc::unbounded();
+        let store = Store::new(socket, tx);
+        let (_, result, _, stream) = futures::executor::block_on(store.launch(
+            None,
+            None,
+            None,
+            shell(),
+            Edit::CreateTab { tab: tab() },
+            None,
+            Some("tab".into()),
+            true,
+            None,
+        ));
+        assert_eq!(result.unwrap_err().to_string(), expected);
+        assert!(stream.is_none());
+        assert!(matches!(
+            fake.asked.lock().unwrap().as_slice(),
+            [Request::OpenTerminal { .. }]
+        ));
+    }
 }
 
 /// A new forwarded socket is a whole relay session. Follow the desktop's wire

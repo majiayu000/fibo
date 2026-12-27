@@ -482,7 +482,10 @@ impl Store {
                 };
                 // The host switches the same stream to the new terminal immediately
                 // after a successful receipt. No other request may use it after that.
-                let (instance, result, error) = feed.launch(open, brief, &link);
+                let (instance, mut result, error) = feed.launch(open, brief, &link);
+                if let Settled::Refused(reason) = &mut result {
+                    crate::connection::remote_terminal_refusal(reason);
+                }
                 return (instance, result.into_result(), error, link.into_stream());
             }
             // Keep one private link through preparation, launch and placement.
