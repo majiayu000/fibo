@@ -207,6 +207,23 @@ fn resizing_an_opencode_read_keeps_the_same_prompt_but_not_a_different_file() {
             assert_eq!(seen, explain(rules.clone(), &pane.replace("confirm", end)));
         }
     }
+    // Resizing from 165 to 82 or 95 columns briefly clips the old row
+    // after "ctrl+f" or "ctrl+f fullscreen", before OpenCode repaints it.
+    for (cut, _) in hints.char_indices() {
+        let clipped = format!("{read}\n{buttons}        {}\n  ┃", &hints[..cut]);
+        assert_eq!(seen, explain(rules.clone(), &clipped), "cut at {cut}");
+    }
+    for changed in ["ctrl+f files", "ctrl+f fullscreen  ⇆ submit", "finished"] {
+        let different = narrow.replace(hints, changed);
+        assert_ne!(seen, explain(rules.clone(), &different));
+    }
+    assert_ne!(
+        seen,
+        explain(
+            rules.clone(),
+            &narrow.replace("Allow always", "Always allow")
+        )
+    );
     let stacked = format!("{read}\n{buttons}\n  ┃\n  ┃  {hints}\n  ┃");
     assert_eq!(seen, explain(rules.clone(), &stacked));
     assert_ne!(
