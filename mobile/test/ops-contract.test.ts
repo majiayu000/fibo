@@ -224,6 +224,7 @@ describe('ops_v1.json cross-language contract', () => {
     expect(vector.samples.found.matches[0].role).toBe('agent');
     expect(card.choice_notes).toEqual(['Straight into main', '']);
     expect(vector.samples.send_held.draft).toBe('half a sentence');
+    expect(vector.samples.send_held.draft_instance).toBe('draft-17');
     expect(pickAgent(vector.samples.agent_choices)?.id).toBe('codex');
     expect(controls?.tools).toBe(true);
     expect(pageLines(vector.samples.chat).map((l) => l.role)).toEqual(['agent', 'stop']);

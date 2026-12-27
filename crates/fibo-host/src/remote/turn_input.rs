@@ -58,23 +58,35 @@ pub(super) fn send(socket: &Path, request: &Value, client: Option<&str>) -> io::
             submit,
         }
     };
-    let draft = match request.get("draft").and_then(Value::as_str) {
-        None | Some("join") => return ok_reply(rpc(socket, &named(client, request, input))?),
-        Some("ask") => Request::UnlessDraft(Box::new(input.clone())),
-        Some(other) => {
-            return Err(io::Error::other(t!(
-                "draft 只能是 ask 或 join，不是 {other}",
-                other
-            )))
+    let unverified = || io::Error::other(t!("无法确认原来的电脑草稿，消息未发送，请重新查看草稿"));
+    let instance = request.get("draft_instance");
+    let draft = match (request.get("draft"), instance) {
+        (None, None) => return ok_reply(rpc(socket, &named(client, request, input))?),
+        (Some(Value::String(mode)), None) if mode == "ask" => {
+            Request::UnlessDraft(Box::new(input.clone()))
         }
+        (Some(Value::String(mode)), Some(Value::String(seen)))
+            if mode == "ask" && !seen.is_empty() =>
+        {
+            Request::JoinDraft {
+                message: Box::new(input.clone()),
+                instance: seen.clone(),
+            }
+        }
+        // A blind join from an old phone cannot authorize whatever is there now.
+        _ => return Err(unverified()),
     };
     match rpc(socket, &named(client, request, draft)) {
-        Ok(Reply::DraftHeld { words }) => Ok(json!(rp::Sent { draft: Some(words) })),
+        Ok(Reply::DraftHeld { words, instance }) => Ok(json!(rp::Sent {
+            draft: Some(words),
+            draft_instance: Some(instance),
+        })),
         Ok(reply) => ok_reply(reply),
-        // An older host behind a newer bridge read the request and did nothing: as before.
-        Err(e) if e.to_string().contains("unknown variant `UnlessDraft`") => {
+        // Only a first send can take the legacy path. Never downgrade a confirmation.
+        Err(e) if instance.is_none() && e.to_string().contains("unknown variant `UnlessDraft`") => {
             ok_reply(rpc(socket, &named(client, request, input))?)
         }
+        Err(e) if e.to_string().contains("unknown variant `JoinDraft`") => Err(unverified()),
         Err(e) => Err(e),
     }
 }
@@ -139,6 +151,7 @@ mod tests {
 
     /// A new phone and bridge over a host from before `UnlessDraft`: it refuses the request
     /// unread, and the message then goes as it always did, under the same id.
+    /// A confirmation must never follow that path.
     #[test]
     fn an_older_host_still_gets_the_message() {
         let id = uuid::Uuid::new_v4().simple().to_string();
@@ -147,7 +160,7 @@ mod tests {
         let socket = dir.join("s");
         let listener = fibo_platform::local::Listener::bind(&socket).unwrap();
         let host = std::thread::spawn(move || {
-            [false, true].map(|knows| {
+            [Some("UnlessDraft"), None, Some("JoinDraft")].map(|unknown| {
                 let mut stream = listener.accept().unwrap();
                 receive::<Request>(&mut stream).unwrap();
                 let hello = Reply::Hello {
@@ -157,12 +170,11 @@ mod tests {
                 };
                 fibo_core::protocol::send(&mut stream, CONTROL, &hello).unwrap();
                 let request: Value = receive(&mut stream).unwrap();
-                let reply = match knows {
-                    false => Reply::Error(
-                        "unsupported or invalid request: unknown variant `UnlessDraft`, expected"
-                            .into(),
-                    ),
-                    true => Reply::Ok,
+                let reply = match unknown {
+                    Some(variant) => Reply::Error(format!(
+                        "unsupported or invalid request: unknown variant `{variant}`, expected"
+                    )),
+                    None => Reply::Ok,
                 };
                 fibo_core::protocol::send(&mut stream, CONTROL, &reply).unwrap();
                 request.to_string()
@@ -170,7 +182,12 @@ mod tests {
         });
         let message = json!({"terminal":"t","text":"hi","enter":true,"draft":"ask","request":"r"});
         assert_eq!(send(&socket, &message, Some("c")).unwrap(), json!({}));
-        let [asked, plain] = host.join().unwrap();
+        let mut confirm = message;
+        confirm["draft_instance"] = "original".into();
+        let why = send(&socket, &confirm, Some("c")).unwrap_err().to_string();
+        assert!(why.contains("消息未发送，请重新查看草稿"), "{why}");
+        let [asked, plain, joined] = host.join().unwrap();
+        assert!(joined.contains("JoinDraft"), "{joined}");
         assert!(asked.contains("UnlessDraft"), "{asked}");
         assert!(
             plain.contains("SendText") && !plain.contains("UnlessDraft"),

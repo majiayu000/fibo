@@ -173,6 +173,7 @@ export type Launch = {
 /** What `send` answers: `draft`, the words that held the message back, only when it was. */
 export type SendReply = {
   draft?: string;
+  draft_instance?: string;
 };
 
 /** The computer decides whether it may be ticked and says every word of it. */

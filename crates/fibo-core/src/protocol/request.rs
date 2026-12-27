@@ -457,6 +457,12 @@ pub enum Request {
     /// it holds words nobody sent, nothing is typed and the reply is [`super::Reply::DraftHeld`].
     /// Hosts before 12-24 refuse it.
     UnlessDraft(Box<Request>),
+    /// Join only the draft returned to the phone. An older host must reject the
+    /// confirmation instead of treating an empty box as an ordinary send.
+    JoinDraft {
+        message: Box<Request>,
+        instance: String,
+    },
     /// A guarded chat message using the Agent's queue or steer key.
     SendTurn(TurnInput),
     /// Pastes pictures, verifies the attachments and sends the message as one write.

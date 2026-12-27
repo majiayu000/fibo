@@ -228,7 +228,7 @@ function DiffDetail({ machine, terminal, cwd, turn, at, session, target }: DiffR
       if (!kept) setSent(text);
       else if (visit.current === started) oops(kept === 'queued'
         ? tr('前面还有消息待发，这条已存到对话的「未发送」里')
-        : tr('没发出去：电脑的输入框里有没发的字。这条在对话的「未发送」里，可以在那里选择一起发'));
+        : tr('没发出去：电脑的输入框里有没发的字。请回到对话的「未发送」里查看这条消息'));
     } catch (e) {
       if (visit.current === started) oops((e as Error).message);
     } finally {

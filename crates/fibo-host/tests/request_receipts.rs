@@ -453,6 +453,7 @@ fn a_remote_write_sent_again_after_a_reconnect_is_typed_once() {
         request: request.map(str::to_owned),
         images: vec![],
         draft: None,
+        draft_instance: None,
     };
     // The reply is lost with the connection; the phone reconnects and sends it again.
     let first = connect();
@@ -469,6 +470,7 @@ fn a_remote_write_sent_again_after_a_reconnect_is_typed_once() {
         request: Some("stale-chat".into()),
         images: vec![],
         draft: None,
+        draft_instance: None,
     };
     let refusal = again.request(refused_chat, t).unwrap_err().to_string();
     assert!(refusal.contains("原对话"), "{refusal}");

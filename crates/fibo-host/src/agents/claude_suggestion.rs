@@ -6,6 +6,7 @@
 use fibo_core::terminal::{
     libghostty_vt::{
         screen::CellWide,
+        style::StyleColor,
         terminal::{Point, PointCoordinate},
         Terminal,
     },
@@ -21,6 +22,7 @@ const NOT_SUGGESTIONS: &[&str] = &["Try \"", "Press up to edit"];
 
 pub(super) struct Cell {
     pub(super) text: String,
+    pub(super) background: StyleColor,
     pub(super) faint: bool,
     pub(super) inverse: bool,
 }
@@ -38,6 +40,7 @@ pub(super) fn cell(t: &Terminal<'static, 'static>, x: u16, y: u16) -> io::Result
     let style = at.style().map_err(io::Error::other)?;
     Ok(Some(Cell {
         text: chars[..len].iter().collect(),
+        background: style.bg_color,
         faint: style.faint,
         inverse: style.inverse,
     }))

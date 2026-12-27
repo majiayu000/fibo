@@ -5,12 +5,13 @@ import { type Unsent, drop, join, retry } from '../store/outbox';
 import { Btn } from './kit';
 import { Mine } from './message';
 
-export function UnsentLine({ item, device, onHoldChange }: {
+export function UnsentLine({ item, device, online, onHoldChange }: {
   item: Unsent;
   device?: string;
+  online: boolean;
   onHoldChange: (held: boolean) => void;
 }) {
-  const { id, text, error } = item;
+  const { id, text, error, draftInstance } = item;
   const samePairing = !!device && item.device === device;
   const canRetry = samePairing && !!error;
   const reason = samePairing ? error : tr('这条消息的配对已更换或无法确认。请先检查原对话，再手动发送。');
@@ -20,7 +21,8 @@ export function UnsentLine({ item, device, onHoldChange }: {
     ? tr('没发出去：电脑的输入框里有没发的字「{words}」。在电脑上处理完，点一下重发；按住删除', { words: held })
     : canRetry
     ? tr('没发出去（点一下重发，按住删除）：{why}', { why: reason })
-    : reason ? tr('没发出去（按住删除）：{why}', { why: reason }) : tr('重连后发送（按住删除）');
+    : reason ? tr('没发出去（按住删除）：{why}', { why: reason })
+    : online ? tr('等待发送（按住删除）') : tr('重连后发送（按住删除）');
   const again = async () => {
     if (item.spent && !(await confirm(tr('再发一次？'), tr('电脑没有确认上一次的结果，这句话可能已经发出去了。请先看一眼对话，再发可能会重复。'), tr('再发一次')))) return;
     await retry(id).catch(() => oops(tr('未能保存重试状态，请重试')));
@@ -45,8 +47,8 @@ export function UnsentLine({ item, device, onHoldChange }: {
       <Mine text={text} note={note} tone={reason ? 'error' : 'pending'} />
     </Pressable>
   );
-  if (held === undefined) return line;
-  const both = () => join(id).catch(() => oops(tr('未能保存重试状态，请重试')));
+  if (held === undefined || !draftInstance) return line;
+  const both = () => join(id, draftInstance).catch(() => oops(tr('未能保存重试状态，请重试')));
   return (
     <View style={{ gap: 6 }}>
       {line}

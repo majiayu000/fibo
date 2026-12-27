@@ -634,10 +634,10 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
           <Theirs m={l.m} agent={agent} onTools={readsTools ? toTools : undefined} files={pane ? files : undefined} />
         )
       ) : (
-        <UnsentLine item={l.item} device={device} onHoldChange={(held) => setHeldOutbox(held ? outbox : null)} />
+        <UnsentLine item={l.item} device={device} online={online} onHoldChange={(held) => setHeldOutbox(held ? outbox : null)} />
       );
     },
-    [agent, card?.controls, readsTools, toTools, files, pane, canSendNow, openQueued, sentPictures, machine, terminal, session, device, running, awaitingReply, displayedTurn, outbox],
+    [agent, card?.controls, readsTools, toTools, files, pane, canSendNow, openQueued, sentPictures, machine, terminal, session, device, online, running, awaitingReply, displayedTurn, outbox],
   );
 
   const facts = chatFacts(card, !!online);

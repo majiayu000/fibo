@@ -4,7 +4,10 @@
 //! is not.
 use super::claude_suggestion::{blank, cell, opening};
 use fibo_core::agent::Agent;
-use fibo_core::terminal::{libghostty_vt::Terminal, Vt};
+use fibo_core::terminal::{
+    libghostty_vt::{style::StyleColor, Terminal},
+    Vt,
+};
 use std::io;
 
 const PROMPTS: [&str; 2] = ["❯", "›"];
@@ -95,17 +98,28 @@ pub(crate) fn draft(vt: &Vt, agent: Agent) -> io::Result<Option<String>> {
         };
         let known = marks.contains(&mark.as_str());
         let end = match agent {
-            Agent::Codex if known => rows,
+            Agent::Codex if known => codex_bottom(t, y, rows)?,
             Agent::Codex => return Ok(None),
             _ => match below_rule {
-                Some(end) if known && y > 0 && edge(y - 1)? => end,
+                Some(end) if known && y > 0 && edge(y - 1)? => Some(end),
                 _ => continue,
             },
         };
-        let words = typed(t, y..end, cols, agent == Agent::Claude)?;
-        // `› 1. Yes` is a menu, which other checks answer for.
+        let cursor = if agent == Agent::Codex && t.is_cursor_visible().map_err(io::Error::other)? {
+            Some(t.cursor_y().map_err(io::Error::other)?)
+        } else {
+            None
+        };
+        let box_rows = y..end.unwrap_or(rows);
+        let words = typed(t, box_rows.clone(), cols, end.or(cursor).unwrap_or(y))?;
+        // Codex hides the cursor in a menu. A numbered list with the cursor inside
+        // the box is the user's draft, even when its first line looks like an option.
         let digits = words.trim_start_matches(|c: char| c.is_ascii_digit());
-        if agent == Agent::Codex && digits.len() < words.len() && digits.starts_with(". ") {
+        if agent == Agent::Codex
+            && digits.len() < words.len()
+            && digits.starts_with(". ")
+            && cursor.is_none_or(|row| !box_rows.contains(&row))
+        {
             return Ok(None);
         }
         // An empty line in shell mode still turns what is sent into a command.
@@ -117,16 +131,30 @@ pub(crate) fn draft(vt: &Vt, agent: Agent) -> io::Result<Option<String>> {
     Ok(None)
 }
 
-/// What a person typed in the rows of a box, its hint and suggestion left out. `ruled`: the
-/// box has a rule under it, so only that ends it; else its first blank row does, and the
-/// footer comes next.
+/// Codex 0.180 shades the box, including blank lines, but not the footer. Compare
+/// the padding at the left edge so highlighting inside a draft cannot end it.
+fn codex_bottom(t: &Terminal<'static, 'static>, y: u16, rows: u16) -> io::Result<Option<u16>> {
+    let Some(fill) = cell(t, 0, y)?
+        .map(|c| c.background)
+        .filter(|b| *b != StyleColor::None)
+    else {
+        return Ok(None);
+    };
+    let mut end = y + 1;
+    while end < rows && cell(t, 0, end)?.is_some_and(|c| c.background == fill) {
+        end += 1;
+    }
+    Ok(Some(end))
+}
+
+/// With NO_COLOR Codex still leaves the cursor in its box. Only a blank row
+/// below that cursor can separate a draft from the footer.
 fn typed(
     t: &Terminal<'static, 'static>,
     box_rows: std::ops::Range<u16>,
     cols: u16,
-    ruled: bool,
+    through: u16,
 ) -> io::Result<String> {
-    let from = box_rows.start;
     let mut lines: Vec<String> = Vec::new();
     for y in box_rows {
         let (mut line, mut hint, mut cursor) = (String::new(), false, 0);
@@ -146,8 +174,7 @@ fn typed(
             line.clear();
         }
         let line = line.trim_end();
-        let begun = lines.iter().any(|l| !l.is_empty());
-        if line.is_empty() && (begun || (!ruled && y > from)) {
+        if y > through && line.is_empty() {
             break;
         }
         lines.push(line.to_owned());
@@ -249,12 +276,24 @@ mod tests {
             // An Agent whose box nobody measured is never read.
             assert_eq!(read(&claude(input), Agent::Grok), None);
         }
-        // A list typed into Claude's box is words; Codex's menus look the same as a list.
+        // The menu pointer in Codex is a numbered option with no editing cursor.
         assert_eq!(
             read(&claude("1. fix"), Agent::Claude).as_deref(),
             Some("1. fix")
         );
-        assert_eq!(read(&codex("1. Yes"), Agent::Codex), None);
+        assert_eq!(read(&codex("\x1b[?25l1. Yes"), Agent::Codex), None);
+    }
+
+    #[test]
+    fn codex_without_color_keeps_blank_lines_up_to_the_editing_cursor() {
+        let mut vt = Vt::new(60, 10).unwrap();
+        vt.feed(
+            "›\r\n\r\n  1. first draft\r\n\r\n  rest\x1b7\r\n\r\n  GPT-6 · /tmp\x1b8".as_bytes(),
+        );
+        assert_eq!(
+            draft(&vt, Agent::Codex).unwrap().as_deref(),
+            Some("1. first draft\n\nrest")
+        );
     }
 
     #[test]
@@ -286,7 +325,7 @@ mod tests {
         for page in ["› say hi\n\n• Hi!\n", "› say hi\n\n• Hi!\n\n■ Stopped"] {
             assert_eq!(draft(&screen(page), Agent::Codex).unwrap(), None, "{page}");
         }
-        let ultra = screen("› say hi\n\n• Hi!\n\n» half a sent\n\n  GPT-6 ultra · /tmp");
+        let ultra = screen("› say hi\n\n• Hi!\n\n» half a sent\x1b7\n\n  GPT-6 ultra · /tmp\x1b8");
         assert_eq!(
             draft(&ultra, Agent::Codex).unwrap().as_deref(),
             Some("half a sent")

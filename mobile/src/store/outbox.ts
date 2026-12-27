@@ -4,6 +4,8 @@ import { useSyncExternalStore } from 'react';
 import { tr } from '../i18n';
 import { persistedFile } from './fileKv';
 
+export type HeldDraft = { held: string; draftInstance?: string };
+
 export type Unsent = {
   id: string; machine: string; terminal: string; session: string; text: string; at: number; error?: string;
   /** The pairing at enqueue time. Older rows can have no known owner. */
@@ -18,8 +20,8 @@ export type Unsent = {
   spent?: boolean;
   /** Words found in the computer's input box, which held this back; its `error` is set too. */
   held?: string;
-  /** The person saw them and chose to send both. Goes with this id only. */
-  draft?: 'join';
+  /** The full draft's revision. Only join carries it from a held row into a send. */
+  draftInstance?: string;
   /** Pictures already on the computer, by the paths `image` gave. */
   images?: string[];
   /** Meant for the step at hand, while there is one. */
@@ -83,25 +85,26 @@ export function retry(id: string) {
   return box.set((v) => ({
     items: v.items.map((x) => {
       if (x.id !== id) return x;
-      if (x.spent) return { ...x, id: newId(), tried: 0, how: undefined, was: undefined, spent: undefined, error: undefined, held: undefined, draft: undefined };
+      if (x.spent) return { ...x, id: newId(), tried: 0, how: undefined, was: undefined, spent: undefined, error: undefined, held: undefined, draftInstance: undefined };
       // Held back is not a refusal: the same answer again says nothing about the id.
       // Nor does a yes to sending both outlast the words it was given for: look again.
-      return { ...x, was: x.held === undefined ? x.error : undefined, error: undefined, held: undefined, draft: undefined };
+      return { ...x, was: x.held === undefined ? x.error : undefined, error: undefined, held: undefined, draftInstance: undefined };
     }),
   }));
 }
 
 /** The computer typed nothing over `words` left in its input box. Its id is as good as unused. */
-export function hold(id: string, words: string, error: string) {
+export function hold(id: string, { held, draftInstance }: HeldDraft, error: string) {
   return box.set((v) => ({
-    items: v.items.map((x) => (x.id === id ? { ...x, error, held: words, tried: 0, how: undefined, was: undefined, spent: undefined, draft: undefined } : x)),
+    items: v.items.map((x) => (x.id === id ? { ...x, error, held, draftInstance, tried: 0, how: undefined, was: undefined, spent: undefined } : x)),
   }));
 }
 
 /** The person has seen the words in the box and wants both sent as one message. */
-export function join(id: string) {
+export function join(id: string, instance: string) {
   return box.set((v) => ({
-    items: v.items.map((x) => (x.id === id && x.held !== undefined ? { ...x, draft: 'join', error: undefined, held: undefined } : x)),
+    items: v.items.map((x) => x.id === id && x.held !== undefined && x.draftInstance === instance
+      ? { ...x, error: undefined, held: undefined } : x),
   }));
 }
 
@@ -115,8 +118,8 @@ export async function rehome(of: { machine: string; device: string; session: str
   await box.set((v) => ({
     items: v.items.map((x) => {
       if (!left(x)) return x;
-      if (x.tried === 0) return { ...x, terminal, id: newId(), held: undefined, how: undefined, was: undefined, spent: undefined, draft: undefined };
-      return { ...x, terminal, spent: true, was: undefined, draft: undefined, error: x.error ?? tr('对话换了终端，不确定这句之前发出去没有。请先看一眼再决定要不要重发') };
+      if (x.tried === 0) return { ...x, terminal, id: newId(), held: undefined, how: undefined, was: undefined, spent: undefined, draftInstance: undefined };
+      return { ...x, terminal, spent: true, was: undefined, draftInstance: undefined, error: x.error ?? tr('对话换了终端，不确定这句之前发出去没有。请先看一眼再决定要不要重发') };
     }),
   }));
 }
