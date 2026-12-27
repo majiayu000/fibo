@@ -267,15 +267,52 @@ pub(crate) fn codex_lines(tail: &str) -> Vec<String> {
 /// What Enter would answer in a menu still open at the bottom.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenMenu {
-    /// Option 1 says 「Yes」: an approval, whatever question it answers.
+    /// A numbered 「Yes」 menu or the OpenCode 「Allow once」 panel.
     Approval,
     /// Option 1 says 「Trust」: Codex trusting the folder.
     Trust,
 }
-/// A menu still open at the bottom with a cursor on it, when its option 1 says yes or trust.
-/// A message must not be typed into it even when no rule read the question above it (a new
-/// wording, a layout no fixture has yet): its Enter would answer the menu.
+/// OpenCode 1.19.5 wraps each column separately in a split pane. The request
+/// and Reject may be gone. Read both complete left labels just to block input,
+/// never to construct a question or choose a button.
+fn opencode_menu(tail: &str) -> bool {
+    if !tail.contains('⇆') {
+        return false;
+    }
+    let mut rows = tail
+        .trim_end()
+        .lines()
+        .rev()
+        .map_while(|line| line.trim_start().strip_prefix('┃').map(str::trim_end))
+        .fuse()
+        .skip_while(|line| line.is_empty());
+    for (label, next) in [("ctrl+f fullscreen", "⇆"), ("Allow once", "Al")] {
+        let group: Vec<_> = rows.by_ref().take_while(|line| !line.is_empty()).collect();
+        let Some(top) = group.last() else {
+            return false;
+        };
+        let Some((_, right)) = top.trim_start().split_once("  ") else {
+            return false;
+        };
+        let right = right.trim_start();
+        let column = top.len() - right.len();
+        let left = group
+            .iter()
+            .rev()
+            .flat_map(|line| line.chars().take(column))
+            .filter(|c| !c.is_whitespace());
+        if !right.starts_with(next) || !left.eq(label.chars().filter(|c| !c.is_whitespace())) {
+            return false;
+        }
+    }
+    rows.any(|line| line.trim_start().starts_with('△'))
+}
+
+/// An open menu at the bottom can take Enter even when no rule read its question.
 pub fn open_menu_at_bottom(tail: &str) -> Option<OpenMenu> {
+    if opencode_menu(tail) {
+        return Some(OpenMenu::Approval);
+    }
     let lines = logical(tail);
     let last = lines.iter().rposition(|l| option(l).is_some())?;
     // Below the last option only its footer: anything more and the menu was answered.

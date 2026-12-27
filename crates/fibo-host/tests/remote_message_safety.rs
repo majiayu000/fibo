@@ -257,12 +257,30 @@ fn a_wrapped_or_unknown_approval_still_blocks_chat() {
     let h = Host::start();
     let mut phone = Remote::open(&h, None, &[]);
     let unknown = "• Running rm -rf build\n\n  Allow this command to run?\n\n› 1. Yes, proceed (y)\n  2. No (esc)\n\n  Press enter to confirm\n";
+    // The whole OpenCode 1.19.5 panel at 17 columns. Even without a
+    // recognised session, Enter would pick the selected button.
+    let clipped = "  ┃
+  ┃  △Permis
+  ┃   sion r
+  ┃   equire
+  ┃   d
+  ┃    → Rea
+  ┃
+  ┃   Allow   All
+  ┃    once    al
+  ┃           ys
+  ┃
+  ┃  ctrl+f   ⇆
+  ┃  fullscr  sel
+  ┃  een
+  ┃";
     for (id, screen) in [
         (
             "narrow",
             include_str!("fixtures/screens/codex/approval-narrow-wrapped-real.txt"),
         ),
         ("unknown", unknown),
+        ("clipped", clipped),
     ] {
         let captured = h.root.join(format!("{id}-input"));
         let script = h.root.join(format!("{id}.py"));
@@ -271,17 +289,20 @@ fn a_wrapped_or_unknown_approval_still_blocks_chat() {
             path=serde_json::to_string(&captured.to_string_lossy()).unwrap(),
             screen=serde_json::to_string(&screen.replace('\n', "\r\n")).unwrap(),
         )).unwrap();
-        h.codex(
-            id,
-            &h.root,
-            &[],
-            &format!("python3 {}", shell_quote(&script.to_string_lossy())),
-        );
-        h.wait_screen(id, "Yes, proceed");
+        let cmd = format!("python3 {}", shell_quote(&script.to_string_lossy()));
+        let mut send = json!({"op":"send","terminal":id,"text":"phone-walk","enter":true});
+        if id == "clipped" {
+            h.launch(id, &h.root, &cmd);
+            h.wait_screen(id, "ctrl+f");
+            send["draft"] = "ask".into();
+            send["request"] = "same-request".into();
+        } else {
+            h.codex(id, &h.root, &[], &cmd);
+            h.wait_screen(id, "Yes, proceed");
+        }
         // The walk sent twice: a soft warning, then the message went in.
         for _ in 0..2 {
-            let error =
-                phone.error(json!({"op":"send","terminal":id,"text":"phone-walk","enter":true}));
+            let error = phone.error(send.clone());
             assert!(
                 error.contains("审批") || error.contains("approval"),
                 "{id}: {error}"
