@@ -158,6 +158,39 @@ impl Host {
         let pid = self.bound_process(terminal).map(|(pid, _, _)| pid);
         Some((api, pid, s))
     }
+    /// Reuse the busy screen sample to schedule the normal check on transitions.
+    /// A blank can be a partial repaint. Only a settled blank ends the wait.
+    pub(super) fn busy_permission_changed(&self, id: &str, tail: &str) -> bool {
+        let Some(owner) = self.workspace.current_agent(id) else {
+            return false;
+        };
+        if crate::agents::adapter(owner.runtime).answers().is_none() || tail.trim().is_empty() {
+            return false;
+        }
+        let previous = self.screen_waits.get(id);
+        let seen = crate::screen_rules::explain(crate::screen_rules::rules(owner.runtime), tail);
+        if !seen.blocks_chat_input() {
+            return previous.is_some_and(|old| old.blocks_chat_input());
+        }
+        // Only follow_notification can confirm a successor to an answered request.
+        !self.http_asks.get(id).is_some_and(ScopedAsk::consumed)
+            && (previous != Some(&seen) || !self.waits.contains_key(id))
+    }
+
+    /// A turn ID can arrive during or after the first GET. The old target is
+    /// invalid either way, even if the permission menu never changes again.
+    pub(super) fn permission_gained_turn(&self, id: &str, next: &Workspace) -> bool {
+        self.screen_waits
+            .get(id)
+            .is_some_and(|s| s.blocks_chat_input())
+            && !self.http_asks.get(id).is_some_and(ScopedAsk::consumed)
+            && self.workspace.current_agent(id).is_some_and(|owner| {
+                self.workspace.current_turn(&owner.id).is_none()
+                    && next.current_turn(&owner.id).is_some()
+                    && crate::agents::adapter(owner.runtime).answers().is_some()
+            })
+    }
+
     /// A quiet screen, read: asks the API while it shows a wait, forgets otherwise.
     pub(super) fn http_ask_read(
         &mut self,

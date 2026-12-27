@@ -91,12 +91,34 @@ fn only_the_displayed_request_can_receive_one_post() {
         .content
         .insert("ses".into(), Arc::new(Content::default()));
     host.bind_process(std::process::id(), "t", "ses");
-    let screen =
-        || {
-            crate::screen_rules::explain(crate::screen_rules::rules(agent),
-        "┃  △ Permission required\n┃  $ echo same\n┃   Allow once   Allow always   Reject\n")
-        };
+    let menu = "┃  △ Permission required\n┃  $ echo same\n┃   Allow once   Allow always   Reject\n";
+    let screen = || crate::screen_rules::explain(crate::screen_rules::rules(agent), menu);
+    // OpenCode can keep drawing every 80 ms, never reaching the quiet screen check.
+    let read_file = "┃  △ Permission required\n┃  → Read notes.txt\n┃   Allow once   Allow always   Reject    ctrl+f fullscreen  ⇆ select  enter confi\n";
+    assert!(!host.busy_permission_changed("t", "running"));
+    assert!(!host.busy_permission_changed("t", "→ Read notes.txt"));
+    assert!(!host.busy_permission_changed("unbound", read_file));
+    assert!(
+        host.busy_permission_changed("t", read_file),
+        "first busy permission"
+    );
     host.set_screen_wait("t", Some(screen())).unwrap();
+    assert!(
+        !host.busy_permission_changed("t", menu),
+        "unchanged spinner frame"
+    );
+    assert!(
+        !host.busy_permission_changed("t", "  \n"),
+        "partial repaint"
+    );
+    assert!(
+        host.busy_permission_changed("t", read_file),
+        "different request"
+    );
+    assert!(
+        host.busy_permission_changed("t", "running"),
+        "permission disappeared"
+    );
     let shared = Arc::new(Mutex::new(host));
     let read = || {
         Host::read_http_ask(&shared, "t", None).join().unwrap();
@@ -163,7 +185,12 @@ fn only_the_displayed_request_can_receive_one_post() {
     {
         let mut host = lock(&shared).unwrap();
         let mut next = host.workspace.clone();
+        assert!(
+            !host.busy_permission_changed("t", read_file),
+            "POST in flight"
+        );
         Arc::make_mut(next.content.get_mut("ses").unwrap()).turn_key = "learned-later".into();
+        assert!(!host.permission_gained_turn("t", &next), "POST in flight");
         host.commit(next).unwrap();
     }
     assert_eq!(
@@ -190,6 +217,10 @@ fn only_the_displayed_request_can_receive_one_post() {
     resume.send(()).unwrap();
     assert!(matches!(reply.join().unwrap(), Ok(Reply::Ok)));
     assert!(client::dispatch(&shared, second).is_err());
+    assert!(
+        !lock(&shared).unwrap().busy_permission_changed("t", menu),
+        "a spinning answered menu must not rearm the request"
+    );
     state.store(3, Ordering::SeqCst);
     // A quiet frame retired the previous wait, but not its POST receipt.
     // The next screen can already have notified before its provider replies.
@@ -278,8 +309,9 @@ fn only_the_displayed_request_can_receive_one_post() {
     {
         let mut host = lock(&shared).unwrap();
         let mut next = host.workspace.clone();
-        Arc::make_mut(next.content.get_mut("ses").unwrap()).turn =
-            fibo_core::content::Turn::Running;
+        let c = Arc::make_mut(next.content.get_mut("ses").unwrap());
+        c.turn = fibo_core::content::Turn::Running;
+        c.turn_key.clear();
         host.commit(next).unwrap();
         assert!(!host.waits.contains_key("t"));
         assert!(
@@ -288,8 +320,21 @@ fn only_the_displayed_request_can_receive_one_post() {
         );
         host.set_screen_wait("t", Some(screen())).unwrap();
     }
-    let last = read();
+    let before_turn = read();
     assert!(client::dispatch(&shared, latest).is_err());
+    let screen_event = event();
+    {
+        let mut host = lock(&shared).unwrap();
+        let mut next = host.workspace.clone();
+        Arc::make_mut(next.content.get_mut("ses").unwrap()).turn_key = "late".into();
+        assert!(host.permission_gained_turn("t", &next));
+        host.commit(next).unwrap();
+        assert!(host.http_approval("t").is_none());
+        assert!(!host.permission_gained_turn("t", &host.workspace));
+    }
+    assert!(client::dispatch(&shared, before_turn).is_err());
+    let last = read();
+    assert_eq!(event(), screen_event, "one reminder when the turn arrives");
     state.store(0, Ordering::SeqCst);
     worker.join().unwrap();
     let error = client::dispatch(&shared, last).unwrap_err();

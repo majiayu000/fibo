@@ -441,6 +441,7 @@ pub(super) fn pump(
                 continue;
             }
         };
+        let streaming = quiet_at.is_some();
         quiet_at = Some(Instant::now() + SCREEN_QUIET);
         let mut live = match live {
             Some(live) => live,
@@ -524,14 +525,15 @@ pub(super) fn pump(
             }
         }
         if let Some(tail) = tail {
-            // Codex's spinner can keep a follow-up from ever getting a quiet frame.
+            // A spinner can keep an OpenCode permission or Codex follow-up from going quiet.
             // Use the existing once-a-second read, including when the prompt goes away.
             let mut question = false;
             if let Err(e) = lock(shared).and_then(|mut host| {
                 question = host.screen_waits.get(id).is_some_and(wait::async_prompt)
                     || tail.contains("⇧← to answer")
                     || tail.contains("⇧→ main prompt")
-                    || tail.contains("⇧→ prev question");
+                    || tail.contains("⇧→ prev question")
+                    || (streaming && host.busy_permission_changed(id, &tail));
                 if approval_read
                     .as_ref()
                     .is_none_or(thread::JoinHandle::is_finished)
