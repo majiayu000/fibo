@@ -184,3 +184,18 @@ fn the_app_state_names_threads_the_index_missed_and_wins_over_it() {
     assert_eq!(Codex.name(&root, &rollout(id)).as_deref(), Some("旧名"));
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn only_the_final_resume_error_can_report_a_shutdown_even_when_wrapped() {
+    let checks = |text: &str| {
+        let mut vt = fibo_core::terminal::Vt::new(13, 7).unwrap();
+        vt.feed(text.as_bytes());
+        resume_shutdown(&vt)
+    };
+    let error = r#"Error: thread/resume failed: Server is draining (code -32600), data: {"reason":"serverShuttingDown"}"#;
+    assert!(checks(error));
+    assert!(!checks(&format!("{error}\r\nError: unrelated")));
+    assert!(!checks(&error.replace("thread/resume", "thread/read")));
+    assert!(!checks(&error.replace("reason", "detail")));
+    assert!(!checks(&error.replace("Error: ", "Review this: ")));
+}

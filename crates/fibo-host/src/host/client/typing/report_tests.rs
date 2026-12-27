@@ -207,6 +207,47 @@ fn a_join_rechecks_the_full_draft_and_run_when_the_pty_writer_is_ready() {
     });
 }
 
+#[test]
+fn a_review_reply_withholds_enter_if_someone_typed_after_the_paste() {
+    check_writer(|shared, terminal, id| {
+        let input = lock(&terminal).unwrap().input.clone();
+        let pid = lock(&terminal).unwrap().pid;
+        let target = {
+            let mut host = lock(&shared).unwrap();
+            host.bind_process(pid, id, "old");
+            host.workspace.terminals.push(fibo_core::model::Terminal {
+                id: id.into(),
+                space: String::new(),
+                argv: vec![],
+                cwd: "/tmp".into(),
+                pid: Some(pid),
+                state: ProcessState::Running,
+                exit_code: None,
+                error: None,
+            });
+            let content = fibo_core::content::Content {
+                turn: fibo_core::content::Turn::Completed,
+                ..Default::default()
+            };
+            host.workspace.content.insert("old".into(), content.into());
+            let seen = ControlTarget {
+                session: "old".into(),
+                turn: String::new(),
+            };
+            let mut target = pictures::Target::of(&host, id, &seen).unwrap();
+            target.review = Some(host.snapshot().review_input("old").unwrap());
+            target
+        };
+        target.write(&shared, id, b"cur".to_vec(), true).unwrap();
+        input.write(b"rent".to_vec()).unwrap();
+        let refused = target
+            .write(&shared, id, b"\r".to_vec(), false)
+            .unwrap_err();
+        assert!(!not_typed_error(&refused), "the paste has already happened");
+        input.write(b"\r".to_vec()).unwrap();
+    });
+}
+
 /// What the user ticked to go out later meets the terminal as it is then: a half-typed line
 /// is not sent along, and an empty box takes it.
 #[test]

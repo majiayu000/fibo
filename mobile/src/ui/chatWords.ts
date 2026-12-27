@@ -5,9 +5,9 @@ import type { Machine } from '../remote/types';
 import type { Target } from './chatTarget';
 
 /** `can`: 接着聊 is offered beside these words. */
-export function closedWords({ terminal, other, pane, taken }: Target, m: Machine, can: boolean): string {
-  // The last try to pick it back up says more than how it ended before that.
-  const tried = pane?.launch?.session === other?.session ? pane?.launch : undefined;
+export function closedWords({ terminal, session, other, pane, taken }: Target, m: Machine, can: boolean): string {
+  // The page can outlive the recent list, or have followed this conversation to another pane.
+  const tried = session && pane?.id === terminal && pane.launch?.session === session ? pane.launch : undefined;
   const said = tried ? hostWords(tried.line) : other?.detail ? hostWords(other.detail) : '';
   if (other?.kind === 'background') {
     const line = can

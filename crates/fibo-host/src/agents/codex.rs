@@ -23,6 +23,10 @@ pub struct Codex;
 use super::codex_items::codex_state;
 
 impl Adapter for Codex {
+    fn resume_shutdown_reader(&self) -> Option<fn(&fibo_core::terminal::Vt) -> bool> {
+        Some(resume_shutdown)
+    }
+
     /// Enter goes into the running turn; Tab queues (「tab to queue message」), shown under
     /// 「Queued follow-up inputs」: real runs, 11-09.
     fn turn_keys(&self) -> Option<super::TurnKeys> {
@@ -711,6 +715,39 @@ pub(crate) fn codex_args(args: &[String]) -> (Option<String>, bool) {
         return (found, no_daemon);
     }
     (None, no_daemon)
+}
+
+/// Only Codex's final resume error counts. Unwrap its logical line even on a narrow
+/// terminal, and keep all text (including the rollout path) on this computer.
+fn resume_shutdown(vt: &fibo_core::terminal::Vt) -> bool {
+    use fibo_core::terminal::libghostty_vt::{
+        fmt::Format,
+        selection::{FormatOptions, Selection},
+        terminal::{Point, PointCoordinate},
+    };
+    let t = vt.terminal();
+    let read = || {
+        let rows = t.total_rows().ok()?;
+        let cell = |x, y| t.grid_ref(Point::Screen(PointCoordinate { x, y })).ok();
+        let first = cell(0, rows.saturating_sub(60) as u32)?;
+        let last = cell(t.cols().ok()?.checked_sub(1)?, rows.checked_sub(1)? as u32)?;
+        let range = Selection::new(first, last, false);
+        let options = FormatOptions::new()
+            .with_selection(&range)
+            .with_emit_format(Format::Plain)
+            .with_unwrap(true)
+            .with_trim(true);
+        t.format_selection_alloc(None, options).ok()?
+    };
+    let Some(bytes) = read() else { return false };
+    std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|text| text.trim_end().lines().next_back())
+        .and_then(|line| line.strip_prefix("Error: "))
+        .and_then(|error| error.rsplit_once("thread/resume failed: "))
+        .and_then(|(_, cause)| cause.split_once(", data: "))
+        .and_then(|(_, data)| serde_json::from_str::<Value>(data).ok())
+        .is_some_and(|data| data["reason"] == "serverShuttingDown")
 }
 
 #[cfg(test)]

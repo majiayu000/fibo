@@ -1,6 +1,6 @@
 # A CLI that draws what Claude Code 2.1.319 and Codex 0.167 drew for /model and /permissions, and
 # writes each key it acts on to a file. For tests/remote_modes.rs.
-import os, sys, termios, tty
+import os, sys, termios, time, tty
 
 which, log = sys.argv[1], sys.argv[2]
 flags = sys.argv[3:]
@@ -21,7 +21,7 @@ mode = cycle.index("plan mode on") if has("--bypass-unseen") else 0
 
 model = "Opus 5.5" if which == "claude" else "GPT-6.1-Sol"
 effort = "default"
-perm = 0
+perm = 3 if has("--late-permissions") else 0
 said = []
 box = draft
 menu = None  # (title, rows, pointer, hint, what)
@@ -110,6 +110,12 @@ def open_menu(what):
         pointer = [r[0] for r in CODEX_MODELS].index(model)
         menu = ("Select Model and Effort", CODEX_MODELS, pointer, "enter select · esc back", "model")
     else:
+        if has("--late-permissions") or has("--empty-permissions"):
+            menu = ("Update Model Permissions", [], perm, "enter select · esc back", "perm")
+            if has("--empty-permissions"):
+                return
+            draw()
+            time.sleep(0.4)
         menu = ("Update Model Permissions", PERMS, perm, "enter select · esc back", "perm")
 
 

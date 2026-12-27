@@ -56,6 +56,7 @@
 "← 本机" = "← This Mac"
 "回到本机" = "Back to this Mac"
 "滚动内容存在这台电脑上，那台电脑上的编辑器打不开" = "The scrollback is saved on this computer; an editor on the attached machine can't open it"
+"请先在那台电脑上更新 Fibo，再打开远程终端" = "Update Fibo on the other computer before opening a remote terminal."
 "后台没有返回 Agent 命令" = "The background service didn't return an agent command"
 "没能读取 Agent 列表，点击重试" = "Couldn't load agents. Click to retry"
 "后台版本太旧，无法读取 Agent 声明，请更新目标电脑的后台后再试" = "This host is too old to provide agent declarations. Update the host on the target computer and try again."

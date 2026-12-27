@@ -12,6 +12,17 @@ use std::sync::{
 const OUTBOX_LIMIT: usize = 1 << 20;
 
 mod claim;
+
+/// v0.1.10 lists every request it understands in these two refusals. Leave
+/// other errors (including malformed arguments to a known request) intact.
+pub(crate) fn remote_terminal_refusal(reason: &mut String) {
+    if reason.starts_with("unsupported or invalid request: unknown variant `OpenTerminal`")
+        || reason.starts_with("unsupported or invalid request: unknown variant `WatchPane`")
+    {
+        *reason = t!("请先在那台电脑上更新 Fibo，再打开远程终端").into();
+    }
+}
+
 pub struct State {
     /// Only this stream's explicit claim may release these keys.
     pub(crate) claim: Option<Vec<u8>>,
@@ -179,7 +190,10 @@ impl Connection {
                         state.cols = cols;
                         state.rows = rows;
                     }
-                    Reply::Error(reason) => {
+                    Reply::Error(mut reason) => {
+                        if watch {
+                            remote_terminal_refusal(&mut reason);
+                        }
                         // The host answered the attach. Repeating it cannot restore this terminal.
                         unsent.abandon();
                         let mut state = crate::sync::lock(&state);

@@ -430,7 +430,7 @@ html[lang="zh-CN"] .spphone img[data-lang="en"],html:not([lang="zh-CN"]) .spphon
       <a class="btn glass" href="https://github.com/majiayu000/fibo">View source</a>
       <button type="button" class="filmbtn" id="filmbtn" aria-haspopup="dialog"><i></i>Watch the film <small>0:30</small></button>
     </div>
-    <p class="brew">brew install --cask majiayu000/tap/fibo<button type="button" id="copy">Copy</button></p>
+    <p class="brew">brew install --cask majiayu000/tap/fibo<button type="button" id="copy">Copy</button><br><span>macOS 14+ · Apple silicon → arm64.dmg · Intel → x86_64.dmg</span></p>
     <div class="skyctl" role="group" aria-label="Time of day in the picture">
     <button type="button" data-sky="day" class="on">Day</button><button type="button" data-sky="dusk">Dusk</button><button type="button" data-sky="night">Night</button><button type="button" data-sky="auto">Auto</button>
     <span id="skynote"></span>
@@ -719,12 +719,12 @@ html[lang="zh-CN"] .spphone img[data-lang="en"],html:not([lang="zh-CN"]) .spphon
 
 <section class="start" id="start"><div class="wrap">
   <p class="eyebrow">Get started</p>
-  <h2>Three agents running<br><span>before your coffee cools.</span></h2>
+  <h2>One agent.<br><span>Two terminal tabs.</span></h2>
   <div class="steps">
-    <div><small>F₁ = 1</small><h3>Install Fibo</h3><p>Download the notarized DMG, or <code>brew install --cask majiayu000/tap/fibo</code>. It updates itself.</p></div>
-    <div><small>F₂ = 1</small><h3>Open a project</h3><p>Pick a folder. Fibo makes it a space and finds the agent CLIs already on your machine.</p></div>
-    <div><small>F₃ = 2</small><h3>Start your agents</h3><p>Open a tab per task and run <code>claude</code>, <code>codex</code> or anything else, exactly as you do today.</p></div>
-    <div><small>F₄ = 3</small><h3>Answer who needs you</h3><p>Keep working. When the counter lights up, press <code>⌘J</code>, answer, and move on to the next.</p></div>
+    <div><small>F₁ = 1</small><h3>Install Fibo</h3><p>On macOS 14+, choose the <code>arm64</code> DMG for Apple silicon or <code>x86_64</code> for Intel. Open it and drag Fibo to Applications.</p></div>
+    <div><small>F₂ = 1</small><h3>Start one agent</h3><p>On the welcome screen, choose a project folder with a README. Start Claude Code or Codex and sign in if prompted. Missing the CLI? Click <b>Install guide</b>.</p></div>
+    <div><small>F₃ = 2</small><h3>Open a second tab</h3><p>Ask “Summarize the README in one sentence without editing files.” Press <code>⌘T</code> for a second terminal. Close the window and reopen Fibo. Both tabs stay open.</p></div>
+    <div><small>F₄ = 3</small><h3>Jump back</h3><p>When the sidebar says <b>Needs you</b>, press <code>⌘J</code>. Answer any questions in the terminal. At <b>Ready for review</b>, check the summary and click <b>Mark done</b>.</p></div>
   </div>
   <div class="row">
     <a class="btn white" href="https://github.com/majiayu000/fibo/releases/latest">Download for Mac</a>

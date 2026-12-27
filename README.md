@@ -36,13 +36,15 @@ Fibo is a native macOS workbench for Claude Code, Codex and [10 more agents](#03
 
 </div>
 
-On macOS 14 or later, [download the DMG](https://github.com/majiayu000/fibo/releases/latest) or install with Homebrew.
+On macOS 14 or later, [download the DMG](https://github.com/majiayu000/fibo/releases/latest) for Apple silicon (`arm64`) or Intel (`x86_64`) and drag Fibo to Applications. Or install with Homebrew.
 
 ```sh
 brew install --cask majiayu000/tap/fibo
 ```
 
-Install and sign in to the agent CLI you want to use. Open a project in Fibo and run `claude` or `codex` in a terminal. The session appears in the sidebar.
+1. On Fibo’s welcome screen, click **Choose project folder…** and pick a project with a README. If you need a CLI, click **Install guide**, then **Installed? Look again** after installing it. Start Claude Code (`claude`) or Codex (`codex`) and sign in if prompted.
+2. Ask “Summarize the README in one sentence without editing files.” Press <kbd>⌘T</kbd> to open a second terminal and run `ls`. Close the window with the red button and reopen Fibo. Both tabs should still be there.
+3. When **Needs you** appears in the sidebar, press <kbd>⌘J</kbd>. If the agent is **Waiting for you**, answer in its terminal. When it’s **Ready for review**, check the summary and click **Mark done**.
 
 ## What it does
 
@@ -84,7 +86,7 @@ Install and sign in to the agent CLI you want to use. Open a project in Fibo and
   <tr>
     <td width="50%" valign="top">
       <img src="docs/readme/machines.svg" alt="A remote rabbit asks a question. The laptop highlights that session and opens the same question." width="100%" /><br />
-      <b>Two Macs, one window.</b> Connect over passwordless SSH and open the other Mac’s Fibo sessions here.
+      <b>Two Macs, one window.</b> Connect over passwordless SSH and open the other Mac’s Fibo sessions here. For remote terminals on development builds, update the Fibo host on the other Mac first, then update this Mac.
     </td>
     <td width="50%" valign="top">
       <img src="docs/readme/checks.svg" alt="Three checks pass on PR #42. A rabbit raises a green flag." width="100%" /><br />
@@ -193,7 +195,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ./run.sh
 
 The desktop works locally without a Fibo account or server. The Expo phone app requires a source build and a [self-hosted relay](docs/relay/self-host.en.md). There’s no public mobile installer or default hosted relay yet.
 
-1. Use the same commit on both devices. For desktop v0.1.10, build the [matching phone source](https://github.com/majiayu000/fibo/tree/v0.1.10/mobile).
+1. Use the same commit on both devices. For desktop v0.1.10, build the [matching phone source](https://github.com/majiayu000/fibo/tree/v0.1.10/mobile). See [Android setup and first connection](docs/phone-app/install.en.md).
 2. Under **Settings › Phone & remote** on the desktop, enter the relay URL and registration key, enable the connection and scan the pairing QR code with the phone. Noise encrypts the connection end to end.
 3. For alerts, [configure push notifications](mobile/README.md#optional-phone-notifications). The Android lock-screen action needs a build that includes [this fix](https://github.com/majiayu000/fibo/commit/0956503747374bef87279b1c7b67be103a483f16), which landed after v0.1.10. Tapping the notification body simply opens the conversation. Only a verified OpenCode request to read a single file offers the shortcut shown above.
 

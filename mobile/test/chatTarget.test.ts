@@ -125,6 +125,18 @@ test('away, the page is what it was', () => {
   expect(see(machine([card('t', 'A')], { status: 'offline' }))).toMatchObject({ state: 'live', session: 'A' });
 });
 
+test('a failed resume belongs to that terminal and conversation even outside the recent list', () => {
+  const why = 'thread/resume failed: serverShuttingDown';
+  const failed = (session?: string) => card('t', null, { launch: { state: 'failed', line: why, session } as Card['launch'] });
+  const see = visit({ terminal: 't', session: 'A' });
+  const words = (m: Machine) => closedWords(see(m), m, false);
+  expect(words(machine([failed('A')]))).toBe(why);
+  expect(words(machine([failed('B')]))).not.toContain(why);
+  expect(words(machine([failed()]))).not.toContain(why);
+  see(machine([failed('A'), card('u', 'A')]));
+  expect(words(machine([failed('A'), card('u', null)], { others: [ended('A')] }))).toBe('Agent 已退出');
+});
+
 test('an old computer sends no others: the messages stay and nothing it cannot do is offered', () => {
   const see = visit(T);
   see(machine([card('t', 'A')], { others: undefined, quietSpaces: undefined }));

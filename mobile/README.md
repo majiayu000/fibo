@@ -2,6 +2,8 @@
 
 This Expo app is a companion to Fibo on your computer. It currently requires a source build and a [self-hosted relay](../docs/relay/self-host.en.md). There is no public mobile installer or default hosted relay.
 
+For a first Android connection, follow the [build and pairing guide](../docs/phone-app/install.en.md) ([中文](../docs/phone-app/install.md)). It covers both the v0.1.10 desktop release and checkouts with the Android build script.
+
 Use the phone and desktop from the same commit. Remote protocol 2 refuses mismatched versions with an update message. After updating the desktop files, reopen Fibo so its running host also has the chat approval guard. Updating a file alone does not update an existing process.
 
 ## Build and check
@@ -14,7 +16,7 @@ bun test
 bun run typecheck
 ```
 
-For Android, install the Android SDK and JDK 17, set `ANDROID_HOME` and `JAVA_HOME`, then:
+For Android, install Node.js, the Android SDK and JDK 17, set `ANDROID_HOME` and `JAVA_HOME`, then:
 
 ```sh
 bash tools/build-android.sh

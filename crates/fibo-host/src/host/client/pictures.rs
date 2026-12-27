@@ -110,7 +110,7 @@ impl Target {
             }
             match (&target.control, target.review) {
                 (Some(seen), Some(input)) => {
-                    typing::say::still_waits(host, id, seen, pasting.then_some(input))
+                    typing::say::still_waits(host, id, seen, input, pasting)
                 }
                 _ => Ok(()),
             }

@@ -26,12 +26,16 @@ pub struct AgentStart {
     pub at: u64,
 }
 
-/// A start whose command ended before the terminal ran any conversation.
+/// A start that ended before the Agent was ready. A CLI can identify the conversation
+/// on its command line and still fail to resume it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EndedStart {
     pub start: AgentStart,
     /// None: only its process was seen to end.
     pub exit: Option<i32>,
+    /// Codex explicitly reported server shutdown during thread/resume.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub server_shutting_down: bool,
     pub at: u64,
 }
 

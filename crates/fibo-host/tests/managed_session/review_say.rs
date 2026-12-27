@@ -8,6 +8,10 @@ const PANE: &str = "say";
 /// Codex by name, a shell inside: every submitted line is kept in `said`; `menu` draws a
 /// choice and waits on it.
 fn fixture() -> Host {
+    fixture_with_box(None)
+}
+
+fn fixture_with_box(initial: Option<&str>) -> Host {
     let h = Host::start();
     h.setup();
     let log = transcript(&h);
@@ -27,12 +31,23 @@ fn fixture() -> Host {
     let codex = h.root.join("codex");
     std::os::unix::fs::symlink("/bin/sh", &codex).unwrap();
     let pid_file = h.root.join("say.pid");
+    let body = match initial {
+        Some(text) => format!(
+            "cd {} && python3 -c {} codex {}; exit $?",
+            shell_quote(&h.root.to_string_lossy()),
+            shell_quote(include_str!("../fixtures/input_box.py")),
+            shell_quote(text)
+        ),
+        None => format!(
+            r#"while IFS= read -r line; do printf '%s\n' "$line" >> {}
+            [ "$line" = menu ] && printf '\033[2J\033[HWhich target?\n> 1. staging\n  2. production\nEnter to select · Esc to cancel\n'
+            done"#,
+            shell_quote(&said_file(&h).to_string_lossy()),
+        ),
+    };
     let script = format!(
-        r#"echo $$ > {}; while IFS= read -r line; do printf '%s\n' "$line" >> {}
-        [ "$line" = menu ] && printf '\033[2J\033[HWhich target?\n> 1. staging\n  2. production\nEnter to select · Esc to cancel\n'
-        done"#,
-        shell_quote(&pid_file.to_string_lossy()),
-        shell_quote(&said_file(&h).to_string_lossy()),
+        "echo $$ > {}; {body}",
+        shell_quote(&pid_file.to_string_lossy())
     );
     h.call(h.launch(
         PANE,
@@ -58,6 +73,9 @@ fn fixture() -> Host {
     })
     .unwrap();
     wait_for_turn(&h, PANE, "one", Status::Review);
+    if initial.is_some() {
+        wait_screen(&h, "READY");
+    }
     h
 }
 
@@ -129,11 +147,8 @@ fn a_reply_never_joins_what_was_typed_after_the_card_was_read() {
     assert_eq!(said(&h), "typed\n");
 }
 
-#[test]
-fn a_reply_never_answers_a_menu() {
-    let h = fixture();
-    type_line(&h, "menu");
-    wait_for(&h, "the menu on screen", |_| {
+fn wait_screen(h: &Host, text: &str) {
+    wait_for(h, text, |_| {
         let Reply::Text(screen) = h
             .call(Request::ReadScreen {
                 id: PANE.into(),
@@ -143,8 +158,63 @@ fn a_reply_never_answers_a_menu() {
         else {
             panic!("expected the screen")
         };
-        screen.contains("production")
+        screen.contains(text)
     });
+}
+
+#[test]
+fn a_reply_never_joins_what_was_typed_before_the_card_was_read() {
+    let h = fixture();
+    h.call(Request::SendInput {
+        id: PANE.into(),
+        bytes: b"held:".to_vec(),
+    })
+    .unwrap();
+    wait_screen(&h, "held:");
+    assert_eq!(said(&h), "");
+    let result = h.call(say(&h, "reply"));
+    if result.is_ok() {
+        wait_for(&h, "the submission", |_| !said(&h).is_empty());
+        panic!("the terminal received {:?}", said(&h));
+    }
+    let refused = result.unwrap_err().to_string();
+    assert!(refused.contains("没有发送"), "{refused}");
+    // Let the user finish their own line, then reply on the same terminal.
+    type_line(&h, "mine");
+    wait_screen(&h, "held:mine");
+    assert_eq!(said(&h), "held:mine\n");
+    h.call(say(&h, "reply")).unwrap();
+    wait_for(&h, "the separate reply", |_| said(&h).contains("reply"));
+    assert_eq!(said(&h), "held:mine\nreply\n");
+}
+
+#[test]
+fn a_reply_sees_a_draft_even_when_the_agent_prefilled_its_own_box() {
+    let h = fixture_with_box(Some("1. held:"));
+    let refused = h.call(say(&h, "reply")).unwrap_err().to_string();
+    assert!(refused.contains("终端输入框里有没发的字"), "{refused}");
+    assert!(!refused.contains("held:") && !refused.contains("没有确认发出"));
+    assert_eq!(fs::read(h.root.join("got-codex")).unwrap(), b"");
+}
+
+#[test]
+fn a_faint_suggestion_is_not_a_draft() {
+    let h = fixture_with_box(Some("\x1b[7mr\x1b[27m\x1b[2mun the tests\x1b[22m"));
+    h.call(say(&h, "reply")).unwrap();
+    wait_for(&h, "paste and enter", |_| {
+        fs::read(h.root.join("got-codex")).unwrap().ends_with(b"\r")
+    });
+    assert_eq!(
+        fs::read(h.root.join("got-codex")).unwrap(),
+        b"\x1b[200~reply\x1b[201~\r"
+    );
+}
+
+#[test]
+fn a_reply_never_answers_a_menu() {
+    let h = fixture();
+    type_line(&h, "menu");
+    wait_screen(&h, "production");
     let refused = h.call(say(&h, "yes")).unwrap_err().to_string();
     assert!(
         refused.contains("菜单") || refused.contains("等你"),

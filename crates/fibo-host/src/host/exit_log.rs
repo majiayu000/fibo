@@ -43,16 +43,22 @@ impl super::Host {
                 .map_or(line.as_str(), |(command, _)| command)
                 .trim_end_matches(" \"$1\"")
         });
-        let tail = match self.terminals.get(terminal).map(|t| super::lock(t)) {
-            Some(Ok(live)) => live.vt.tail_text(LINES * 3).unwrap_or_default(),
-            _ => String::new(),
+        let (tail, shutdown) = match self.terminals.get(terminal).map(|t| super::lock(t)) {
+            Some(Ok(live)) => (
+                live.vt.tail_text(LINES * 3).unwrap_or_default(),
+                matches!(exit, Some(1..=126))
+                    && self
+                        .resume_shutdown_reader(terminal)
+                        .is_some_and(|read| read(&live.vt)),
+            ),
+            _ => (String::new(), false),
         };
         let session = self.workspace.current_agent(terminal);
         exited(terminal, command, session, exit, &tail);
         if let Err(error) = super::launch_probe::finish_waiting(self, terminal) {
             log::warn!("terminal {terminal}: save ended launch: {error}");
         }
-        self.ended_start_exit(terminal, exit);
+        self.ended_start_exit(terminal, exit, shutdown);
     }
 }
 

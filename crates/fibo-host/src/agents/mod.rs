@@ -18,7 +18,7 @@ pub mod claude_quota;
 mod claude_subagent_end;
 mod claude_suggestion;
 mod composer;
-pub(crate) use composer::{composer, draft, Composer};
+pub(crate) use composer::{composer, draft, review_draft, Composer};
 pub(crate) mod claude_workflows;
 pub(crate) mod codex;
 mod codex_background;
@@ -298,6 +298,11 @@ pub trait Adapter: Sync {
     /// Whether the terminal title this CLI sets says a turn is running (`Some(true)`), says
     /// it is not (`Some(false)`), or says nothing either way.
     fn title_busy(&self, _title: &str) -> Option<bool> {
+        None
+    }
+    /// Recognizes a server shutdown on a failed resume. Only adapters that can
+    /// prove this from the terminal need the launch identity after binding.
+    fn resume_shutdown_reader(&self) -> Option<fn(&fibo_core::terminal::Vt) -> bool> {
         None
     }
     /// Reads the next-prompt suggestion, when this adapter knows how.

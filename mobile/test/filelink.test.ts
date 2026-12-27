@@ -17,6 +17,15 @@ test('a preview ignores late replies and does not reopen the same path in a repl
   });
 });
 
+test('shrinking a picture drops both scroll containers so neither can retain a pan offset', () => {
+  const result = execFileSync(process.execPath, [new URL('./native/picture-zoom.ts', import.meta.url).pathname], {
+    cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8', timeout: 5000,
+  });
+  const fitted = { axes: [], size: { width: 320, height: 480 }, uri: 'test.png', mode: 'contain' };
+  const enlarged = { ...fitted, axes: ['y', 'x'], size: { width: 960, height: 1440 } };
+  expect(JSON.parse(result)).toEqual([fitted, enlarged, fitted]);
+});
+
 test('a file link in a chat opens the preview, a web link the system, other files copy', () => {
   expect(tapOf('https://fibo.page', KEPT)).toEqual({ kind: 'open', url: 'https://fibo.page' });
   expect(tapOf('docs/phone%20unlock.md', KEPT)).toEqual({ kind: 'preview', path: 'docs/phone unlock.md' });

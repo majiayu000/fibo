@@ -313,6 +313,7 @@ fn an_agent_that_never_came_up_is_said_with_the_words_it_was_given() {
     let ended = |exit| EndedStart {
         start: start.clone(),
         exit,
+        server_shutting_down: false,
         at,
     };
     for (exit, state, line) in [
@@ -333,6 +334,26 @@ fn an_agent_that_never_came_up_is_said_with_the_words_it_was_given() {
     session(&mut w, "review").terminal = Some("t".into());
     end(&mut w, "review");
     assert_eq!(said(&w, &seen, at), None);
+}
+
+#[test]
+fn a_failed_resume_bound_in_the_same_second_is_not_a_later_use() {
+    let mut w = every_state();
+    let s = session(&mut w, "review");
+    s.runtime = Agent::Codex;
+    s.current = false;
+    let start = AgentStart::resuming(s.runtime, &s.cli_session_id);
+    let at = w.session_updated(w.agent_sessions.iter().find(|s| s.id == "review").unwrap());
+    let mut seen = RecognitionStatus::default();
+    let mut ended: EndedStart =
+        serde_json::from_value(serde_json::json!({"start": start, "at": at, "exit": 1})).unwrap();
+    assert!(!ended.server_shutting_down);
+    ended.server_shutting_down = true;
+    seen.terminal_launches.insert("pty-review".into(), ended);
+    let said = |w: &Workspace| launch(w, &seen, "pty-review", at);
+    assert!(said(&w).unwrap().line.contains("serverShuttingDown"));
+    session(&mut w, "review").cli_session_id = "another".into();
+    assert!(said(&w).is_none());
 }
 
 #[test]

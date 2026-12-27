@@ -297,6 +297,30 @@ fn codex_179_uses_the_advertised_session_key_for_effort_and_model() {
 }
 
 #[test]
+fn codex_permissions_wait_for_rows_on_the_first_open() {
+    let h = Host::start();
+    let keys = start(&h, "c", "codex", "--late-permissions");
+    let mut r = Remote::open(&h, None, &[]);
+    let o = r.ok_control(json!({ "op": "modes", "terminal": "c", "kind": "permission" }));
+    assert_eq!(labels(&o).len(), 4, "{o}");
+    assert_eq!(o["options"][3]["key"], "Read Only");
+    assert_eq!(o["options"][3]["current"], true);
+    assert_eq!(o["options"][3]["detail"], "Read workspace files");
+    h.wait_screen("c", "GPT-6.1-Sol default");
+    assert_eq!(pressed(&keys), "ENTER\nESC\n");
+}
+
+#[test]
+fn codex_permissions_without_rows_fail_without_navigating() {
+    let h = Host::start();
+    let keys = start(&h, "c", "codex", "--empty-permissions");
+    let mut r = Remote::open(&h, None, &[]);
+    let e = r.error_control(json!({ "op": "modes", "terminal": "c", "kind": "permission" }));
+    assert!(e.contains("菜单没有打开"), "{e}");
+    assert_eq!(pressed(&keys), "ENTER\n");
+}
+
+#[test]
 fn codex_full_access_answers_its_question_and_reads_back_what_is_current() {
     let h = Host::start();
     let keys = start(&h, "c", "codex", "");

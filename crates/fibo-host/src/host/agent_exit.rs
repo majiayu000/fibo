@@ -5,9 +5,53 @@ use super::*;
 pub(super) struct PendingExits {
     sessions: std::collections::HashSet<String>,
     launches: HashMap<String, AgentStart>,
+    /// A Codex resume can bind by argv before its server has accepted it.
+    bound_resumes: HashMap<String, AgentStart>,
 }
 
 impl Host {
+    pub(super) fn note_bound_resumes(
+        &mut self,
+        bound: &[String],
+        current: &HashMap<&str, &AgentSession>,
+    ) {
+        for id in bound {
+            self.clear_launch_notice(id);
+            let Some(session) = current.get(id.as_str()) else {
+                continue;
+            };
+            if let Some(start) = self.workspace.agent_starts.get(id).filter(|s| {
+                s.resumes(session)
+                    && crate::agent_adapter(s.agent)
+                        .resume_shutdown_reader()
+                        .is_some()
+            }) {
+                self.pending_agent_exits
+                    .bound_resumes
+                    .insert(id.clone(), start.clone());
+            }
+        }
+    }
+
+    /// Pending, identified by argv, or its process exited before the shell's mark.
+    pub(super) fn resume_shutdown_reader(
+        &self,
+        terminal: &str,
+    ) -> Option<fn(&fibo_core::terminal::Vt) -> bool> {
+        self.workspace
+            .agent_starts
+            .get(terminal)
+            .or_else(|| self.pending_agent_exits.bound_resumes.get(terminal))
+            .or_else(|| {
+                self.recognition
+                    .terminal_launches
+                    .get(terminal)
+                    .map(|e| &e.start)
+            })
+            .filter(|s| s.resume.is_some())
+            .and_then(|s| crate::agent_adapter(s.agent).resume_shutdown_reader())
+    }
+
     pub(super) fn agent_exited(&mut self, pid: u32) -> io::Result<()> {
         let launch = launch_probe::cli_exited(self, pid);
         if let Some(terminal) = self
@@ -67,6 +111,7 @@ impl Host {
         let ended = EndedStart {
             start: start.clone(),
             exit: None,
+            server_shutting_down: false,
             at: fibo_core::content::now(),
         };
         self.recognition
@@ -75,18 +120,40 @@ impl Host {
     }
 
     /// The shell's mark says how the command ended; its process, seen first or never, cannot.
-    pub(super) fn ended_start_exit(&mut self, terminal: &str, exit: Option<i32>) {
-        let Some(ended) = self.recognition.terminal_launches.get_mut(terminal) else {
+    pub(super) fn ended_start_exit(&mut self, terminal: &str, exit: Option<i32>, shutdown: bool) {
+        let bound = self.pending_agent_exits.bound_resumes.remove(terminal);
+        let launches = &mut self.recognition.terminal_launches;
+        if let Some(start) = bound.filter(|_| shutdown) {
+            launches
+                .entry(terminal.to_owned())
+                .or_insert_with(|| EndedStart {
+                    start,
+                    exit,
+                    server_shutting_down: false,
+                    at: fibo_core::content::now(),
+                });
+        }
+        let Some(ended) = launches.get_mut(terminal) else {
             return;
         };
         ended.exit = exit.or(ended.exit);
+        ended.server_shutting_down = shutdown;
         if let Err(error) = self.publish_status() {
             log::warn!("terminal {terminal}: publish ended launch: {error}");
         }
     }
 
+    /// Another command or a new binding owns the pane, even if it resumes the same ID.
+    pub(super) fn clear_launch_notice(&mut self, terminal: &str) -> bool {
+        self.pending_agent_exits.bound_resumes.remove(terminal);
+        self.recognition
+            .terminal_launches
+            .remove(terminal)
+            .is_some()
+    }
+
     pub(super) fn forget_launch_exit(&mut self, terminal: &str) {
-        self.recognition.terminal_launches.remove(terminal);
+        self.clear_launch_notice(terminal);
         self.pending_agent_exits.launches.remove(terminal);
         self.started_clis
             .retain(|_, start| start.terminal != terminal);
@@ -151,6 +218,42 @@ impl Host {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_resume_diagnostic_is_scoped_to_its_attempt_before_and_after_binding() {
+        let (mut host, root) = super::super::tests::fixture();
+        let start = AgentStart::resuming(Agent::Codex, "one");
+        for (attempt, expected) in [
+            (start.clone(), true),
+            (AgentStart::new(Agent::Codex, None), false),
+            (AgentStart::resuming(Agent::Claude, "one"), false),
+        ] {
+            host.workspace
+                .agent_starts
+                .insert("t".into(), attempt.clone());
+            host.launch_attempt_exited("t", &attempt).unwrap();
+            assert_eq!(host.resume_shutdown_reader("t").is_some(), expected);
+            host.ended_start_exit("t", Some(1), host.resume_shutdown_reader("t").is_some());
+            assert_eq!(
+                host.recognition.terminal_launches["t"].server_shutting_down,
+                expected
+            );
+        }
+
+        let bound = ["t".to_owned()];
+        let one = super::super::tests::session("one", 1, Some("t"), true);
+        host.workspace.agent_starts.insert("t".into(), start);
+        host.note_bound_resumes(&bound, &HashMap::from([("t", &one)]));
+        assert!(host.recognition.terminal_launches.is_empty());
+        host.workspace.agent_starts.clear();
+        assert!(host.resume_shutdown_reader("t").is_some());
+        host.note_bound_resumes(&bound, &HashMap::from([("t", &one)]));
+        assert!(host.resume_shutdown_reader("t").is_none());
+        host.ended_start_exit("t", Some(1), false);
+        assert!(host.recognition.terminal_launches.is_empty());
+        drop(host);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// Its process and the shell's mark tell the host in either order; what the phone is told
     /// keeps the exit code and the words, until someone runs a command there.
     #[test]
@@ -177,6 +280,12 @@ mod tests {
             assert_eq!((&kept.start, kept.exit), (&start, Some(3)));
             host.commands_finished("t", None, vec![finished(0, false)]);
             assert!(host.recognition.terminal_launches.is_empty());
+            // A missing launch mark must not carry a previous resume into a shell command.
+            host.pending_agent_exits
+                .bound_resumes
+                .insert("t".into(), AgentStart::resuming(Agent::Codex, "old"));
+            host.commands_finished("t", None, vec![finished(1, false)]);
+            assert!(host.resume_shutdown_reader("t").is_none());
             // Windows removes no folder with the store in it still open.
             drop(host);
             std::fs::remove_dir_all(root).unwrap();

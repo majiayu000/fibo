@@ -92,6 +92,53 @@ fn an_agent_that_fails_to_start_is_said_with_its_words() {
 }
 
 #[test]
+fn a_codex_resume_that_fails_after_binding_says_why_on_its_own_card() {
+    let h = Host::start();
+    let work = scratch(&h, "work");
+    h.codex("old", &work, &[], "sleep 60");
+    let old = h.workspace().current_agent("old").unwrap().clone();
+    let session = old.id;
+    let shell = shell_with(&h, "#!/bin/sh\nexit 1\n");
+    let gate = h.root.join("fail-resume");
+    // Like a real Codex the process names its thread before the server accepts it.
+    executable(
+        &shell.with_file_name("codex"),
+        &format!(
+            r#"#!/bin/sh
+exec "{}" -c '
+while [ ! -e "{}" ]; do sleep 0.1; done
+echo "private terminal output"
+echo "Error: Failed to resume session from /private/rollout.jsonl: thread/resume failed during TUI bootstrap: thread/resume failed: Server is draining (code -32600), data: {{\"reason\":\"serverShuttingDown\",\"detail\":\"private\"}}"
+exit 1' resume "{}"
+"#,
+            h.root.join("codex").display(),
+            gate.display(),
+            old.cli_session_id
+        ),
+    );
+    let mut r = Remote::open(&h, None, &[("SHELL", &shell)]);
+    h.call(fibo_core::protocol::Request::Stop { id: "old".into() })
+        .unwrap();
+    wait(&mut r, "the old Agent exits", |l| other(l, &session));
+    let opened = r.ok(json!({"op":"open", "resume":session}));
+    let terminal = opened["terminal"].as_str().unwrap();
+    wait(&mut r, "the CLI bound before it failed", |l| {
+        card(l, terminal).filter(|c| c["session"] == session)
+    });
+    assert!(!h.workspace().agent_starts.contains_key(terminal));
+    fs::write(gate, "").unwrap();
+    let ended = wait(&mut r, "the failed resume left its shell", |l| {
+        card(l, terminal).filter(|c| c["launch"]["state"] == "failed")
+    });
+    let launch = &ended["launch"];
+    assert_eq!(launch["session"], session, "{ended}");
+    assert_eq!(launch["state"], "failed");
+    let line = launch["line"].as_str().unwrap();
+    assert!(line.contains("serverShuttingDown"), "{line}");
+    assert!(!line.contains("private"), "{line}");
+}
+
+#[test]
 fn a_conversation_whose_agent_left_is_listed_read_settled_and_goes_when_picked_up() {
     let h = Host::start();
     let work = scratch(&h, "work");

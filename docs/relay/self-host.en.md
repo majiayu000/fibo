@@ -9,7 +9,7 @@ There are two ways to run it:
 
 ## One command (on a machine with no website yet)
 
-If ports 80 and 443 are free and the domain already points at the machine:
+Install Git, curl and Docker with Compose on the server. Point your domain at it and make sure ports 80 and 443 are free and reachable. Replace `relay.example.com` with the domain alone, without `https://`. Use a separate checkout of main. The v0.1.10 tag predates this script.
 
 ```sh
 git clone https://github.com/majiayu000/fibo && cd fibo && sh packaging/relay/up.sh relay.example.com
@@ -27,14 +27,15 @@ If the machine already runs nginx or Caddy, follow the manual steps instead.
 ## 1. Start the relay
 
 ```sh
-git clone https://github.com/majiayu000/fibo && cd fibo
-docker build -f crates/fibo-relay/Dockerfile -t fibo-relay .
+git clone https://github.com/majiayu000/fibo && cd fibo &&
+docker build -f crates/fibo-relay/Dockerfile -t fibo-relay . &&
+key="$(openssl rand -hex 24)" && test -n "$key" &&
 docker run -d --name fibo-relay --restart unless-stopped \
   --log-opt max-size=20m --log-opt max-file=10 \
   -p 127.0.0.1:8787:8787 \
-  -e RELAY_REGISTRATION_KEY="$(openssl rand -hex 24)" \
+  -e RELAY_REGISTRATION_KEY="$key" \
   -e RELAY_TRUST_PROXY=1 \
-  fibo-relay
+  fibo-relay &&
 docker exec fibo-relay printenv RELAY_REGISTRATION_KEY   # note this key; step 3 needs it
 ```
 
@@ -83,24 +84,24 @@ Open **Settings › Phone & remote**:
 | Relay address | `https://relay.example.com` |
 | Relay secret | the registration key noted in step 1 |
 
-Once the status shows **Relay connected**, click **Pair a new phone** and scan the QR code with the [phone app built from source](../../mobile/README.md). From the command line: `fibo remote --enable --relay https://relay.example.com --relay-key <key>`.
+Enable the relay, wait for **Relay connected**, then follow [Android installation and pairing](../phone-app/install.en.md) to scan the QR code. From the command line: `fibo remote --enable --relay https://relay.example.com --relay-key <key>`.
 
 ## LAN or Tailscale only
 
 The relay can run on the computer Fibo runs on, or on any machine at home that stays on. It listens on an address the phone can reach, and Fibo is given that address with `http://`.
 
 1. Find the address. On a LAN it is the computer's own, such as `192.168.1.20` (macOS: `ipconfig getifaddr en0`). With Tailscale on both the computer and the phone it is what `tailscale ip -4` prints, such as `100.101.102.103`.
-2. Build the relay, make a key once and keep it, then start the relay on that address. This needs Rust only; the `printf` line leaves out the desktop app, which needs far more to build:
+2. Install Git, Rust and OpenSSL. Use a dedicated clone for the relay because `printf` rewrites `Cargo.toml` to keep only the packages it needs. Replace `192.168.1.20` with the address from step 1.
 
    ```sh
-   git clone --depth 1 https://github.com/majiayu000/fibo fibo-relay && cd fibo-relay
-   printf '[workspace]\nresolver = "2"\nmembers = ["crates/fibo-core/types", "crates/fibo-remote", "crates/fibo-relay"]\n' > Cargo.toml
-   cargo build --release -p fibo-relay
-   (umask 077; openssl rand -hex 24 > ~/.fibo-relay-key)
-   RELAY_REGISTRATION_KEY="$(cat ~/.fibo-relay-key)" target/release/fibo-relay --listen 192.168.1.20:8787
+   git clone --depth 1 https://github.com/majiayu000/fibo fibo-relay && cd fibo-relay &&
+   printf '[workspace]\nresolver = "2"\nmembers = ["crates/fibo-core/types", "crates/fibo-remote", "crates/fibo-relay"]\n' > Cargo.toml &&
+   cargo build --release -p fibo-relay &&
+   (test -e ~/.fibo-relay-key || (umask 077; openssl rand -hex 24 > ~/.fibo-relay-key)) &&
+   key="$(cat ~/.fibo-relay-key)" && test -n "$key" && RELAY_REGISTRATION_KEY="$key" target/release/fibo-relay --listen 192.168.1.20:8787
    ```
 
-   It runs until you close the terminal. To keep it on after a restart, start it from launchd or systemd.
+   Back up `~/.fibo-relay-key`. Closing the terminal stops the relay. To restart with the same key, run only the last line from the `fibo-relay` directory. To keep it on after a restart, start it from launchd or systemd.
 3. From another device on the same network, `curl http://192.168.1.20:8787/healthz` should return `"ok":true`. If it doesn't, allow `fibo-relay` through the computer's firewall.
 4. In **Settings › Phone & remote**, set the relay address to `http://192.168.1.20:8787` and the relay secret to the key in `~/.fibo-relay-key`, then pair the phone as in [step 3](#3-fill-in-two-values-in-fibo). Write `http://` out: an address without it is taken as `https://`.
 
