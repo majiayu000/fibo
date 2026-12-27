@@ -1,0 +1,108 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index aaddfe1..648c477 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -108,4 +108,8 @@ name = "watch-systemd-jobs"
+ path = "examples/watch-systemd-jobs.rs"
+
++[[test]]
++name = "header_extensions"
++path = "tests/header_extensions.rs"
++
+ [[test]]
+ name = "basic"
+diff --git a/src/message/field_code.rs b/src/message/field_code.rs
+index 56f49ea..82b1570 100644
+--- a/src/message/field_code.rs
++++ b/src/message/field_code.rs
+@@ -15,4 +15,5 @@ use zvariant::Type;
+ #[derive(Copy, Clone, Debug, Deserialize_repr, PartialEq, Eq, Serialize_repr, Type)]
+ pub(crate) enum FieldCode {
++    Invalid = 0,
+     /// Code for [`Field::Path`](enum.Field.html#variant.Path).
+     Path = 1,
+@@ -33,3 +34,5 @@ pub(crate) enum FieldCode {
+     /// Code for [`Field::UnixFDs`](enum.Field.html#variant.UnixFDs).
+     UnixFDs = 9,
++    #[serde(other)]
++    Unknown,
+ }
+diff --git a/src/message/fields.rs b/src/message/fields.rs
+index c49d7ce..bf24497 100644
+--- a/src/message/fields.rs
++++ b/src/message/fields.rs
+@@ -121,4 +121,7 @@ impl<'de> Visitor<'de> for FieldsVisitor {
+         while let Some((code, value)) = visitor.next_element::<(FieldCode, Value<'de>)>()? {
+             match code {
++                FieldCode::Invalid => return Err(V::Error::custom("invalid header field code 0")),
++                // The variant has already been decoded, so keep reading the remaining fields.
++                FieldCode::Unknown => continue,
+                 FieldCode::Path => {
+                     fields.path = Some(ObjectPath::try_from(value).map_err(V::Error::custom)?)
+diff --git a/src/message/header.rs b/src/message/header.rs
+index fc0cfd4..c238bbe 100644
+--- a/src/message/header.rs
++++ b/src/message/header.rs
+@@ -114,4 +114,5 @@ pub struct PrimaryHeader {
+     endian_sig: EndianSig,
+     msg_type: Type,
++    #[serde(deserialize_with = "deserialize_flags")]
+     flags: BitFlags<Flags>,
+     protocol_version: u8,
+@@ -120,4 +121,11 @@ pub struct PrimaryHeader {
+ }
+
++// D-Bus receivers must ignore flag bits added by later protocol versions.
++fn deserialize_flags<'de, D: serde::Deserializer<'de>>(
++    deserializer: D,
++) -> Result<BitFlags<Flags>, D::Error> {
++    u8::deserialize(deserializer).map(BitFlags::from_bits_truncate)
++}
++
+ impl PrimaryHeader {
+     /// Create a new `PrimaryHeader` instance.
+diff --git a/tests/header_extensions.rs b/tests/header_extensions.rs
+new file mode 100644
+index 0000000..c978e97
+--- /dev/null
++++ b/tests/header_extensions.rs
+@@ -0,0 +1,39 @@
++use std::error::Error;
++use zbus::{
++    message::{Header, PrimaryHeader},
++    zvariant::{LE, Value, serialized::Context, to_bytes},
++};
++
++#[test]
++fn extension_fields_do_not_hide_known_fields() -> Result<(), Box<dyn Error>> {
++    let primary = (b'l', 1u8, 0u8, 1u8, 0u32, 1u32);
++    let fields = vec![
++        (10u8, Value::from(1u32)),
++        (3u8, Value::from("Member")),
++        (255u8, Value::from("Extension")),
++    ];
++    let data = to_bytes(Context::new_dbus(LE, 0), &(primary, fields))?;
++    let (header, _) = data.deserialize::<Header<'_>>()?;
++    assert_eq!(header.member().unwrap().as_str(), "Member");
++    Ok(())
++}
++
++#[test]
++fn reserved_code_and_invalid_member_still_fail() -> Result<(), Box<dyn Error>> {
++    let primary = (b'l', 1u8, 0u8, 1u8, 0u32, 1u32);
++    for code in [0u8, 3u8] {
++        let fields = vec![(code, Value::from(1u32))];
++        let data = to_bytes(Context::new_dbus(LE, 0), &(primary, fields))?;
++        assert!(data.deserialize::<Header<'_>>().is_err());
++    }
++    Ok(())
++}
++
++#[test]
++fn extension_flags_keep_known_bits() -> Result<(), Box<dyn Error>> {
++    let primary = (b'l', 1u8, 0x81u8, 1u8, 0u32, 1u32);
++    let data = to_bytes(Context::new_dbus(LE, 0), &primary)?;
++    let (header, _) = data.deserialize::<PrimaryHeader>()?;
++    assert_eq!(header.flags().bits(), 1);
++    Ok(())
++}
