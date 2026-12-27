@@ -80,14 +80,14 @@ pub(in crate::host) fn prompt_shown(host: &Host, live: &live::Live, id: &str) ->
     message_allowed(host, live, id).is_err()
 }
 
-/// A reply from 逐个验收 goes to a turn that still waits for review. Before the paste the input
-/// count must be the one its card showed: anything typed since may sit half-written in the
-/// prompt. Our own paste moves the count, so the key after it is not held to it.
+/// At the PTY writer, the counter catches input since the card was read. Only the box
+/// itself can show words left there earlier. By Enter, only our paste may have intervened.
 pub(in crate::host::client) fn still_waits(
     host: &Host,
     id: &str,
     target: &ControlTarget,
-    input: Option<u64>,
+    input: u64,
+    pasting: bool,
 ) -> io::Result<()> {
     let facts = host.snapshot();
     let session = agent_control::session(&facts, id, target)?;
@@ -95,10 +95,25 @@ pub(in crate::host::client) fn still_waits(
     {
         return Err(io::Error::other(why));
     }
-    if input.is_some() && facts.review_input(&session.id) != input {
+    let current = facts.review_input(&session.id);
+    if !pasting {
+        return if current == Some(input.wrapping_add(1)) {
+            Ok(())
+        } else {
+            Err(io::Error::other(t!("粘贴后终端里又有新输入，没有按回车")))
+        };
+    }
+    if current != Some(input) {
         return Err(io::Error::other(t!(
             "你看过之后终端里又有新输入，没有发送：先打开看一下"
         )));
+    }
+    let terminal = host
+        .terminals
+        .get(id)
+        .ok_or_else(|| io::Error::other("terminal not found"))?;
+    if crate::agents::review_draft(&lock(terminal)?.vt, session.runtime, input != 0)? {
+        return Err(io::Error::other(t!("终端输入框里有没发的字，没有发送")));
     }
     Ok(())
 }

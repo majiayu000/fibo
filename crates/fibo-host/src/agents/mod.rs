@@ -18,7 +18,7 @@ pub mod claude_quota;
 mod claude_subagent_end;
 mod claude_suggestion;
 mod composer;
-pub(crate) use composer::{composer, draft, Composer};
+pub(crate) use composer::{composer, draft, review_draft, Composer};
 pub(crate) mod claude_workflows;
 pub(crate) mod codex;
 mod codex_background;

@@ -1,7 +1,7 @@
 //! `UnlessDraft` and `JoinDraft`: chat from someone who cannot see the terminal. Words
 //! left half-written in the input box would go out joined to it, so it is held back, nothing
-//! typed, until they say to send both. Someone at the terminal sees that box, and the other
-//! ways in (`fibo send`, the window's own cards) keep sending as they did.
+//! typed, until they say to send both. A review card cannot join a draft: the PTY writer
+//! checks that separately in `say::still_waits`. A direct `fibo send` is unchanged.
 use super::*;
 
 /// How much of the words a phone is shown.

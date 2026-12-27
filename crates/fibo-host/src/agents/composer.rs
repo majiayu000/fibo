@@ -5,7 +5,7 @@
 use super::claude_suggestion::{blank, cell, opening};
 use fibo_core::agent::Agent;
 use fibo_core::terminal::{
-    libghostty_vt::{style::StyleColor, Terminal},
+    libghostty_vt::{style::StyleColor, terminal::Mode, Terminal},
     Vt,
 };
 use std::io;
@@ -71,11 +71,28 @@ pub(crate) fn composer(vt: &Vt) -> io::Result<Composer> {
 /// The words left unsent in `agent`'s input box, as they stand on screen. `None` unless the
 /// box itself is plainly there with somebody's words in it: a message is held back over
 /// this, so an Agent, page or layout not measured here answers nothing.
-///
+pub(crate) fn draft(vt: &Vt, agent: Agent) -> io::Result<Option<String>> {
+    Ok(box_words(vt, agent)?.filter(|words| !words.is_empty()))
+}
+
+/// A review can also answer a line-oriented program. Without an Agent box or bracketed
+/// paste, a visible cursor past the start of the line after typing may be an unfinished line.
+pub(crate) fn review_draft(vt: &Vt, agent: Agent, typed: bool) -> io::Result<bool> {
+    if let Some(words) = box_words(vt, agent)? {
+        return Ok(!words.is_empty());
+    }
+    let t = vt.terminal();
+    Ok(typed
+        && !t.mode(Mode::BRACKETED_PASTE).map_err(io::Error::other)?
+        && t.is_cursor_visible().map_err(io::Error::other)?
+        && t.cursor_x().map_err(io::Error::other)? != 0)
+}
+
+/// An empty string is a recognized empty box. None means no box was identified.
 /// Claude Code 2.1.357 draws its box between two rules, opening with `❯`, or `!` once a line
 /// runs as a shell command. Codex's opens with `›`, or `»` in ultra, and below it only an
 /// indented footer follows; its own output starts in the first column.
-pub(crate) fn draft(vt: &Vt, agent: Agent) -> io::Result<Option<String>> {
+fn box_words(vt: &Vt, agent: Agent) -> io::Result<Option<String>> {
     let marks = match agent {
         Agent::Claude => ["❯", "!"],
         Agent::Codex => ["›", "»"],
@@ -125,7 +142,7 @@ pub(crate) fn draft(vt: &Vt, agent: Agent) -> io::Result<Option<String>> {
         // An empty line in shell mode still turns what is sent into a command.
         return Ok(match mark.as_str() {
             "!" => Some(format!("! {words}").trim_end().to_owned()),
-            _ => Some(words).filter(|w| !w.is_empty()),
+            _ => Some(words),
         });
     }
     Ok(None)
@@ -273,6 +290,14 @@ mod tests {
                 words,
                 "{input:?}"
             );
+            // Even after typing, a recognized empty box wins over the cursor column.
+            for (vt, agent) in [(claude(input), Agent::Claude), (codex(input), Agent::Codex)] {
+                assert_eq!(
+                    review_draft(&vt, agent, true).unwrap(),
+                    words.is_some(),
+                    "{input:?}"
+                );
+            }
             // An Agent whose box nobody measured is never read.
             assert_eq!(read(&claude(input), Agent::Grok), None);
         }
