@@ -1,0 +1,50 @@
+Select model
+  Your pick is
+  the default
+  for new
+  sessions. For
+  other
+  models, use
+  --model.
+
+    1. De  Use
+       fa  the
+       ul  defa
+       t   ult
+       (r  mode
+       ec  l (c
+       om  urre
+       me  ntly
+       nd
+       ed  Opus
+       )
+           5.6)
+    2. Op  Opus
+       us  5.6
+    3. Fa  Fabl
+       bl  e
+       e   5.2
+  ❯ 4.  ✔nnSonn
+           et
+           5.6
+    5. Ha  Haik
+       ik  u
+       u   5.5
+
+  Most
+  efficient for
+  simpler
+  tasks ·
+  $2/$10 per
+  Mtok
+
+  ◐ Medium
+  effort
+  (default) ←/→
+  to adjust
+
+  s to use this
+  session only
+  · enter to
+  save · esc to
+  cancel

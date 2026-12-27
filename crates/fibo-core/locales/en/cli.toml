@@ -501,6 +501,7 @@
 "没移到 {choice}，没有换" = "Did not reach {choice}; nothing changed"
 "强度没有只改这次会话的选项，没有换，请在终端里换" = "Effort has no session-only option. Nothing changed; use the terminal."
 "读不出现在用的模型" = "Cannot read the current model"
+"模型列表显示不全，请调宽终端后重试" = "The model list is cut off. Widen the terminal and try again."
 "没看到选档位的菜单，请在终端里换" = "The level menu did not appear; use the terminal"
 "没看到更多档位的菜单，请在终端里换" = "The additional levels menu did not appear; use the terminal"
 "另一个连接用这台电脑的配对码连上了中继，把它顶了下来（同一个码在另一台电脑上，或码被别人拿到了），{v1} 分钟后再连" = "Another connection used this computer's pairing code and replaced it. The code may be in use on another computer. Reconnecting in {v1} minutes."

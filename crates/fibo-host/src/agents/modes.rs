@@ -28,6 +28,7 @@ pub struct Menu {
 }
 
 const CURRENT: [&str; 2] = [" (current)", " ✔"];
+pub const CLAUDE_MODEL_TITLE: &str = "Select model";
 
 fn row(line: &str) -> Option<Row> {
     let trimmed = line.trim_start();
@@ -35,7 +36,8 @@ fn row(line: &str) -> Option<Row> {
         Some(r) => (true, r.trim_start()),
         None => (false, trimmed),
     };
-    let dot = rest.find('.')?;
+    // A version such as 5.6 on the next line of a description is not row 5.
+    let dot = rest.find(". ")?;
     let number: u32 = rest[..dot].parse().ok()?;
     let body = rest[dot + 1..].trim_start();
     // A label and its detail stand at least two spaces apart.
@@ -61,6 +63,26 @@ fn row(line: &str) -> Option<Row> {
 
 /// The last menu titled `title` on the screen, if nothing has come up below it.
 pub fn menu(tail: &str, title: &str) -> Option<Menu> {
+    opened_menu(tail, title)?.ok()
+}
+
+/// Claude Code wraps the key hints as one paragraph at the bottom of both pickers.
+pub fn claude_footer(tail: &str) -> Option<(&str, String)> {
+    let (body, hint) = tail.trim_end().rsplit_once("\n\n")?;
+    let hint = hint.split_whitespace().collect::<Vec<_>>().join(" ");
+    hint.to_ascii_lowercase()
+        .ends_with("esc to cancel")
+        .then_some((body, hint))
+}
+
+/// Distinguish a picker that needs Esc from a menu that has not opened yet.
+pub fn opened_menu(tail: &str, title: &str) -> Option<Result<Menu, &'static str>> {
+    let (tail, keys) = if title == CLAUDE_MODEL_TITLE {
+        let (body, keys) = claude_footer(tail)?;
+        (body, Some(keys))
+    } else {
+        (tail, None)
+    };
     let lines: Vec<&str> = tail.lines().collect();
     // At 25 columns the last word of each Codex menu title wraps.
     // Join only adjacent rows split at a word boundary in the expected title.
@@ -72,30 +94,74 @@ pub fn menu(tail: &str, title: &str) -> Option<Menu> {
                     .and_then(|rest| rest.strip_prefix(' '))
                     .is_some_and(|end| line.trim_start().starts_with(end)))
     })?;
+    let menu = menu_rows(&lines[top + 1..], keys);
+    if title == CLAUDE_MODEL_TITLE {
+        Some(
+            menu.filter(|m| pointed(m).is_some())
+                .ok_or(t!("模型列表显示不全，请调宽终端后重试")),
+        )
+    } else {
+        // Codex can draw the title and the key hint before the first row.
+        menu.filter(|m| !m.rows.is_empty()).map(Ok)
+    }
+}
+
+fn menu_rows(lines: &[&str], claude_keys: Option<String>) -> Option<Menu> {
     let mut rows: Vec<Row> = vec![];
     let mut more = false;
     // A narrow terminal wraps a row's detail onto the lines under it, indented to the
     // detail's column: they belong to that row until a blank line.
     let mut wrapping = false;
-    for l in &lines[top + 1..] {
+    let mut detail_column = 0;
+    for l in lines {
         let t = l.trim();
         if t.is_empty() {
             wrapping = false;
-        } else if wrapping && l.starts_with("     ") && t == "(current)" {
-            if let Some(r) = rows.last_mut() {
-                r.current = true;
-                continue;
-            }
-        } else if wrapping && row(l).is_none() && l.len() - l.trim_start().len() >= 6 {
-            if let Some(r) = rows.last_mut() {
-                r.detail = if r.detail.is_empty() {
-                    t.to_owned()
-                } else {
-                    format!("{} {t}", r.detail)
-                };
-                continue;
-            }
+            continue;
         }
+        if let Some(r) = row(l) {
+            if claude_keys.is_some() {
+                // A check mark inside the name has overprinted the model.
+                if r.label.contains('✔') {
+                    return None;
+                }
+                detail_column = l.trim_end().chars().count() - r.detail.chars().count();
+            }
+            rows.push(r);
+            wrapping = true;
+            continue;
+        }
+        if wrapping && l.starts_with("     ") && t == "(current)" {
+            rows.last_mut()?.current = true;
+            continue;
+        }
+        if wrapping && l.starts_with("      ") {
+            let r = rows.last_mut()?;
+            // Claude wraps both columns independently. Rejoin parenthetical
+            // suffixes only. A broken model name cannot be guessed.
+            let at = l
+                .char_indices()
+                .nth(detail_column)
+                .map_or(l.len(), |(at, _)| at);
+            let label = l[..at].trim();
+            if !label.is_empty() {
+                if label.starts_with('(') {
+                    r.label.push(' ');
+                } else if !r.label.contains('(') || r.label.ends_with(')') {
+                    return None;
+                }
+                r.label.push_str(label);
+            }
+            let detail = l[at..].trim();
+            if !detail.is_empty() {
+                if !r.detail.is_empty() {
+                    r.detail.push(' ');
+                }
+                r.detail.push_str(detail);
+            }
+            continue;
+        }
+        more |= t.starts_with('↓');
         let lower = t.to_ascii_lowercase();
         if lower.starts_with("enter ")
             || lower.contains(" · esc ")
@@ -107,13 +173,12 @@ pub fn menu(tail: &str, title: &str) -> Option<Menu> {
                 more,
             });
         }
-        more |= t.starts_with('↓');
-        if let Some(r) = row(l) {
-            rows.push(r);
-            wrapping = true;
-        }
     }
-    None
+    Some(Menu {
+        rows,
+        keys: claude_keys?,
+        more,
+    })
 }
 
 /// Whether a menu says which row a key goes to, and the row itself.
@@ -205,6 +270,7 @@ pub fn composer(agent: Agent, tail: &str) -> Option<String> {
         let l = l.trim().to_ascii_lowercase();
         l.starts_with("enter ") || l.contains("esc to cancel") || l.contains("esc back")
     });
+    let dialog = dialog || (agent == Agent::Claude && claude_footer(tail).is_some());
     (!dialog).then(|| filled[at][mark.len_utf8()..].trim().to_owned())
 }
 
@@ -216,19 +282,41 @@ pub fn working(tail: &str) -> bool {
         .any(|l| l.contains("esc to interrupt"))
 }
 
+/// Only the latest command's result, including its indented continuation lines.
+pub fn claude_result(tail: &str) -> Option<String> {
+    let lines: Vec<_> = tail.lines().collect();
+    let at = lines
+        .iter()
+        .rposition(|l| l.trim_start().starts_with('⎿') || l.starts_with("❯ /"))?;
+    let first = lines[at].trim_start().strip_prefix('⎿')?.trim();
+    let rest = lines[at + 1..]
+        .iter()
+        .take_while(|l| l.starts_with("     ") && !l.trim().is_empty());
+    Some(
+        std::iter::once(first)
+            .chain(rest.map(|l| l.trim()))
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
 /// What Claude Code says once `/model` took: its own words, `None` if it has not.
 pub fn claude_model_set(tail: &str) -> Option<String> {
-    tail.lines().rev().find_map(|l| {
-        let l = l.trim_start_matches(['⎿', ' ']).trim();
-        l.strip_prefix("Set model to ")
-            .map(|r| r.trim_end_matches(" for this session only").to_owned())
-    })
+    claude_result(tail)?
+        .strip_prefix("Set model to ")
+        .map(|r| r.trim_end_matches(" for this session only").to_owned())
 }
 
 /// Whether what it says it set is the row picked: its `Default` row names the model behind it,
 /// `Set model to Opus 5.5 (default)`.
-pub fn claude_model_took(said: &str, choice: &str) -> bool {
-    said == choice || (choice.starts_with("Default") && said.ends_with("(default)"))
+pub fn claude_model_took(said: &str, choice: &Row) -> bool {
+    // Newer menus put the version in the detail, but report it with the name.
+    said == choice.label
+        || (said
+            .strip_prefix(&choice.label)
+            .is_some_and(|v| v.starts_with(' '))
+            && choice.detail.split(" · ").next() == Some(said))
+        || (choice.label.starts_with("Default") && said.ends_with("(default)"))
 }
 
 /// Whether Claude Code asks `Switch model?` about `choice` with its yes under the pointer, as
@@ -271,10 +359,13 @@ pub fn claude_crosses_full(from: &str, to: &str) -> bool {
 
 /// Whether a menu's hint offers picking for this session alone.
 pub fn offers_session(keys: &str) -> bool {
-    let k = keys.to_ascii_lowercase();
-    k.contains("s to use this session")
-        || k.contains("s session")
-        || k.contains("s for this session")
+    // "this session" in an Enter hint also contains "s session".
+    keys.to_ascii_lowercase().split('·').any(|hint| {
+        matches!(
+            hint.trim().trim_end_matches(" only"),
+            "s to use this session" | "s session" | "s for this session"
+        )
+    })
 }
 
 #[cfg(test)]

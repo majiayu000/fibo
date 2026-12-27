@@ -22,7 +22,16 @@ const ONLY_SESSION: &str = tk!("只对这次会话有效。");
 pub(crate) fn claude_slider(tail: &str) -> Option<&'static str> {
     let lines: Vec<&str> = tail.lines().collect();
     let hint = lines.iter().rposition(|l| l.contains(CLAUDE_HINT))?;
-    let labels = lines[..hint].iter().rposition(|l| {
+    let title = lines[..hint].iter().rposition(|l| l.trim() == "Effort")?;
+    let lines = &lines[title + 1..hint];
+    // In a split pane only the selected level is shown, with arrows for
+    // available moves (one at either end of the slider).
+    let compact = lines.iter().map(|l| l.trim()).find(|l| !l.is_empty())?;
+    if compact.starts_with("‹ ") || compact.ends_with(" ›") {
+        let level = compact.trim_start_matches("‹ ").trim_end_matches(" ›");
+        return CLAUDE_LEVELS.into_iter().find(|l| *l == level);
+    }
+    let labels = lines.iter().rposition(|l| {
         let w: Vec<&str> = l.split_whitespace().collect();
         w.windows(5).any(|x| x == CLAUDE_LEVELS)
     })?;
@@ -47,12 +56,22 @@ pub(crate) fn claude_slider(tail: &str) -> Option<&'static str> {
 
 /// What Claude Code said it set: `Set effort level to high (this session only)`.
 pub(crate) fn claude_effort_set(tail: &str) -> Option<String> {
-    tail.lines().rev().find_map(|l| {
-        let l = l.trim_start_matches(['⎿', ' ']).trim();
-        let rest = l.strip_prefix("Set effort level to ")?;
-        let level = rest.split([' ', ':']).next()?;
-        Some(level.to_owned())
-    })
+    let result = read::claude_result(tail)?;
+    let rest = result.strip_prefix("Set effort level to ")?;
+    Some(rest.split([' ', ':']).next()?.to_owned())
+}
+
+fn claude_effort_key(tail: &str, choice: &str) -> Option<&'static str> {
+    let (_, hint) = read::claude_footer(tail)?;
+    if !hint.starts_with(CLAUDE_HINT) || claude_slider(tail)? != choice {
+        return None;
+    }
+    if read::offers_session(&hint) {
+        return Some("s");
+    }
+    // Max alone can offer Enter for this session. Otherwise it saves the default.
+    (choice == "max" && hint == "←/→ to adjust · enter to use this session only · esc to cancel")
+        .then_some("enter")
 }
 
 fn claude_detail(level: &str) -> &'static str {
@@ -169,17 +188,13 @@ impl Steps<'_> {
             self.close(1)?;
             return Err(io::Error::other(t!("没移到 {choice}，没有换", choice)));
         }
-        let hint = self.screen()?;
-        if !(hint.lines().rev())
-            .find(|l| l.contains(CLAUDE_HINT))
-            .is_some_and(read::offers_session)
-        {
+        let Some(key) = claude_effort_key(&self.screen()?, choice) else {
             self.close(1)?;
             return Err(io::Error::other(t!(
                 "强度没有只改这次会话的选项，没有换，请在终端里换"
             )));
-        }
-        self.keys(&["s"])?;
+        };
+        self.keys(&[key])?;
         let said = self.wait(Duration::from_secs(3), |t| {
             claude_effort_set(t)
                 .filter(|l| l == choice)

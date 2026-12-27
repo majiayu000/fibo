@@ -35,6 +35,84 @@ fn claudes_model_menu_reads_as_its_rows_with_the_one_in_use() {
     assert!(offers_session(&m.keys), "{}", m.keys);
 }
 
+// Claude Code 2.1.358 wraps the label and the detail independently.
+#[test]
+fn claude_keeps_both_columns_and_the_wrapped_session_key() {
+    let screen = include_str!("../../tests/fixtures/mode-screens/claude-model-32.txt");
+    let m = menu(screen, "Select model").unwrap();
+    assert_eq!(
+        labels(&m),
+        ["Default (recommended)", "Opus", "Fable", "Sonnet", "Haiku"]
+    );
+    assert_eq!(
+        m.rows[0].detail,
+        "Use the default model (currently Opus 5.6)"
+    );
+    assert!(pointed(&m).unwrap().current);
+    assert!(offers_session(&m.keys), "{}", m.keys);
+
+    // A version on a line of its own is not another numbered model.
+    let split = screen.replace("Sonnet 5.6", "Sonnet\n                    5.6");
+    assert_eq!(menu(&split, "Select model").unwrap(), m);
+    let overprinted = screen.replace("Sonnet ✔", " ✔nnSonn");
+    assert!(menu(&overprinted, "Select model").is_none());
+    let row = &m.rows[4];
+    let wrapped = "  ⎿  Set model to Haiku 5.5 for\n     this session only\n\n───\n❯\n";
+    let said = claude_model_set(wrapped).unwrap();
+    assert_eq!(said, "Haiku 5.5");
+    assert!(claude_model_took(&said, row));
+    assert!(!claude_model_took("Haiku 5.6", row));
+    assert!(!claude_model_took("Haiku 5.5 extra", row));
+    assert_eq!(claude_model_set(&format!("{wrapped}❯ /model")), None);
+}
+
+#[test]
+fn claude_closes_an_overprinted_menu_without_moving_or_choosing() {
+    use crate::agents::modes_drive::{self, Terminal};
+    use fibo_core::modes::ModeKind;
+    use std::{cell::RefCell, io};
+
+    const SCREEN: &str = include_str!("../../tests/fixtures/mode-screens/claude-model-17.txt");
+    struct Cli(RefCell<Vec<String>>);
+    impl Terminal for Cli {
+        fn screen(&self) -> io::Result<String> {
+            Ok(match self.0.borrow().last().map(String::as_str) {
+                None | Some("esc") => "❯",
+                Some("/model") => "❯ /model",
+                _ => SCREEN,
+            }
+            .into())
+        }
+        fn keys(&self, keys: &[&str]) -> io::Result<()> {
+            self.0
+                .borrow_mut()
+                .extend(keys.iter().map(|k| k.to_string()));
+            Ok(())
+        }
+        fn paste(&self, text: &str) -> io::Result<()> {
+            self.keys(&[text])
+        }
+        fn commands(&self) -> io::Result<Vec<String>> {
+            unreachable!()
+        }
+    }
+    for set in [false, true] {
+        let cli = Cli(RefCell::default());
+        let err = if set {
+            modes_drive::set(&cli, Agent::Claude, ModeKind::Model, "De", false).unwrap_err()
+        } else {
+            modes_drive::options(&cli, Agent::Claude, ModeKind::Model).unwrap_err()
+        };
+        assert_eq!(err.to_string(), t!("模型列表显示不全，请调宽终端后重试"));
+        assert_eq!(&*cli.0.borrow(), &["/model", "enter", "esc"]);
+    }
+    assert!(menu(SCREEN, "Select model").is_none());
+    assert_eq!(
+        composer(Agent::Claude, &format!("❯ /model\n{SCREEN}")),
+        None
+    );
+}
+
 #[test]
 fn codexs_menus_read_the_same_way() {
     let m = menu(CODEX_MODEL, "Select Model and Effort").unwrap();
