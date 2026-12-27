@@ -101,8 +101,16 @@ jobs:
         shell: bash
         run: sh bootstrap.sh
 
+      - name: Reuse patched zbus from a worktree with linked dependencies
+        run: |
+          worktree=$(mktemp -d)
+          git init -q "$worktree"
+          ln -s "$PWD/.deps" "$worktree/.deps"
+          (cd "$worktree" && python3 -I "$GITHUB_WORKSPACE/patches/zbus/prepare.py")
+
       - name: Test the D-Bus header backport
-        run: cargo test --locked --manifest-path .deps/zbus-5.19.0/Cargo.toml --target-dir target/zbus --lib message::
+        run: |
+          cargo test --locked --manifest-path .deps/zbus-5.19.0/Cargo.toml --target-dir target/zbus --test header_extensions
 
       # The tests that drive real shells start zsh too, which Agents' shells mostly are.
       # A runner's shared zsh folders are writable by a group, and zsh then stops to ask.
