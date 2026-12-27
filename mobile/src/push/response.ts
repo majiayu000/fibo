@@ -33,7 +33,7 @@ export function matches(tap: Tap, m: Machine) {
 type Current = { machine: Machine; peer: Peer; settings: Settings };
 export type ReadCurrent = () => Current | null;
 type Target = { terminal: string; session: string; turn: string };
-type Approval = { claim: string; question: string; kind: 'read'; subject: string; detail: string; path: string };
+type Approval = { claim: string; instance: string; question: string; kind: 'read'; subject: string; detail: string; path: string };
 type Event = Target & { kind: Kind; expires: number; reminder: boolean };
 
 export type Review = {
@@ -72,11 +72,11 @@ function eventFrom(value: unknown, notice: string, device: string): Event | null
 
 function approvalFrom(value: unknown): Approval | null {
   if (!record(value) || !record(value.approval)) return null;
-  const { claim, question, kind, subject, detail, path } = value.approval;
+  const { claim, instance, question, kind, subject, detail, path } = value.approval;
   // Only a single, fully resolved OpenCode read is currently addressable by a stable ID.
-  if (!id(claim) || !words(question) || kind !== 'read' || !words(subject) || !words(path)
+  if (!id(claim) || !words(instance) || !words(question) || kind !== 'read' || !words(subject) || !words(path)
     || detail !== '' || value.approval.truncated || value.approval.always) return null;
-  return { claim, question, kind, subject, detail, path };
+  return { claim, instance, question, kind, subject, detail, path };
 }
 
 function canAnswer(machine: Machine) {
@@ -90,7 +90,7 @@ function sameScope({ session, turn }: Target, { session: owner, turn: round }: {
 
 async function verifyAsk(peer: Peer, target: Target, approval: Approval) {
   const current = await peer.request('ask', { ...target });
-  return record(current) && sameScope(target, current)
+  return record(current) && sameScope(target, current) && current.instance === approval.instance
     && current.question === approval.question && current.kind === approval.kind
     && current.subject === approval.subject && (current.detail ?? '') === approval.detail && !current.truncated;
 }
@@ -117,6 +117,7 @@ export async function openNotice(tap: Tap, read: ReadCurrent, now: () => number)
   if (!event || (once && event.kind !== 'approval')) return null;
   const { kind, expires, terminal, session, turn, reminder } = event;
   const target = { terminal, session, turn };
+  const approval = once ? approvalFrom(value) : null;
   const currentCard = () => {
     const state = here();
     const seconds = now();
@@ -125,6 +126,8 @@ export async function openNotice(tap: Tap, read: ReadCurrent, now: () => number)
     const card = state.machine.cards.find(c => c.id === terminal);
     if (!card || !sameScope(target, { turn: '', ...card }) || card.trust || card.update || card.hooks) return null;
     if (kind === 'approval' ? !card.approval : !!card.approval) return null;
+    // The same turn can request the same file again while the review is open.
+    if (approval && (card.wait_instance !== approval.instance || card.approval !== approval.question)) return null;
     if ((kind === 'waiting' || kind === 'error') && card.status !== kind) return null;
     if (kind === 'done' && !['review', 'background', 'paused'].includes(card.status ?? '')) return null;
     return card;
@@ -132,9 +135,8 @@ export async function openNotice(tap: Tap, read: ReadCurrent, now: () => number)
   const card = currentCard();
   if (!card) return null;
   if (!once) return { chat: { machine: machine.id, terminal } };
-  const approval = approvalFrom(value);
-  if (!approval || approval.question !== card.approval) return null;
-  const current = () => currentCard()?.approval === approval.question;
+  if (!approval) return null;
+  const current = () => currentCard() !== null;
   if (!await verifyAsk(peer, target, approval) || !current()) return null;
   const { claim, question, subject, detail, path } = approval;
   let consumed = false;

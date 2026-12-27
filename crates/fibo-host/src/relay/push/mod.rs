@@ -224,7 +224,7 @@ impl State {
         {
             return None;
         }
-        if !device.role.allows("pushanswer") {
+        if alert.event.action.is_none() || !device.role.allows("pushanswer") {
             alert.offer = None;
         }
         self.pending.retain(|_, p| p.expires > now);
@@ -350,7 +350,7 @@ impl Pending {
         }
         if let (Some(claim), Some(offer)) = (&self.claim, &self.offer) {
             body["approval"] = json!({
-                "claim": claim, "kind": "read", "question": self.event.question,
+                "claim": claim, "instance": self.event.action, "kind": "read", "question": self.event.question,
                 "subject": self.event.question, "detail": "", "path": offer.path,
             });
         }

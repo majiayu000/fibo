@@ -20,12 +20,13 @@ const project = '00000000-0000-4000-8000-000000000001';
 const token = 'ExpoPushToken[unit_test_only]';
 const target = { terminal: 'pty', session: 'owner', turn: 'turn-1' };
 const question = 'src/lib.rs';
-const approval = { claim, question, subject: question, kind: 'read', detail: '', path: '/fixture/src/lib.rs' };
+const instance = 'original-read';
+const approval = { claim, instance, question, subject: question, kind: 'read', detail: '', path: '/fixture/src/lib.rs' };
 const event = { notice, device: 'phone', kind: 'approval', expires: 1100, ...target, approval };
-const ask = { session: 'owner', turn: 'turn-1', question, kind: 'read', subject: question };
+const ask = { session: 'owner', turn: 'turn-1', instance, question, kind: 'read', subject: question };
 const card: Card = {
   id: 'pty', space: 'fixtures', cwd: '/fixture', tab: 'demo', phase: 'waiting',
-  session: 'owner', turn: 'turn-1', approval: question, status: 'waiting',
+  session: 'owner', turn: 'turn-1', approval: question, wait_instance: instance, status: 'waiting',
 };
 const notify = { approval: true, waiting: false, error: true, done: false, quiet: true };
 const settings: Settings = { appearance: 'dark', language: 'auto', confirmDanger: true, notify, push: { [consent]: true } };
@@ -289,6 +290,7 @@ test('mismatched owner, turn, expiry, claim, action and target never reach the a
     { device: 'other' }, { session: 'other' }, { terminal: 'other' }, { turn: 'next' },
     { notice: 'ff'.repeat(16) }, { expires: 1000 }, { expires: 1301 }, { kind: 'waiting' },
     { approval: undefined }, { approval: { ...approval, kind: 'bash' } },
+    { approval: { ...approval, instance: undefined } }, { approval: { ...approval, instance: 'earlier-read' } },
     { approval: { ...approval, question: 'other' } }, { approval: { ...approval, path: '' } },
     { approval: { ...approval, claim: '' } }, { approval: { ...approval, truncated: true } },
     { approval: { ...approval, always: true } }, { approval: { ...approval, detail: 'incomplete' } },
@@ -303,6 +305,7 @@ test('the approved prompt must match a scoped ask at inspection and again at dis
   // Removing either ask read, or comparing only question text, fails a full two-stage check.
   for (const change of [
     { session: 'other' }, { turn: 'other' }, { question: 'other' }, { kind: 'bash' },
+    { instance: 'next-read' }, { instance: undefined },
     { subject: 'different' }, { detail: 'new contents' }, { truncated: true },
   ]) {
     const unreadable = fixture();
@@ -322,6 +325,8 @@ test('a review expires on pairing, connection, focus, permission, deadline or ca
     { machine: { ...machine, link: { ...machine.link, device: 'other' } } },
     { machine: { ...machine, role: 'view' } }, { machine: { ...machine, cards: [{ ...card, turn: 'next' }] } },
     { machine: { ...machine, cards: [{ ...card, approval: 'another' }] } },
+    { machine: { ...machine, cards: [{ ...card, wait_instance: 'next-read' }] } },
+    { machine: { ...machine, cards: [{ ...card, wait_instance: undefined }] } },
     { machine: { ...machine, cards: [{ ...card, session: 'other' }] } }, { machine: { ...machine, cards: [] } },
     { settings: { ...settings, push: {} } }, { foreground: false }, { now: 1100 }, { peer: null },
   ]) {
