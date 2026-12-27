@@ -14,6 +14,7 @@ struct Scope {
     sessions: Vec<String>,
     pid: u32,
     instance: uuid::Uuid,
+    wait_instance: String,
     asked: Asked,
 }
 
@@ -113,6 +114,7 @@ fn scope(host: &Host, request: &Request) -> Option<(&'static Answers, Scope)> {
             sessions: host.approval_sessions(owner).map(str::to_owned).collect(),
             pid: pid?,
             instance: entry.instance,
+            wait_instance: host.wait_instance(id)?,
             asked: ask.clone(),
         },
     ))
@@ -209,6 +211,7 @@ mod tests {
                 sessions: vec!["ses_1".into()],
                 pid: 123,
                 instance: uuid::Uuid::nil(),
+                wait_instance: "original-read".into(),
                 asked: Asked {
                     scope: [0; 32],
                     id: "per_abc".into(),
@@ -232,13 +235,14 @@ mod tests {
         let mut offers = Offers::default();
         let original = offer();
         let token = offers.reserve(original.clone(), 1000).unwrap();
-        let changes: [fn(&mut Offer); 10] = [
+        let changes: [fn(&mut Offer); 11] = [
             |v| v.scope.device = "beta".into(),
             |v| v.scope.revision = "new".into(),
             |v| v.scope.pid = 124,
             |v| v.scope.sessions.push("child".into()),
             |v| v.scope.target.session = "another".into(),
             |v| v.scope.target.turn = "turn-2".into(),
+            |v| v.scope.wait_instance = "changed-menu".into(),
             |v| v.scope.asked.id = "per_other".into(),
             |v| v.scope.asked.session = "ses_other".into(),
             |v| v.path = "/different/src/lib.rs".into(),
@@ -250,7 +254,7 @@ mod tests {
                 change(&mut changed);
                 offers.consume(&token, &changed, 1001)
             }),
-            [false; 10]
+            [false; 11]
         );
         assert_eq!(
             [

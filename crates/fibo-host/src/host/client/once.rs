@@ -68,7 +68,7 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
     // The check for a draft does not make it another message: a resend that sends both goes
     // under the same id, and so does one from before the check existed.
     let message = match &inner {
-        Request::UnlessDraft(message) => message,
+        Request::UnlessDraft(message) | Request::JoinDraft { message, .. } => message,
         other => other,
     };
     let terminal = match message {

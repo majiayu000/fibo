@@ -123,6 +123,7 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
             request: Some("r".into()),
             images: vec!["/tmp/a.png".into()],
             draft: Some("ask".into()),
+            draft_instance: Some("draft-17".into()),
         },
         Op::Keys {
             terminal: "t".into(),
@@ -318,6 +319,7 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
         },
         Op::File {
             terminal: "t".into(),
+            session: Some("s".into()),
             path: "README.md".into(),
         },
         Op::Transcribe {

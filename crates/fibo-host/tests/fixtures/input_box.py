@@ -28,7 +28,11 @@ def draw():
         mark = '❯' if kind == 'claude' else '›'
         box = mark + ' ' + text.replace('\n', '\n  ')
         page = [f'{mark} {s}' for s in sent] + ['', '⏺ READY', '']
-        page += [rule, box, rule] if kind == 'claude' else [box, '', '  GPT-6 · /tmp']
+        if kind == 'claude':
+            page += [rule, box, rule]
+        else:
+            # Codex keeps its cursor in the shaded box, above the unshaded footer.
+            page += ['\x1b[48;5;235m' + box + '\x1b7\x1b[0m', '', '  GPT-6 · /tmp\x1b8']
     print('\x1b[2J\x1b[H\x1b[?2004h' + '\n'.join(page).replace('\n', '\r\n'), end='', flush=True)
 
 

@@ -405,6 +405,7 @@ fn sample_file_read() -> FileRead {
 fn sample_held_reply() -> Sent {
     Sent {
         draft: Some("half a sentence".into()),
+        draft_instance: Some("draft-17".into()),
     }
 }
 

@@ -30,6 +30,10 @@ export type PendingBubble =
   | { kind: 'delivered' }
   | { kind: 'pending'; reason: 'sent-now' | 'how' | 'busy' | 'sending' };
 
+/** A bubble exists before its pictures finish uploading and can outlive the turn it was sent in. */
+export const queuedForNow = (p: Pending, turn: string) =>
+  p.how === 'queue' && !!p.delivered && p.sentTurn === turn && !p.now;
+
 /**
  * Decides how a pending bubble renders while waiting for its matching log line.
  * An idle send whose `send` write already succeeded (`p.delivered`) stops showing 「发送中…」
@@ -40,7 +44,8 @@ export function pendingBubbleState(
   p: Pending,
   ctx: { awaitingLog: boolean; running: boolean; waiting: boolean; currentTurn: string; canSendNow: boolean },
 ): PendingBubble {
-  if (p.how === 'queue' && !p.now && ctx.canSendNow) return { kind: 'queued-tap' };
+  if (p.how === 'queue' && !p.delivered) return { kind: 'pending', reason: 'sending' };
+  if (ctx.canSendNow && queuedForNow(p, ctx.currentTurn)) return { kind: 'queued-tap' };
   if (p.now) return { kind: 'pending', reason: 'sent-now' };
   if (p.how) return { kind: 'pending', reason: 'how' };
   if (p.queued) return { kind: 'pending', reason: 'busy' };
@@ -224,8 +229,8 @@ export function addPending(target: ChatDraftTarget, entry: Omit<Pending, 'id'>) 
 }
 
 // History updates may change a bubble's cursor while the control reply is on its way.
-export function queuedNowReceipt(pending: Pending[]) {
-  const ids = new Set(pending.filter((p) => p.how === 'queue' && !p.now).map((p) => p.id));
+export function queuedNowReceipt(pending: Pending[], turn: string) {
+  const ids = new Set(pending.filter((p) => queuedForNow(p, turn)).map((p) => p.id));
   return (current: Pending[]) => current.map((p) => ids.has(p.id) && !p.now ? { ...p, now: true } : p);
 }
 

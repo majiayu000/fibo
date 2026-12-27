@@ -285,6 +285,9 @@ pub enum Speaker {
 pub struct Sent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<String>,
+    /// The complete draft and running CLI this preview belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_instance: Option<String>,
 }
 
 /// The reply to `events` and `watch`: the stream is open.

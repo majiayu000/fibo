@@ -11,7 +11,7 @@ test('chat offers a failed send retry only for the current pairing', () => {
   expect(JSON.parse(output)).toEqual({
     held: {
       note: "Not sent: the computer's input box has unsent words, “half a sentence”. Deal with them there and tap to retry, or hold to delete",
-      button: 'Send both together', actions: [['join', 'held'], ['retry', 'held']], otherPairing: false,
+      button: 'Send both together', actions: [['join', 'held', 'preview'], ['retry', 'held']], otherPairing: false, noInstance: false,
     },
     spent: [['asked'], ['delete', 'spent'], ['asked'], ['retry', 'spent'], ['delete', 'spent']],
     same: { ...row, action: true, hint: 'Tap to retry, hold to delete', note: 'Not sent (tap to retry, hold to delete): Reason from the outbox' },
@@ -19,13 +19,14 @@ test('chat offers a failed send retry only for the current pairing', () => {
     unknown: stopped,
     unpaired: stopped,
     waiting: { ...row, action: false, hint: 'Sends after reconnecting (hold to delete)', note: 'Sends after reconnecting (hold to delete)' },
+    queued: { ...row, action: false, hint: 'Waiting to send (hold to delete)', note: 'Waiting to send (hold to delete)' },
     changedBeforeError: stopped,
     unknownBeforeError: stopped,
     // Delete before reconnect can send the text, but don't unmount the active touch target.
     gesture: ['held', 'dequeued', 'released'],
     actions: [
       ['retry', 'same'], ['delete', 'same'], ['delete', 'changed'], ['delete', 'changed'], ['delete', 'unknown'],
-      ['delete', 'unpaired'], ['delete', 'waiting'], ['delete', 'changed-before-error'], ['delete', 'unknown-before-error'],
+      ['delete', 'unpaired'], ['delete', 'waiting'], ['delete', 'queued'], ['delete', 'changed-before-error'], ['delete', 'unknown-before-error'],
     ],
   });
 });

@@ -16,7 +16,7 @@ mock.module('../../src/actions', () => ({
 }));
 mock.module('../../src/store/outbox', () => ({
   retry: async (id: string) => { actions.push(['retry', id]); },
-  join: async (id: string) => { actions.push(['join', id]); },
+  join: async (id: string, instance: string) => { actions.push(['join', id, instance]); },
   drop: async (id: string) => {
     actions.push(['delete', id]);
     if (id === 'waiting') gesture.push('dequeued');
@@ -30,11 +30,11 @@ setLanguage('en');
 const row = { machine: 'synthetic-host', terminal: 'synthetic-pane', session: 'synthetic-conversation',
   text: 'Queued text', error: 'Reason from the outbox', at: 1 };
 const event = {} as Parameters<NonNullable<PressableProps['onPress']>>[0];
-async function probe(item: Unsent, device?: string) {
+async function probe(item: Unsent, device?: string, online = true) {
   const onHoldChange = (held: boolean) => {
     if (item.id === 'waiting') gesture.push(held ? 'held' : 'released');
   };
-  const { props } = UnsentLine({ item, device, onHoldChange }) as ReactElement<PressableProps & {
+  const { props } = UnsentLine({ item, device, online, onHoldChange }) as ReactElement<PressableProps & {
     children: ReactElement<{ text: string; note: string }>;
   }>;
   await props.onPress?.(event);
@@ -56,7 +56,8 @@ const same = await probe({ ...row, id: 'same', device: 'current' }, 'current');
 const changed = await probe({ ...row, id: 'changed', device: 'previous' }, 'current');
 const unknown = await probe({ ...row, id: 'unknown', device: null }, 'current');
 const unpaired = await probe({ ...row, id: 'unpaired' });
-const waiting = await probe({ ...row, id: 'waiting', device: 'current', error: undefined }, 'current');
+const waiting = await probe({ ...row, id: 'waiting', device: 'current', error: undefined }, 'current', false);
+const queued = await probe({ ...row, id: 'queued', device: 'current', error: undefined }, 'current');
 const changedBeforeError = await probe({ ...row, id: 'changed-before-error', device: 'previous', error: undefined }, 'current');
 const unknownBeforeError = await probe({ ...row, id: 'unknown-before-error', error: undefined }, 'current');
 // A used-up id may mean the words are already there: only a yes sends them again.
@@ -67,12 +68,12 @@ await probe({ ...row, id: 'spent', device: 'current', spent: true }, 'current');
 const spent = actions.splice(before);
 // Held over words in the computer's box: they show, and one button sends both.
 const parts = (item: Partial<Unsent>, device: string) => {
-  const { props } = UnsentLine({ item: { ...row, id: 'held', device: 'current', held: 'half a sentence', ...item }, device, onHoldChange: () => undefined }) as ReactElement<{ children: ReactElement<any>[] }>;
+  const { props } = UnsentLine({ online: true, item: { ...row, id: 'held', device: 'current', held: 'half a sentence', draftInstance: 'preview', ...item }, device, onHoldChange: () => undefined }) as ReactElement<{ children: ReactElement<any>[] }>;
   return props.children;
 };
 const [line, choice] = parts({}, 'current');
 const button = choice.props.children.props;
 await button.onPress();
 await line.props.onPress(event);
-const held = { note: line.props.children.props.note, button: button.label, actions: actions.splice(before), otherPairing: Array.isArray(parts({}, 'previous')) };
-console.log(JSON.stringify({ held, spent, same, changed, unknown, unpaired, waiting, changedBeforeError, unknownBeforeError, actions, gesture }));
+const held = { note: line.props.children.props.note, button: button.label, actions: actions.splice(before), otherPairing: Array.isArray(parts({}, 'previous')), noInstance: Array.isArray(parts({ draftInstance: undefined }, 'current')) };
+console.log(JSON.stringify({ held, spent, same, changed, unknown, unpaired, waiting, queued, changedBeforeError, unknownBeforeError, actions, gesture }));

@@ -5,7 +5,7 @@
 import { write } from './hub';
 import { requestId, UnknownWrite } from './named';
 
-export type OpenRequest = { request: string; images: string[]; at: number };
+export type OpenRequest = { request: string; fields: Record<string, unknown>; images: string[]; at: number };
 const RECEIPT_LIFETIME_MS = 24 * 60 * 60 * 1000; // REQUEST_KEPT_SECS on the host.
 const waiting = new Map<string, OpenRequest>();
 
@@ -25,11 +25,12 @@ export async function openOnce<T>(
 ): Promise<T> {
   let held = openRequest(key);
   if (!held || held.expired) {
-    held = { request: requestId(), images, at: Date.now(), expired: false };
+    held = { request: requestId(), fields, images, at: Date.now(), expired: false };
     waiting.set(key, held);
   }
   try {
-    const reply = await write<T>(machine, 'open', { ...fields, request: held.request }, options);
+    // The host compares every original field, including an omitted space, on a retry.
+    const reply = await write<T>(machine, 'open', { ...held.fields, request: held.request }, options);
     waiting.delete(key);
     return reply;
   } catch (e) {

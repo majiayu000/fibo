@@ -19,7 +19,7 @@ pub(in crate::host) fn send_text(
         id,
         text,
         submit.then_some(b"\r".as_slice()),
-        MessageTarget::Session(session),
+        MessageTarget::Session(session, &draft::Check::Direct),
     )
 }
 
@@ -42,7 +42,13 @@ pub(in crate::host) fn send_turn(
     session: Option<&str>,
 ) -> io::Result<()> {
     let key = turn_submit(shared, id, text, steer).map_err(not_typed)?;
-    send_message(shared, id, text, Some(key), MessageTarget::Session(session))
+    send_message(
+        shared,
+        id,
+        text,
+        Some(key),
+        MessageTarget::Session(session, &draft::Check::Direct),
+    )
 }
 
 pub(super) fn turn_submit(
@@ -74,7 +80,10 @@ pub(super) fn paste_for(
     text: &str,
     target: Option<&ControlTarget>,
 ) -> io::Result<()> {
-    let target = target.map_or(MessageTarget::Session(None), MessageTarget::Control);
+    let target = target.map_or(
+        MessageTarget::Session(None, &draft::Check::Direct),
+        MessageTarget::Control,
+    );
     send_message(shared, id, text, None, target)
 }
 
@@ -120,16 +129,15 @@ pub(super) fn send_queued_turn(
         if state.phase() != fibo_core::status::Phase::Working {
             return Err(io::Error::other(t!("这一轮已经结束，没有发出按键")));
         }
-        Ok(())
+        // Ctrl+Enter submits the current draft too, even without a paste.
+        draft::Check::Ask.at_writer(host, id)
     })?;
     typed_control(shared, id, key.contains(&b'\r'), Some(target), started)
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum MessageTarget<'a> {
-    Session(Option<&'a str>),
-    /// As `Session`, and only into an input box with nobody's words in it.
-    UnlessDraft(Option<&'a str>),
+    Session(Option<&'a str>, &'a draft::Check),
     Control(&'a ControlTarget),
     Report(&'a ControlTarget),
     Pictures(&'a pictures::Target),
@@ -159,25 +167,19 @@ pub(super) fn send_message(
         Ok((terminal, input))
     };
     let (terminal, input) = checked().map_err(not_typed)?;
-    let (scope, unless_draft) = match scope {
-        MessageTarget::UnlessDraft(session) => (MessageTarget::Session(session), true),
-        MessageTarget::Pictures(target) => (scope, target.unless_draft),
-        // Its starter may be somebody's to talk to (总管): what they are typing there would go
-        // out joined to the report. It stays queued until the box is empty.
-        MessageTarget::Report(_) => (scope, true),
-        _ => (scope, false),
-    };
     let _message = input.begin_message().map_err(not_typed)?;
-    let typing = message_to_type(&*lock(shared)?, &terminal, id, text, scope, unless_draft)
-        .map_err(not_typed)?;
+    let typing = message_to_type(&*lock(shared)?, &terminal, id, text, scope).map_err(not_typed)?;
     // Release host and terminal locks: a busy program reads once its output is taken.
-    let write_session = |session: Option<&str>, bytes, pasting| {
+    let write_session = |session: Option<&str>, draft: &draft::Check, bytes, pasting| {
         let session = session.map(str::to_owned);
+        let first = pasting || text.is_empty();
+        let draft = draft.clone();
         write_message_checked(shared, &terminal, id, bytes, pasting, move |host, id| {
-            if pasting && unless_draft {
-                draft::none_left(host, id)?;
+            check_session(&host.workspace, id, session.as_deref())?;
+            if first {
+                draft.at_writer(host, id)?;
             }
-            check_session(&host.workspace, id, session.as_deref())
+            Ok(())
         })
     };
     if let Some(bytes) = typing {
@@ -189,8 +191,8 @@ pub(super) fn send_message(
             MessageTarget::Control(target) => {
                 agent_control::write(shared, &input, id, Some(target), bytes)?;
             }
-            MessageTarget::UnlessDraft(session) | MessageTarget::Session(session) => {
-                write_session(session, bytes.into_bytes(), true)?;
+            MessageTarget::Session(session, draft) => {
+                write_session(session, draft, bytes.into_bytes(), true)?;
                 if let Some(session) = session {
                     record_session_input(shared, id, session, false, started);
                 }
@@ -198,12 +200,11 @@ pub(super) fn send_message(
         }
         // Do not clear a prompt that appeared during a report or attachment paste.
         match scope {
-            MessageTarget::Session(None) => typed(shared, id, false, started)?,
+            MessageTarget::Session(None, _) => typed(shared, id, false, started)?,
             MessageTarget::Control(target) => {
                 typed_control(shared, id, false, Some(target), started)?
             }
-            MessageTarget::Session(Some(_))
-            | MessageTarget::UnlessDraft(_)
+            MessageTarget::Session(Some(_), _)
             | MessageTarget::Report(_)
             | MessageTarget::Pictures(_) => {}
         }
@@ -213,7 +214,7 @@ pub(super) fn send_message(
     };
     // Long enough for an Agent's paste handling to finish before Enter arrives.
     thread::sleep(Duration::from_millis(150));
-    let session = match scope {
+    let (session, draft) = match scope {
         MessageTarget::Report(target) => {
             return write_report(shared, &terminal, id, target, submit, false);
         }
@@ -232,11 +233,10 @@ pub(super) fn send_message(
             }
             return Ok(());
         }
-        MessageTarget::Session(session) => session,
+        MessageTarget::Session(session, draft) => (session, draft),
         MessageTarget::Control(_) => unreachable!("a scoped paste has no submit key"),
-        MessageTarget::UnlessDraft(_) => unreachable!("became a session above"),
     };
-    write_session(session, submit.to_vec(), false)?;
+    write_session(session, draft, submit.to_vec(), false)?;
     let entered = submit.contains(&b'\r');
     if let Some(session) = session {
         record_session_input(shared, id, session, entered, started);
@@ -254,12 +254,9 @@ fn message_to_type(
     id: &str,
     text: &str,
     scope: MessageTarget<'_>,
-    unless_draft: bool,
 ) -> io::Result<Option<String>> {
     match scope {
-        MessageTarget::Session(session) | MessageTarget::UnlessDraft(session) => {
-            check_session(&host.workspace, id, session)?
-        }
+        MessageTarget::Session(session, _) => check_session(&host.workspace, id, session)?,
         MessageTarget::Control(target) | MessageTarget::Report(target) => {
             agent_control::session(&host.workspace, id, target)?;
         }
@@ -270,8 +267,11 @@ fn message_to_type(
         return Err(io::Error::other("terminal has exited"));
     }
     message_allowed(host, &live, id)?;
-    if unless_draft {
-        draft::none_in(host, id, &live)?;
+    match scope {
+        MessageTarget::Session(_, draft) => draft.in_box(host, id, &live)?,
+        MessageTarget::Pictures(target) => target.draft.in_box(host, id, &live)?,
+        MessageTarget::Report(_) => draft::Check::Ask.in_box(host, id, &live)?,
+        MessageTarget::Control(_) => {}
     }
     if text.is_empty() {
         return Ok(None);
@@ -312,7 +312,7 @@ fn write_report(
     let target = target.clone();
     write_message_checked(shared, terminal, id, bytes, pasting, move |host, id| {
         if pasting {
-            draft::none_left(host, id)?;
+            draft::Check::Ask.at_writer(host, id)?;
         }
         report_allowed(host, id, &target)
     })
@@ -375,7 +375,7 @@ pub(in crate::host) fn not_typed_error(e: &io::Error) -> bool {
 pub(in crate::host) struct NotTyped {
     why: String,
     /// The words found in the input box, when they are why.
-    draft: Option<String>,
+    draft: Option<(String, String)>,
 }
 impl std::fmt::Display for NotTyped {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
