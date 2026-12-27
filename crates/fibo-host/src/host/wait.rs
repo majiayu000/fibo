@@ -322,14 +322,10 @@ pub(super) fn async_prompt(seen: &Explained) -> bool {
 /// only when both the question and the numbered answers agree with the screen.
 pub(super) fn choice_title<'a>(c: &'a Content, question: &'a str, labels: &[String]) -> &'a str {
     if c.choices == labels && !labels.is_empty() {
-        if let Some(title) = c
-            .waiting
-            .strip_suffix(&format!("（{}）", labels.join(" / ")))
-        {
-            if let Some((n, rest)) = title.split_once(") ") {
-                if n.parse::<usize>().is_ok() && question == format!("{n}. {rest}") {
-                    return title;
-                }
+        let title = c.choice_prompt();
+        if let Some((n, rest)) = title.split_once(") ") {
+            if n.parse::<usize>().is_ok() && question == format!("{n}. {rest}") {
+                return title;
             }
         }
     }

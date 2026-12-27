@@ -51,14 +51,24 @@ impl Content {
         }
     }
 
+    /// The question in a logged `【header】prompt（A / B）`. A hook may omit the list.
+    pub fn choice_prompt(&self) -> &str {
+        let suffix = format!(not_ui!("（{}）"), self.choices.join(" / "));
+        let title = self.waiting.strip_suffix(&suffix).unwrap_or(&self.waiting);
+        let header = title.strip_prefix('【').and_then(|s| s.split_once('】'));
+        header.map_or(title, |(_, prompt)| prompt)
+    }
+
     /// The menu on screen replaces what the log said. The log's notes stay only while it is
     /// the same question: another one may offer the same 是 and 否.
-    pub fn show_choices(&mut self, question: &str, title: String, labels: Vec<String>) {
+    pub fn show_choices(&mut self, title: &str, labels: Vec<String>) {
         let bare = |s: &str| s.split_whitespace().collect::<String>();
-        if self.choices != labels || !bare(&self.waiting).contains(&bare(question)) {
+        if !self.choice_notes.is_empty()
+            && (self.choices != labels || bare(self.choice_prompt()) != bare(title))
+        {
             self.choice_notes = ChoiceNotes::default();
         }
-        self.waiting = title;
+        self.waiting = title.to_owned();
         self.choices = labels;
     }
 }
@@ -90,11 +100,14 @@ mod tests {
         // The screen shows the same question, wrapped, then another with the same answers.
         let labels = c.choices.clone();
         let mut same = c.clone();
-        same.show_choices("现在 合并吗？", "现在合并吗？".into(), labels.clone());
+        same.show_choices("现在 合并吗？", labels.clone());
         assert_eq!(same.notes_for_choices().len(), 2);
-        let mut next = c.clone();
-        next.show_choices("删掉分支吗？", "删掉分支吗？".into(), labels);
-        assert!(next.notes_for_choices().is_empty());
+        // The first observed screen can already be a different, shorter question.
+        for title in ["删掉分支吗？", "合并吗？"] {
+            let mut next = c.clone();
+            next.show_choices(title, labels.clone());
+            assert!(next.notes_for_choices().is_empty(), "{title}");
+        }
     }
 
     #[test]
