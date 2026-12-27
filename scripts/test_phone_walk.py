@@ -87,6 +87,31 @@ class StoppedRun(unittest.TestCase):
         self.assertFalse(walk_plan.exists(), "the test session's log names it")
         self.assertTrue(own_plan.exists(), "a plan no walk session named is the user's")
 
+    def test_failed_inventory_leaves_host_cleanup_retryable(self):
+        marker = self.test_dir / "notes.txt"
+        marker.write_text("still in use")
+        record = self.run / "results.json"
+        before = record.read_bytes()
+        command = ["fibo", "list", "--json"]
+        for status, output in ((1, ""), (1, "[]"), (0, ""), (0, "{"), (0, "{}"), (0, '{"terminals": null}')):
+            with self.subTest(status=status, output=output), patch.object(
+                    walk.subprocess, "run", return_value=subprocess.CompletedProcess(command, status, output, "")
+            ) as run:
+                with self.assertRaisesRegex(SystemExit, "fibo list --json"):
+                    walk.teardown(str(self.run))
+                self.assertEqual([call.args[0] for call in run.call_args_list], [command])
+                self.assertEqual(marker.read_text(), "still in use")
+                self.assertEqual(record.read_bytes(), before)
+                self.assertTrue(self.lock.exists())
+
+        # A successful wrapped list is authoritative even when it is empty.
+        with patch.object(walk.subprocess, "run", return_value=subprocess.CompletedProcess(
+                command, 0, '{"terminals": []}', "")), patch.object(walk.time, "sleep"):
+            walk.teardown(str(self.run))
+        self.assertFalse(self.test_dir.exists())
+        self.assertIn("torn_down", json.loads(record.read_text()))
+        self.assertFalse(self.lock.exists())
+
     def test_tearing_down_a_stopped_run_closes_only_its_terminals_once(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             walk.teardown(str(self.run))
