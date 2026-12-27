@@ -10,7 +10,11 @@ use std::time::{Duration, Instant};
 
 const WHOLE: Duration = Duration::from_secs(8);
 const STEP: Duration = Duration::from_millis(60);
-const MODEL_MENU: (&str, &str, &str) = ("/model", "Select model", "Select Model and Effort");
+const MODEL_MENU: (&str, &str, &str) = (
+    "/model",
+    read::CLAUDE_MODEL_TITLE,
+    "Select Model and Effort",
+);
 const PERMISSIONS_TITLE: &str = "Update Model Permissions";
 const FULL_CONFIRM: &str = "Enable full access?";
 const FULL_YES: &str = "Yes, continue anyway";
@@ -129,12 +133,14 @@ impl<'a> Steps<'a> {
     /// otherwise go out with Enter, as a message to the Agent.
     fn open(&self, command: &str, title: &str) -> io::Result<Menu> {
         self.run(command)?;
-        // A title and key hint can precede the rows. Keep reading the same menu
-        // instead of closing it and reporting an empty list to the phone.
-        let menu = self.wait(Duration::from_secs(3), |t| {
-            read::menu(t, title).filter(|m| !m.rows.is_empty())
-        })?;
-        menu.ok_or_else(|| io::Error::other(t!("菜单没有打开，请打开终端看一眼")))
+        match self.wait(Duration::from_secs(3), |t| read::opened_menu(t, title))? {
+            Some(Ok(menu)) => Ok(menu),
+            Some(Err(reason)) => {
+                self.close(1)?;
+                Err(io::Error::other(reason))
+            }
+            None => Err(io::Error::other(t!("菜单没有打开，请打开终端看一眼"))),
+        }
     }
 
     /// Types `command` and presses Enter, as `open` does, without waiting for a menu.
@@ -175,9 +181,10 @@ impl<'a> Steps<'a> {
             for _ in 0..30 {
                 self.keys(&["down"])?;
                 thread::sleep(Duration::from_millis(120));
-                let Some(m) = read::menu(&self.screen()?, title) else {
+                let Some(m) = read::opened_menu(&self.screen()?, title) else {
                     break;
                 };
+                let m = m.map_err(io::Error::other)?;
                 let wrapped = read::pointed(&m).is_some_and(|r| r.number == 1);
                 for r in m.rows {
                     if !rows.iter().any(|h| h.number == r.number) {
@@ -308,7 +315,7 @@ impl<'a> Steps<'a> {
         self.keys(&["s"])?;
         let took = |t: &str| {
             read::claude_model_set(t)
-                .filter(|m| read::claude_model_took(m, choice))
+                .filter(|m| read::pointed(&menu).is_some_and(|r| read::claude_model_took(m, r)))
                 .filter(|_| read::composer(Agent::Claude, t).is_some())
         };
         let asks = |t: &str| read::claude_switch_question(t, choice);

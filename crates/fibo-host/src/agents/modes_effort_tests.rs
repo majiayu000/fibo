@@ -32,11 +32,41 @@ fn claudes_slider_reads_as_the_level_under_its_arrow() {
 }
 
 #[test]
+fn claude_compact_effort_reads_only_its_own_level() {
+    let compact = include_str!("../../tests/fixtures/mode-screens/claude-effort-17.txt");
+    for level in ["low", "medium", "high", "xhigh"] {
+        let screen = compact
+            .replace("‹ medium", &format!("‹ {level}"))
+            .replace("‹ low", "low");
+        assert_eq!(claude_slider(&screen), Some(level));
+        assert_eq!(claude_effort_key(&screen, level), Some("s"));
+    }
+    let max = include_str!("../../tests/fixtures/mode-screens/claude-effort-max-17.txt");
+    assert_eq!(claude_slider(max), Some("max"));
+    assert_eq!(claude_effort_key(max, "max"), Some("enter"));
+    assert_eq!(claude_effort_key(&max.replace("max", "high"), "high"), None);
+    assert_eq!(
+        claude_effort_key(&max.replace("use this", "save"), "max"),
+        None
+    );
+    assert_eq!(claude_effort_key(compact, "max"), None);
+    assert_eq!(claude_slider(&compact.replace("medium", "other")), None);
+    assert_eq!(claude_slider(&compact.replace("Effort", "History")), None);
+}
+
+#[test]
 fn claude_says_which_level_it_set() {
     assert_eq!(claude_effort_set(CLAUDE_SET).as_deref(), Some("high"));
     assert_eq!(claude_effort_set(CLAUDE), None);
     let hint = CLAUDE.lines().find(|l| l.contains(CLAUDE_HINT)).unwrap();
     assert!(read::offers_session(hint), "{hint}");
+    let narrow =
+        "  ⎿  Set effort\n     level to\n     high (this\n     session\n     only): Compr\n";
+    assert_eq!(claude_effort_set(narrow).as_deref(), Some("high"));
+    assert_eq!(
+        claude_effort_set(&format!("{narrow}❯ /effort\n  ⎿  Cancelled")),
+        None
+    );
 }
 
 #[test]
