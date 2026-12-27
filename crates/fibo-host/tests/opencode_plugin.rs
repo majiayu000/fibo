@@ -226,6 +226,27 @@ fn resizing_an_opencode_read_keeps_the_same_prompt_but_not_a_different_file() {
     );
     let stacked = format!("{read}\n{buttons}\n  ┃\n  ┃  {hints}\n  ┃");
     assert_eq!(seen, explain(rules.clone(), &stacked));
+    // At 39 columns even the final button is clipped. Both rows reach
+    // the same edge, but the shortcut row starts a column earlier.
+    for cols in 35..40 {
+        let keys = format!("  ┃  {hints}")
+            .chars()
+            .take(cols)
+            .collect::<String>();
+        let row = buttons.chars().take(cols).collect::<String>();
+        let clipped = format!("{read}\n{row}\n  ┃\n{keys}\n  ┃");
+        assert_eq!(seen, explain(rules.clone(), &clipped), "{cols} columns");
+    }
+    let short = stacked.replace("Reject", "Rejec").replace(" confirm", "");
+    for stale in [
+        short.replace("Rejec", "Reset"),
+        short.replace(" enter", " abort"),
+        short.replace("△ Permission required", "Done"),
+        short.replace("Rejec", "Reje"),
+        format!("{short}\nfinished"),
+    ] {
+        assert!(!explain(rules.clone(), &stale).waiting());
+    }
     assert_ne!(
         seen,
         explain(rules.clone(), &narrow.replace("confirm", "continue"))
