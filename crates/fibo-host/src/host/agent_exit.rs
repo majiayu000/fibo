@@ -20,12 +20,12 @@ impl Host {
             let Some(session) = current.get(id.as_str()) else {
                 continue;
             };
-            if let Some(start) = self
-                .workspace
-                .agent_starts
-                .get(id)
-                .filter(|s| s.agent == Agent::Codex && s.resumes(session))
-            {
+            if let Some(start) = self.workspace.agent_starts.get(id).filter(|s| {
+                s.resumes(session)
+                    && crate::agent_adapter(s.agent)
+                        .resume_shutdown_reader()
+                        .is_some()
+            }) {
                 self.pending_agent_exits
                     .bound_resumes
                     .insert(id.clone(), start.clone());
@@ -34,7 +34,10 @@ impl Host {
     }
 
     /// Pending, identified by argv, or its process exited before the shell's mark.
-    pub(super) fn codex_resume(&self, terminal: &str) -> bool {
+    pub(super) fn resume_shutdown_reader(
+        &self,
+        terminal: &str,
+    ) -> Option<fn(&fibo_core::terminal::Vt) -> bool> {
         self.workspace
             .agent_starts
             .get(terminal)
@@ -45,7 +48,8 @@ impl Host {
                     .get(terminal)
                     .map(|e| &e.start)
             })
-            .is_some_and(|s| s.agent == Agent::Codex && s.resume.is_some())
+            .filter(|s| s.resume.is_some())
+            .and_then(|s| crate::agent_adapter(s.agent).resume_shutdown_reader())
     }
 
     pub(super) fn agent_exited(&mut self, pid: u32) -> io::Result<()> {
@@ -227,8 +231,8 @@ mod tests {
                 .agent_starts
                 .insert("t".into(), attempt.clone());
             host.launch_attempt_exited("t", &attempt).unwrap();
-            assert_eq!(host.codex_resume("t"), expected);
-            host.ended_start_exit("t", Some(1), host.codex_resume("t"));
+            assert_eq!(host.resume_shutdown_reader("t").is_some(), expected);
+            host.ended_start_exit("t", Some(1), host.resume_shutdown_reader("t").is_some());
             assert_eq!(
                 host.recognition.terminal_launches["t"].server_shutting_down,
                 expected
@@ -241,9 +245,9 @@ mod tests {
         host.note_bound_resumes(&bound, &HashMap::from([("t", &one)]));
         assert!(host.recognition.terminal_launches.is_empty());
         host.workspace.agent_starts.clear();
-        assert!(host.codex_resume("t"));
+        assert!(host.resume_shutdown_reader("t").is_some());
         host.note_bound_resumes(&bound, &HashMap::from([("t", &one)]));
-        assert!(!host.codex_resume("t"));
+        assert!(host.resume_shutdown_reader("t").is_none());
         host.ended_start_exit("t", Some(1), false);
         assert!(host.recognition.terminal_launches.is_empty());
         drop(host);
@@ -281,7 +285,7 @@ mod tests {
                 .bound_resumes
                 .insert("t".into(), AgentStart::resuming(Agent::Codex, "old"));
             host.commands_finished("t", None, vec![finished(1, false)]);
-            assert!(!host.codex_resume("t"));
+            assert!(host.resume_shutdown_reader("t").is_none());
             // Windows removes no folder with the store in it still open.
             drop(host);
             std::fs::remove_dir_all(root).unwrap();

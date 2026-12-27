@@ -300,6 +300,11 @@ pub trait Adapter: Sync {
     fn title_busy(&self, _title: &str) -> Option<bool> {
         None
     }
+    /// Recognizes a server shutdown on a failed resume. Only adapters that can
+    /// prove this from the terminal need the launch identity after binding.
+    fn resume_shutdown_reader(&self) -> Option<fn(&fibo_core::terminal::Vt) -> bool> {
+        None
+    }
     /// Reads the next-prompt suggestion, when this adapter knows how.
     fn input_suggestion(&self) -> Option<SuggestionReader> {
         None

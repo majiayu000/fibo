@@ -47,8 +47,9 @@ impl super::Host {
             Some(Ok(live)) => (
                 live.vt.tail_text(LINES * 3).unwrap_or_default(),
                 matches!(exit, Some(1..=126))
-                    && self.codex_resume(terminal)
-                    && resume_shutdown(&live.vt),
+                    && self
+                        .resume_shutdown_reader(terminal)
+                        .is_some_and(|read| read(&live.vt)),
             ),
             _ => (String::new(), false),
         };
@@ -59,39 +60,6 @@ impl super::Host {
         }
         self.ended_start_exit(terminal, exit, shutdown);
     }
-}
-
-/// Only Codex's final resume error counts. Unwrap its logical line even on a narrow
-/// terminal, and keep all text (including the rollout path) on this computer.
-fn resume_shutdown(vt: &fibo_core::terminal::Vt) -> bool {
-    use fibo_core::terminal::libghostty_vt::{
-        fmt::Format,
-        selection::{FormatOptions, Selection},
-        terminal::{Point, PointCoordinate},
-    };
-    let t = vt.terminal();
-    let read = || {
-        let rows = t.total_rows().ok()?;
-        let cell = |x, y| t.grid_ref(Point::Screen(PointCoordinate { x, y })).ok();
-        let first = cell(0, rows.saturating_sub(LINES * 3) as u32)?;
-        let last = cell(t.cols().ok()?.checked_sub(1)?, rows.checked_sub(1)? as u32)?;
-        let range = Selection::new(first, last, false);
-        let options = FormatOptions::new()
-            .with_selection(&range)
-            .with_emit_format(Format::Plain)
-            .with_unwrap(true)
-            .with_trim(true);
-        t.format_selection_alloc(None, options).ok()?
-    };
-    let Some(bytes) = read() else { return false };
-    std::str::from_utf8(&bytes)
-        .ok()
-        .and_then(|text| text.trim_end().lines().next_back())
-        .and_then(|line| line.strip_prefix("Error: "))
-        .and_then(|error| error.rsplit_once("thread/resume failed: "))
-        .and_then(|(_, cause)| cause.split_once(", data: "))
-        .and_then(|(_, data)| serde_json::from_str::<Value>(data).ok())
-        .is_some_and(|data| data["reason"] == "serverShuttingDown")
 }
 
 fn entry(
@@ -145,21 +113,6 @@ fn bottom(tail: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_the_final_resume_error_can_report_a_shutdown_even_when_wrapped() {
-        let checks = |text: &str| {
-            let mut vt = fibo_core::terminal::Vt::new(13, 7).unwrap();
-            vt.feed(text.as_bytes());
-            resume_shutdown(&vt)
-        };
-        let error = r#"Error: thread/resume failed: Server is draining (code -32600), data: {"reason":"serverShuttingDown"}"#;
-        assert!(checks(error));
-        assert!(!checks(&format!("{error}\r\nError: unrelated")));
-        assert!(!checks(&error.replace("thread/resume", "thread/read")));
-        assert!(!checks(&error.replace("reason", "detail")));
-        assert!(!checks(&error.replace("Error: ", "Review this: ")));
-    }
 
     #[test]
     fn the_status_names_its_signal_and_only_the_bottom_of_the_screen_is_kept() {

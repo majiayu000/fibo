@@ -327,74 +327,79 @@ impl Host {
 }
 
 #[cfg(test)]
-#[test]
-fn codex_numbered_question_keeps_only_its_own_notes_on_the_phone_card() {
-    let (mut host, root) = crate::host::tests::fixture();
-    host.workspace = fibo_core::sample::every_state();
-    let id = "pty-running";
-    host.bind_process(std::process::id(), id, "running");
-    let mut parser = crate::content::Parser::default();
-    let event = serde_json::json!({
-        "type": "event_msg",
-        "payload": {
-            "type": "request_user_input",
-            "questions": [{
-                "header": "Shape",
-                "question": "2) Which shape?",
-                "options": [
-                    {"label": "Circle", "description": "Round"},
-                    {"label": "Star", "description": "Five points"},
-                    {"label": "Triangle", "description": "Three sides"}
-                ]
-            }]
-        }
-    });
-    parser.add(
-        Agent::Codex,
-        &serde_json::to_vec(&event).unwrap(),
-        Default::default(),
-    );
-    assert_eq!(
-        parser.card.notes_for_choices(),
-        ["Round", "Five points", "Three sides"]
-    );
-    *host.workspace.content.get_mut("running").unwrap() = Arc::new(parser.card);
-    let screen = concat!(
-        "  Question 1/1 (1 unanswered)\n  2. Which shape?\n\n",
-        "  › 1. Circle             Round\n    2. Star               Five points\n",
-        "    3. Triangle           Three sides\n",
-        "    4. None of the above  Optionally, add details in notes (tab)\n\n",
-        "  tab to add notes | enter to submit answer | esc to interrupt"
-    );
-    let mut card = |text: &str| {
-        let seen = crate::screen_rules::explain(crate::screen_rules::bundled(Agent::Codex), text);
-        host.set_screen_wait(id, Some(seen)).unwrap();
-        fibo_core::remote_cards::cards(
-            &host.snapshot(),
-            &host.recognition,
-            fibo_core::content::now(),
-        )
-        .into_iter()
-        .find(|c| c.id == id)
-        .unwrap()
-    };
-    let same = card(screen);
-    assert_eq!(same.choice_notes, ["Round", "Five points", "Three sides"]);
-    assert_eq!(
-        same.waiting.unwrap(),
-        "2) Which shape?\n1. Circle\n2. Star\n3. Triangle"
-    );
-    for title in ["Which shape?", "3. Which shape?", "Which comes last?"] {
-        assert!(
-            card(&screen.replace("2. Which shape?", title))
-                .choice_notes
-                .is_empty(),
-            "{title}"
+mod tests {
+    use super::{Agent, Arc};
+
+    #[test]
+    fn codex_numbered_question_keeps_only_its_own_notes_on_the_phone_card() {
+        let (mut host, root) = crate::host::tests::fixture();
+        host.workspace = fibo_core::sample::every_state();
+        let id = "pty-running";
+        host.bind_process(std::process::id(), id, "running");
+        let mut parser = crate::content::Parser::default();
+        let event = serde_json::json!({
+            "type": "event_msg",
+            "payload": {
+                "type": "request_user_input",
+                "questions": [{
+                    "header": "Shape",
+                    "question": "2) Which shape?",
+                    "options": [
+                        {"label": "Circle", "description": "Round"},
+                        {"label": "Star", "description": "Five points"},
+                        {"label": "Triangle", "description": "Three sides"}
+                    ]
+                }]
+            }
+        });
+        parser.add(
+            Agent::Codex,
+            &serde_json::to_vec(&event).unwrap(),
+            Default::default(),
         );
+        assert_eq!(
+            parser.card.notes_for_choices(),
+            ["Round", "Five points", "Three sides"]
+        );
+        *host.workspace.content.get_mut("running").unwrap() = Arc::new(parser.card);
+        let screen = concat!(
+            "  Question 1/1 (1 unanswered)\n  2. Which shape?\n\n",
+            "  › 1. Circle             Round\n    2. Star               Five points\n",
+            "    3. Triangle           Three sides\n",
+            "    4. None of the above  Optionally, add details in notes (tab)\n\n",
+            "  tab to add notes | enter to submit answer | esc to interrupt"
+        );
+        let mut card = |text: &str| {
+            let seen =
+                crate::screen_rules::explain(crate::screen_rules::bundled(Agent::Codex), text);
+            host.set_screen_wait(id, Some(seen)).unwrap();
+            fibo_core::remote_cards::cards(
+                &host.snapshot(),
+                &host.recognition,
+                fibo_core::content::now(),
+            )
+            .into_iter()
+            .find(|c| c.id == id)
+            .unwrap()
+        };
+        let same = card(screen);
+        assert_eq!(same.choice_notes, ["Round", "Five points", "Three sides"]);
+        assert_eq!(
+            same.waiting.unwrap(),
+            "2) Which shape?\n1. Circle\n2. Star\n3. Triangle"
+        );
+        for title in ["Which shape?", "3. Which shape?", "Which comes last?"] {
+            assert!(
+                card(&screen.replace("2. Which shape?", title))
+                    .choice_notes
+                    .is_empty(),
+                "{title}"
+            );
+        }
+        assert!(card(&screen.replace("Star", "Moon"))
+            .choice_notes
+            .is_empty());
+        drop(host);
+        std::fs::remove_dir_all(root).unwrap();
     }
-    assert!(card(&screen.replace("Star", "Moon"))
-        .choice_notes
-        .is_empty());
-    drop(host);
-    std::fs::remove_dir_all(root).unwrap();
 }
