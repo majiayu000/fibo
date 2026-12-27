@@ -65,12 +65,12 @@
 
 | 编号 | 怎么走 | 看什么 |
 |---|---|---|
-| `in.cask` | `brew install --cask` | 装得上；`fibo` 和 `mooring` 都在 PATH |
+| `in.cask` | 运行 `brew install --cask majiayu000/tap/fibo`，首次打开 Fibo，再另开终端 | `fibo --version` 返回安装的版本。新装不在 PATH 添加 `mooring`，已有的同名工具不变 |
 | `in.dmg` | 下载 DMG，拖进应用程序 | Gatekeeper 不拦；`spctl -a -vv` 显示已公证 |
 | `in.first` | 第一次打开 | 后台起来；hook 装进 Claude 设置；没有报错弹窗 |
 | `in.agent` | 在里面开一个真的 Claude 做一件事 | 被认出、状态会变、侧栏标题对 |
 | `in.pair` | 配一次手机 | 能连上，能看到这个会话 |
-| `in.update` | 装上一版，记下持续输出的本机终端 ID 和 PID，再用 App 自己的更新升到 RC | 升级后数据还在，原终端的 ID 和 PID 均未变，输出继续增加 |
+| `in.update` | 装上一版，记下持续输出的本机终端 ID 和 PID，再用 App 自己的更新升到 RC | 升级后数据还在，原终端的 ID 和 PID 均未变，输出继续增加。如果升级前 PATH 里有 Fibo 维护的 `mooring` 链接，`mooring --version` 也应返回新版号 |
 
 这只验「这台 Mac 上一个新账户」。别的系统版本、Intel 机器、从没装过 Xcode 命令行工具的机器，写进没验。
 
