@@ -107,8 +107,8 @@ impl Workspace {
         {
             return Some(name);
         }
-        if !tab.title.trim().is_empty() {
-            return Some(tab.title.clone());
+        if let Some(title) = tab.custom_title() {
+            return Some(title.to_owned());
         }
         if sessions.is_empty()
             && let Some(task) = tab
@@ -153,7 +153,24 @@ impl Workspace {
         self.terminals
             .iter()
             .find(|t| &t.id == id)
-            .and_then(|t| t.argv.first())
+            .map(Terminal::program_name)
+            .unwrap_or(t!("终端"))
+            .into()
+    }
+}
+
+impl Tab {
+    /// A user-supplied title overrides the program in both the tab and its shell row.
+    pub fn custom_title(&self) -> Option<&str> {
+        (!self.title.trim().is_empty()).then_some(&self.title)
+    }
+}
+
+impl Terminal {
+    /// The program name shared by the tab and an individual pane in a split.
+    pub fn program_name(&self) -> &str {
+        self.argv
+            .first()
             .and_then(|program| program.rsplit(['/', '\\']).next())
             .map(|program| program.trim_start_matches('-'))
             // `powershell.exe` is named `powershell`, as `/bin/zsh` is `zsh`.
@@ -166,6 +183,5 @@ impl Workspace {
             })
             .filter(|program| !program.is_empty())
             .unwrap_or(t!("终端"))
-            .into()
     }
 }

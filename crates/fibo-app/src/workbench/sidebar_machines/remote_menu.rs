@@ -23,7 +23,7 @@ impl Workbench {
         let card = view
             .terminals
             .iter()
-            .find(|c| listed_card(c) && c.id == terminal)?
+            .find(|c| navigable_card(c) && c.id == terminal)?
             .clone();
         let host_name = view
             .machine
@@ -241,6 +241,28 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "visual-test")]
+    #[gpui::test]
+    fn a_plain_shell_has_a_peek_target_and_a_way_back(cx: &mut gpui::TestAppContext) {
+        use crate::machines::{Remote, Spec};
+        use crate::workbench::tests::{bench, fixture};
+        let cx = cx.add_empty_window();
+        let window = bench(cx, "here", Workspace::default());
+        let far = Remote::new(Spec::new("far".into()));
+        let w = fixture();
+        window.update(cx, |this, _| {
+            let cards = fibo_core::remote_cards::cards(&w, this.store.recognition(), now());
+            crate::sync::lock(&far.view).terminals = cards;
+            this.machines.push(far);
+            let row = this
+                .remote_card(0, "t0")
+                .expect("a plain shell can open in a peek");
+            assert!(!listed_card(&row.card));
+            let (_, back) = this.remote_row_with_key("far", &row.key).unwrap();
+            assert_eq!(back.card.id, "t0");
+        });
+    }
 
     #[test]
     fn unlinked_live_remote_terminal_can_be_pinned_and_opened() {

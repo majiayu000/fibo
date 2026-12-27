@@ -138,6 +138,154 @@ fn a_late_launch_keeps_the_tab_chosen_since_dispatch(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
+fn a_shell_moves_back_and_forth_then_yields_its_row_to_the_conversation(
+    cx: &mut gpui::TestAppContext,
+) {
+    use fibo_core::sidebar::Bucket;
+    with_launch(cx, |this, _, window, cx| {
+        let mut w = super::super::tests::fixture();
+        w.tabs[0].title.clear();
+        w.revision += 1;
+        this.end_busy();
+        this.apply_host_workspace(None, w, cx);
+        this.reveal_launch("tab".into(), "t0", false, None, None, cx);
+        let rows = this.unlinked_in(true, |_| true);
+        assert_eq!(rows.len(), 3); // the fourth pane exited
+        let shell = rows.iter().find(|r| r.terminal == "t0").unwrap();
+        assert_eq!(shell.note, "tmp · sh");
+        assert!(shell.focused(this.in_front(cx).as_deref(), None));
+        assert_eq!(shell.section(true), Some(Bucket::Fresh));
+        assert!(this.unlinked_in(false, |_| true).is_empty());
+        assert!(this.unlinked_in(true, |tab| tab.space == "away").is_empty());
+        assert!(this.focus_terminal("t2", window, cx));
+        assert_eq!(
+            shell.section(shell.focused(this.in_front(cx).as_deref(), None)),
+            None
+        );
+        assert!(this.focus_terminal("t0", window, cx));
+        assert!(shell.focused(this.in_front(cx).as_deref(), None));
+
+        let mut status = this.store.recognition().clone();
+        status.terminal_agents.insert("t0".into(), Agent::Codex);
+        status.terminal_agents.insert("t2".into(), Agent::Codex);
+        this.store.set_recognition(status, this.workspace.revision);
+        let rows = this.unlinked_in(true, |_| true);
+        let get = |id: &str| rows.iter().find(|r| r.terminal == id).unwrap();
+        assert_eq!(get("t0").section(false), Some(Bucket::Fresh));
+        assert_eq!(get("t0").note, "Codex · 等待输入");
+        assert_eq!(get("t2").note, "Codex 2 · 等待输入");
+
+        let mut w = this.workspace.clone();
+        let s = &mut w.agent_sessions[0];
+        s.terminal = Some("t0".into());
+        s.current = true;
+        s.outcome = Outcome::Open;
+        w.revision += 1;
+        this.apply_host_workspace(None, w, cx);
+        assert_eq!(this.in_front(cx).as_deref(), Some("history"));
+        assert!(
+            !this
+                .unlinked_in(true, |_| true)
+                .iter()
+                .any(|r| r.terminal == "t0")
+        );
+        assert_eq!(this.waiting_title(Agent::Codex, "t0"), get("t0").note);
+        assert_eq!(this.waiting_title(Agent::Codex, "t2"), get("t2").note);
+        let mut w = this.workspace.clone();
+        w.content.insert(
+            "history".into(),
+            std::sync::Arc::new(super::super::sessions::running_turn("src/lib.rs")),
+        );
+        w.revision += 1;
+        this.apply_host_workspace(None, w, cx);
+        let s = this.current_agent("t0").unwrap();
+        assert_eq!(
+            this.row_bucket(&(s, status_of(&this.workspace, s), false)),
+            Bucket::Running
+        );
+        assert!(
+            !this
+                .unlinked_in(true, |_| true)
+                .iter()
+                .any(|r| r.terminal == "t0")
+        );
+    });
+}
+
+#[gpui::test]
+fn a_terminal_prompt_or_report_stays_visible_even_after_switching_away(
+    cx: &mut gpui::TestAppContext,
+) {
+    use fibo_core::sidebar::Bucket;
+    with_launch(cx, |this, _, _, cx| {
+        let mut w = super::super::tests::fixture();
+        w.revision += 1;
+        this.end_busy();
+        this.apply_host_workspace(None, w, cx);
+        let mut status = this.store.recognition().clone();
+        status.terminal_agents.insert("t0".into(), Agent::Codex);
+        status.terminal_trust.insert(
+            "t0".into(),
+            TrustPrompt {
+                instance: String::new(),
+                agent: Agent::Codex,
+                question: "Trust?".into(),
+                folder: "/tmp".into(),
+            },
+        );
+        status.terminal_reports.insert(
+            "t2".into(),
+            ProgramReport {
+                state: "working".into(),
+                child_pending: false,
+                kind: None,
+                progress: None,
+                app: "build".into(),
+                title: String::new(),
+                msg: String::new(),
+                since: 0,
+            },
+        );
+        status.terminal_agents.insert("t3".into(), Agent::Claude);
+        status.terminal_notes.insert(
+            "t3".into(),
+            TerminalNote {
+                note: "No transcript".into(),
+                why: "Recording disabled".into(),
+            },
+        );
+        this.store.set_recognition(status, this.workspace.revision);
+        let before_resume = this.unlinked_in(true, |_| true);
+        assert_eq!(
+            before_resume
+                .iter()
+                .find(|r| r.terminal == "t3")
+                .unwrap()
+                .note,
+            "No transcript"
+        );
+        this.resuming.resumed.insert("history".into(), "t3".into());
+        let rows = this.unlinked_in(true, |_| true);
+        assert_eq!(rows.len(), 2);
+        let question = rows.iter().find(|r| r.terminal == "t0").unwrap();
+        assert_eq!(question.section(false), Some(Bucket::Attention));
+        assert!(question.why.contains("Trust?"));
+        assert_eq!(
+            rows.iter()
+                .find(|r| r.terminal == "t2")
+                .unwrap()
+                .section(false),
+            Some(Bucket::Running)
+        );
+        let mut w = this.workspace.clone();
+        w.quiet_spaces.insert("space".into());
+        w.revision += 1;
+        this.apply_host_workspace(None, w, cx);
+        assert!(this.unlinked_in(true, |_| true).is_empty());
+    });
+}
+
+#[gpui::test]
 fn a_task_launch_still_enters_the_original_new_pane(cx: &mut gpui::TestAppContext) {
     with_launch(cx, |this, origin, _, cx| {
         let pane = landed_a(this, &origin, cx).expect("handoff target");

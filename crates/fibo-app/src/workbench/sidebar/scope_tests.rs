@@ -62,7 +62,11 @@ fn scope_follows_visible_host(cx: &mut gpui::TestAppContext) {
         let rows = w.listed_remote_rows(cx);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].host, "b");
-        assert!(w.session_list(Default::default(), None, cx).0.is_empty());
+        assert!(
+            w.session_list(Default::default(), None, &[], cx)
+                .0
+                .is_empty()
+        );
         assert_eq!(w.empty_space_target(w.local_hidden()), None);
         assert!(w.sidebar.space_filter.is_none());
         w.click_space_chip(SpaceFilter::new(Some("b"), "space"), cx);
@@ -151,7 +155,7 @@ fn overflow_reveals_target(cx: &mut gpui::TestAppContext) {
         w.overview.agent = Some(Agent::Codex);
         let rows = w.sidebar_rows(w.space_filter(), Grouping::Directory);
         assert_eq!(rows.open.len(), 101);
-        assert_eq!(w.session_list(rows, None, cx).1, 1);
+        assert_eq!(w.session_list(rows, None, &[], cx).1, 1);
         w.local_overflow(false, cx);
         assert!(
             w.workspace

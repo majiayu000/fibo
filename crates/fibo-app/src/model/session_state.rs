@@ -44,8 +44,6 @@ pub fn unlinked_view(
 ) -> Option<(Option<Status>, fibo_core::protocol::TerminalNote)> {
     let trust = r.terminal_trust.get(terminal);
     let report = r.terminal_reports.get(terminal);
-    let asks = r.asks_first(terminal);
-    let group = fibo_core::status::of_terminal(w, terminal, asks, report, now());
     let hooks = r.terminal_hooks.get(terminal);
     let note = match (trust, r.terminal_update.get(terminal), hooks) {
         (Some(p), ..) => fibo_core::protocol::TerminalNote {
@@ -67,6 +65,8 @@ pub fn unlinked_view(
         (None, None, None) => (r.terminal_notes.get(terminal).cloned())
             .or_else(|| report.map(|r| report_view(r).1))?,
     };
+    // Most live shells have no note. Avoid looking through every session for each one.
+    let group = fibo_core::status::of_terminal(w, terminal, r.asks_first(terminal), report, now());
     Some((group, note))
 }
 /// Which terminals ask to trust their folder, to update first or to review hooks. The window shows that, so

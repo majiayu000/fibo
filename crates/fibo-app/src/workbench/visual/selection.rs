@@ -6,11 +6,18 @@ impl Workbench {
     /// The keys of the rows lit now, this machine's first.
     pub fn visual_lit_rows(&self, cx: &gpui::App) -> Vec<String> {
         let here = self.in_front(cx);
+        let route = self.front_listed_route();
+        let recent = self.sidebar.preset().group == fibo_core::sidebar::Grouping::Recent;
         let mut lit: Vec<String> = (self.workspace.agent_sessions.iter())
             .filter(|s| self.session_hidden(s).is_none())
             .map(|s| s.id.clone())
-            .chain(self.unlinked_in(|_| true).into_iter().map(|u| u.terminal))
             .filter(|key| here.as_ref() == Some(key))
+            .chain(
+                self.unlinked_in(recent, |_| true)
+                    .into_iter()
+                    .filter(|u| u.focused(here.as_deref(), route))
+                    .map(|u| u.terminal),
+            )
             .collect();
         for index in 0..self.machines.len() {
             let rows = self.session_rows_of(index, cx);
@@ -18,8 +25,8 @@ impl Workbench {
             let unlinked = self.remote_unlinked(index, None, cx).into_iter();
             lit.extend(
                 unlinked
-                    .filter_map(|u| u.there.map(|(_, key)| key))
-                    .filter(|key| here.as_ref() == Some(key)),
+                    .filter(|u| u.focused(here.as_deref(), route))
+                    .filter_map(|u| u.there.map(|(_, key)| key)),
             );
         }
         lit
