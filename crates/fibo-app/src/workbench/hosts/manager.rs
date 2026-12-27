@@ -14,7 +14,7 @@ fn read_manager(socket: &Path) -> std::io::Result<Workspace> {
 
 impl Workbench {
     pub(in crate::workbench) fn linked_manager(&self) -> bool {
-        self.hosts.embedded && !self.host.attached()
+        self.hosts.linked_manager
     }
 
     pub(in crate::workbench) fn open_linked_manager(
@@ -74,7 +74,10 @@ impl Workbench {
 
     fn draw_manager(&mut self, view: Entity<Workbench>, cx: &mut Context<Self>) {
         self.draw_host(DUTY.into(), cx);
-        view.update(cx, |w, cx| w.show_manager(cx));
+        view.update(cx, |w, cx| {
+            w.hosts.linked_manager = true;
+            w.show_manager(cx);
+        });
         cx.notify();
     }
 }

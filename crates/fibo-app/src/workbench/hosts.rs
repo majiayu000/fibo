@@ -25,6 +25,8 @@ pub(super) struct Hosts {
     wanted: Option<(String, Option<String>)>,
     /// This workbench is another machine's, drawn in a window of this one.
     pub(super) embedded: bool,
+    /// This view was opened for the linked manager, regardless of its transport.
+    linked_manager: bool,
     /// Embedded and the one drawn now. Kept undrawn it only follows its machine's
     /// workspace for the sidebar: it opens no terminal there and takes no input (`undrawn`).
     shown: bool,
