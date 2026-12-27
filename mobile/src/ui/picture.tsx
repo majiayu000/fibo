@@ -17,6 +17,11 @@ export function PictureView({ uri, name }: { uri: string; name: string }) {
   const times = large ? LARGER : 1;
   const size = { width: room.width * times, height: room.height * times };
   if (failed) return <Notice text={tr('图片打不开')} />;
+  const picture = (
+    <Pressable accessibilityRole="button" accessibilityLabel={large ? tr('点一下缩小') : tr('点一下放大')} onPress={() => setLarge((l) => !l)}>
+      <Image source={{ uri }} accessibilityLabel={name} resizeMode="contain" onError={() => setFailed(true)} style={[size, { backgroundColor: t.well }]} />
+    </Pressable>
+  );
   return (
     <View
       style={s.room}
@@ -25,15 +30,12 @@ export function PictureView({ uri, name }: { uri: string; name: string }) {
         setRoom((old) => (old.width === width && old.height === height ? old : { width, height }));
       }}
     >
-      {room.width > 0 && (
-        <ScrollView scrollEnabled={large} nestedScrollEnabled>
-          <ScrollView horizontal scrollEnabled={large} nestedScrollEnabled>
-            <Pressable accessibilityRole="button" accessibilityLabel={large ? tr('点一下缩小') : tr('点一下放大')} onPress={() => setLarge((l) => !l)}>
-              <Image source={{ uri }} accessibilityLabel={name} resizeMode="contain" onError={() => setFailed(true)} style={[size, { backgroundColor: t.well }]} />
-            </Pressable>
-          </ScrollView>
+      {/* Disabled scroll views can keep their pan offsets on Android and hide the fitted image. */}
+      {room.width > 0 && (large ? (
+        <ScrollView nestedScrollEnabled>
+          <ScrollView horizontal nestedScrollEnabled>{picture}</ScrollView>
         </ScrollView>
-      )}
+      ) : picture)}
     </View>
   );
 }
