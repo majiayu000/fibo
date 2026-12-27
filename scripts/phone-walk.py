@@ -659,9 +659,16 @@ def teardown(run=None):
     # Terminals the phone opened (new.task) are not in the state. A test dir also takes tasks
     # you start yourself from the phone (a space with no folder starts in its latest
     # conversation's dir): close only those that show the marker, keep the rest and their dir.
-    listed = json.loads(subprocess.run([fibo(), "list", "--json"], capture_output=True,
-                                       text=True).stdout or "[]")
-    listed = listed if isinstance(listed, list) else listed.get("terminals", [])
+    listing = subprocess.run([fibo(), "list", "--json"], capture_output=True, text=True)
+    # A host that could not answer cannot tell us that nobody else is using a test dir.
+    try:
+        listed = json.loads(listing.stdout) if listing.returncode == 0 else None
+    except ValueError:
+        listed = None
+    if isinstance(listed, dict):
+        listed = listed.get("terminals")
+    if not isinstance(listed, list):
+        die("读不到电脑上的会话列表（fibo list --json），未清理电脑端；恢复连接后再 teardown")
     ours = {t["terminal"] for t in s.get("tests", [])}
     closing, kept = set(ours), []
     for t in listed:
