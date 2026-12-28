@@ -132,7 +132,7 @@ def compare(before, after):
     lost = [l for l in (rest_a - rest_b).elements() if not STRUCTURE.match(l)]
     gained = [l for l in (rest_b - rest_a).elements() if not STRUCTURE.match(l)]
     # A declaration rustfmt reflowed has the same text across different lines.
-    if ''.join(sorted(''.join(lost))) == ''.join(sorted(''.join(gained))):
+    if ''.join(lost) == ''.join(gained):
         lost, gained = [], []
     return changed, lost, gained
 
@@ -619,11 +619,16 @@ fn two() { assert_eq!(one(3, 1), 3); }
         assert changed or lost or gained, f'missed: {name}'
     tree = {**moved, 'y.rs': 'fn two() { assert_eq!(one(3, 1), 3); }\n'}
     assert verdict(tree)[0] == ['two'], 'missed: a copy left behind'
+    declaration = {'a.rs': 'const N: i32 = 12 - 3;\n'}
+    reflow = {'b.rs': 'const N: i32 =\n    12 - 3;\n'}
+    assert compare(declaration, reflow) == ([], [], []), 'a reflowed declaration moved intact'
+    for expression in ('21 - 3', '3 - 12'):
+        assert any(compare(declaration, {'b.rs': f'const N: i32 = {expression};\n'})), expression
     near = {10: (100, 110, [100, 110])}
     assert outside_noise({10: (120, 120, [120])}, near) == 0, 'a clock digit beside the noise'
     assert outside_noise({10: (500, 500, [500])}, near) == 1, 'a change away from the noise'
     assert outside_noise({200: (105, 105, [105])}, near) == 1, 'a change in another row'
-    print(f'self-test ok: a clean move passes, {len(cases) + 1} changes are caught')
+    print(f'self-test ok: a clean move passes, {len(cases) + 3} changes are caught')
     return 0
 
 
