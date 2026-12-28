@@ -321,6 +321,73 @@ fn remote_dirs_lists_finds_and_makes_folders_for_the_full_role_only() {
 }
 
 #[test]
+fn remote_dirs_browse_and_search_do_not_wait_for_a_blocked_head() {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::time::Instant;
+
+    let h = Host::start();
+    let home = scratch(&h, "home");
+    let slow = scratch(&h, "home/project-a");
+    let local = scratch(&h, "home/project-b");
+    git(&slow, &["init", "-q"]);
+    git(&local, &["init", "-q"]);
+    let head = slow.join(".git/HEAD");
+    let saved = slow.join(".git/saved");
+    fs::rename(&head, &saved).unwrap();
+    assert!(std::process::Command::new("mkfifo")
+        .arg(&head)
+        .status()
+        .unwrap()
+        .success());
+    let mut r = Remote::open(&h, None, &[("HOME", &home)]);
+    let (release, wait) = std::sync::mpsc::channel();
+    let writer = std::thread::spawn(move || {
+        let end = Instant::now() + Duration::from_secs(10);
+        let mut fifo = loop {
+            if let Ok(file) = fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&head)
+            {
+                break file;
+            }
+            assert!(Instant::now() < end, "no HEAD reader");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        // Unblock even a regressed reader. Later probes and git status see a regular file.
+        let in_time = wait.recv_timeout(Duration::from_secs(5)).is_ok();
+        fs::rename(saved, head).unwrap();
+        writeln!(fifo, "ref: refs/heads/main").unwrap();
+        in_time
+    });
+    let browse = r.ok(json!({"op":"dirs"}));
+    let search = r.ok(json!({"op":"dirs","query":"project"}));
+    let _ = release.send(());
+    assert!(writer.join().unwrap(), "directory picker waited for HEAD");
+    for result in [browse, search] {
+        let rows = result["dirs"].as_array().unwrap();
+        let dir = |name: &str| rows.iter().find(|d| d["name"] == name).unwrap();
+        // Losing the git field would label the known repository as an ordinary folder.
+        assert_eq!(
+            dir("project-a")["git"],
+            json!({"branch":"","worktree":false}),
+            "{result}"
+        );
+        assert_eq!(dir("project-b")["git"]["branch"], "main", "{result}");
+    }
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let result = r.ok(json!({"op":"dirs","query":"project-a"}));
+        if result["dirs"][0]["git"]["branch"] == "main" {
+            break;
+        }
+        assert!(Instant::now() < end, "branch never recovered: {result}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
 fn remote_open_runs_an_agent_with_its_first_message_as_one_argument() {
     let h = Host::start();
     let bin = scratch(&h, "bin");

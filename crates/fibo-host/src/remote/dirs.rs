@@ -6,11 +6,11 @@
 use fibo_core::model::*;
 use fibo_remote::protocol as rp;
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const SKIPPED: &[&str] = &["node_modules", ".git", "target"];
@@ -18,6 +18,8 @@ const FOUND: usize = 50;
 const DEPTH: usize = 6;
 /// How long a `query` walks before it answers with what it found.
 const WALK: Duration = Duration::from_secs(1);
+/// One deadline for all .git and HEAD reads in a listing.
+const HEAD_WAIT: Duration = Duration::from_millis(150);
 /// How long counting changes in all listed repositories may take; slower ones say none.
 const STATUS: Duration = Duration::from_secs(3);
 /// Maximum bytes read from one `git status --porcelain -z` invocation; larger output stays uncounted.
@@ -171,7 +173,7 @@ impl Live {
 }
 
 fn describe(found: Vec<PathBuf>, live: &Live) -> Vec<rp::Dir> {
-    let repos: Vec<Option<Repo>> = found.iter().map(|p| Repo::at(p)).collect();
+    let repos = repositories(&found);
     let changes = changes(&found, &repos);
     (found.iter().zip(repos).zip(changes))
         .map(|((path, repo), changes)| rp::Dir {
@@ -180,7 +182,7 @@ fn describe(found: Vec<PathBuf>, live: &Live) -> Vec<rp::Dir> {
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
             path: path.to_string_lossy().into_owned(),
             git: repo.map(|r| rp::GitInfo {
-                branch: r.branch,
+                branch: r.branch.unwrap_or_default(),
                 changes,
                 worktree: r.worktree,
             }),
@@ -190,13 +192,71 @@ fn describe(found: Vec<PathBuf>, live: &Live) -> Vec<rp::Dir> {
         .collect()
 }
 
+/// Opening .git or HEAD can block indefinitely. Keep the folders usable and
+/// run status only when HEAD was read. A known checkout still says “git”.
+fn repositories(found: &[PathBuf]) -> Vec<Option<Repo>> {
+    // A phone can reconnect and ask again while a previous read is still stuck.
+    // Claim only the path being read, never hold this lock during filesystem IO.
+    static READING: Mutex<BTreeMap<PathBuf, Option<Repo>>> = Mutex::new(BTreeMap::new());
+    let until = Instant::now() + HEAD_WAIT;
+    let queue: VecDeque<_> = found.iter().cloned().enumerate().collect();
+    let pending = Arc::new(Mutex::new(queue));
+    let (tx, rx) = mpsc::channel();
+    for _ in 0..found.len().min(4) {
+        let tx = tx.clone();
+        // A blocked reader must not retain a directory listing after we reply.
+        let pending = Arc::downgrade(&pending);
+        let _ = std::thread::Builder::new().spawn(move || {
+            while Instant::now() < until {
+                let Some((i, path)) = pending
+                    .upgrade()
+                    .and_then(|q| q.lock().unwrap().pop_front())
+                else {
+                    break;
+                };
+                let mut active = READING.lock().unwrap();
+                if let Some(repo) = active.get(&path) {
+                    let _ = tx.send((i, repo.clone()));
+                    continue;
+                }
+                if active.len() >= AT_ONCE {
+                    continue;
+                }
+                active.insert(path.clone(), None);
+                drop(active);
+
+                let repo = Repo::at(&path, |worktree| {
+                    // The phone calls a directory without Git info an ordinary folder.
+                    let known = Some(Repo {
+                        branch: None,
+                        worktree,
+                    });
+                    READING.lock().unwrap().insert(path.clone(), known.clone());
+                    let _ = tx.send((i, known));
+                });
+                READING.lock().unwrap().remove(&path);
+                if repo.is_some() && tx.send((i, repo)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    drop(tx);
+    let mut repos = vec![None; found.len()];
+    while let Ok((i, repo)) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        repos[i] = repo;
+    }
+    repos
+}
+
 /// A repository's top, read from its files without running git.
+#[derive(Clone)]
 struct Repo {
-    branch: String,
+    branch: Option<String>,
     worktree: bool,
 }
 impl Repo {
-    fn at(dir: &Path) -> Option<Self> {
+    fn at(dir: &Path, found: impl FnOnce(bool)) -> Option<Self> {
         let dot = dir.join(".git");
         let meta = std::fs::symlink_metadata(&dot).ok()?;
         let (gitdir, worktree) = if meta.is_dir() {
@@ -213,11 +273,15 @@ impl Repo {
             let linked = target.parent().is_some_and(|p| p.ends_with("worktrees"));
             (target, linked)
         };
-        let head = std::fs::read_to_string(gitdir.join("HEAD")).unwrap_or_default();
+        found(worktree);
+        let head = std::fs::read_to_string(gitdir.join("HEAD")).ok()?;
         let branch = (head.trim().strip_prefix("ref: refs/heads/"))
             .unwrap_or_default()
             .to_owned();
-        Some(Self { branch, worktree })
+        Some(Self {
+            branch: Some(branch),
+            worktree,
+        })
     }
 }
 
@@ -227,7 +291,7 @@ fn changes(found: &[PathBuf], repos: &[Option<Repo>]) -> Vec<Option<u32>> {
     let (tx, rx) = mpsc::channel();
     let until = Instant::now() + STATUS;
     let mut waiting = (found.iter().zip(repos).enumerate())
-        .filter(|(_, (_, repo))| repo.is_some())
+        .filter(|(_, (_, repo))| repo.as_ref().is_some_and(|r| r.branch.is_some()))
         .map(|(i, (dir, _))| (i, dir));
     let mut running: HashMap<usize, Child> = HashMap::new();
     let mut out = vec![None; found.len()];
