@@ -125,3 +125,71 @@ fn an_appended_line_after_a_touch_moves_the_time_to_the_append() {
     assert_eq!(updated(&mut index, &path), NEWEST + 6000);
     assert_eq!(index.counts.writes - writes, 1);
 }
+
+#[test]
+fn touching_a_long_claude_log_does_not_restart_a_prompt_the_cli_settled() {
+    use crate::content::Official;
+    use fibo_core::content::{now, Turn};
+
+    let f = Fixture::new();
+    let root = f.0.join("logs");
+    let path = root.join("idle.jsonl");
+    let key = path.to_str().unwrap();
+    let open = || Index::open(&f.0, vec![(Agent::Claude, root.clone())]).unwrap();
+    let ask = |id: &str| {
+        serde_json::json!({"type":"user","sessionId":"idle","cwd":"/repo","uuid":id,
+            "timestamp":100,"message":{"content":"check again"}})
+    };
+    let blob = serde_json::json!({"type":"api-request-blob","data":"x".repeat(150 * 1024)});
+    let meta = r#"{"type":"api-request"}"#;
+    let log = format!("{}\n{blob}\n{}\n{meta:160}\n", ask("first"), ask("last"));
+    fs::write(&path, &log).unwrap();
+    let mut index = open();
+    index.initialize().unwrap();
+    index.update_many([path.clone()], 1).unwrap();
+    let seen = index.card(key).unwrap().unwrap();
+    assert!(seen.partial_history);
+    assert_eq!(seen.turn, Turn::Running);
+    index
+        .official(Agent::Claude, "idle", key, Some(&Official::Idle))
+        .unwrap();
+    let idle = index.card(key).unwrap().unwrap();
+    assert_eq!(idle.turn, Turn::Interrupted);
+    drop(index);
+
+    // The file watcher reads only the head and tail again, even after a host restart.
+    let mut index = open();
+    let start = now();
+    for event in [2, 3] {
+        set_modified(&path, start + event * 3600);
+        index.update_many([path.clone()], event).unwrap();
+        let after = index.card(key).unwrap().unwrap();
+        assert_eq!(after.turn, idle.turn);
+        assert_eq!(after.signal_at, idle.signal_at);
+        assert_eq!(after.signal, idle.signal);
+    }
+
+    // Same text, location, length and second, but a different prompt.
+    fs::write(&path, log.replace("\"last\"", "\"next\"")).unwrap();
+    set_modified(&path, start + 4 * 3600);
+    index.update_many([path.clone()], 4).unwrap();
+    let new = index.card(key).unwrap().unwrap();
+    assert_eq!(new.turn_key, "next");
+    assert_eq!(new.turn, Turn::Running);
+
+    // A reply in the very same second must also win, even on a same-size rewrite.
+    index
+        .official(Agent::Claude, "idle", key, Some(&Official::Idle))
+        .unwrap();
+    let reply = r#"{"type":"assistant","timestamp":100,"message":{"content":"working"}}"#;
+    let changed = log
+        .replace("\"last\"", "\"next\"")
+        .replace(&format!("{meta:160}"), &format!("{reply:160}"));
+    assert_eq!(changed.len(), log.len());
+    fs::write(&path, changed).unwrap();
+    set_modified(&path, start + 5 * 3600);
+    index.update_many([path.clone()], 5).unwrap();
+    let working = index.card(key).unwrap().unwrap();
+    assert_eq!(working.last_reply, "working");
+    assert_eq!(working.turn, Turn::Running);
+}

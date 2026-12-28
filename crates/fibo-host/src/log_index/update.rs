@@ -390,7 +390,7 @@ impl Index {
         // The saved state is read once: whether it is current decides both the early return
         // and whether reading continues from it. A held entry was saved under these rules.
         let mut damaged = false;
-        let stored = match stored {
+        let mut stored = match stored {
             Some(p) => p,
             None => match crate::content::load(&self.db, &key) {
                 Err(e) if crate::content::damaged(&e) => {
@@ -412,6 +412,7 @@ impl Index {
         // At the same length, a changed modification time cannot be an append: it is a
         // rewrite, unless every byte is what was read (`touch`).
         let (mut replaced, mut touched, mut rewritten) = (false, false, false);
+        let mut idle = None;
         if let Some(c) = &mut cursor {
             let same = c.dev == id.device && c.inode == id.inode;
             let moved = meta.len() == c.offset
@@ -419,6 +420,10 @@ impl Index {
                     || c.modified_nanos.is_some_and(|old| old != modified_nanos));
             touched = same && moved && touch::only_touched(path, c, &mut self.counts)?;
             rewritten = same && moved && !touched;
+            if rewritten && c.digest.is_none() && stored.card.signal == "官方状态" {
+                let owner = c.identity.take();
+                idle = owner.map(|id| (id, std::mem::take(&mut stored.card)));
+            }
             if touched {
                 c.seen = Some(updated);
                 c.modified_nanos = Some(modified_nanos);
@@ -457,10 +462,7 @@ impl Index {
             ));
         }
         let (mut parser, previous) = if fresh || !seeded {
-            (
-                crate::content::Parser::default(),
-                (!fresh).then_some(stored.card),
-            )
+            (Default::default(), (!fresh).then_some(stored.card))
         } else {
             (stored, None)
         };
@@ -660,6 +662,9 @@ impl Index {
         } else {
             at
         };
+        if let Some((_, old)) = idle.filter(|(id, _)| c.identity.as_ref() == Some(id)) {
+            initial_tail::keep_idle(&old, &mut parser);
+        }
         c.seen = Some(updated);
         c.modified_nanos = Some(modified_nanos);
         c.digest = digest.map(|d| d as i64);
