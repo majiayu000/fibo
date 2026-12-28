@@ -151,3 +151,28 @@ pub(super) fn keep_hook_background(
         card.shells = previous.shells.clone();
     }
 }
+
+/// A partial read has no full digest. An hourly touch then replays the prompt,
+/// but the CLI's idle report that settled it is absent from the log. Replay
+/// that report only for the same prompt with no later work in the transcript.
+pub(super) fn keep_idle(old: &fibo_core::content::Content, parser: &mut crate::content::Parser) {
+    use fibo_core::content::Turn;
+    let card = &parser.card;
+    let Some(ask) = card.asks.last() else { return };
+    if old.turn == Turn::Interrupted
+        && card.turn == Turn::Running
+        && old.turn_key == card.turn_key
+        && old.asks.last() == Some(ask)
+        && !parser
+            .records
+            .iter()
+            .any(|r| r.source.offset > ask.source.offset)
+    {
+        let source = Source {
+            path: ask.source.path.clone(),
+            offset: old.signal_at,
+            ..Default::default()
+        };
+        parser.official(&crate::content::Official::Idle, old.signal_at, source);
+    }
+}
