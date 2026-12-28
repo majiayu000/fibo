@@ -137,7 +137,6 @@ fn quota_pace_click_locates_the_parent_without_resuming_history(cx: &mut gpui::T
         let search = Search::new(window, cx);
         Workbench::initial(host, store, workspace, Nav::default(), search, cx)
     });
-    cx.simulate_resize(gpui::size(px(1240.), px(850.)));
     cx.run_until_parked();
     let marker = cx
         .debug_bounds("quota-pace")
