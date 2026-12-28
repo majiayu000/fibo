@@ -20,12 +20,17 @@ pub(in crate::workbench) use turning::Layer;
 /// child view's own state, a clock) shows within this.
 const CATCH_UP: Duration = Duration::from_secs(1);
 
+pub(super) struct Quotas {
+    pub(super) readings: Vec<(Agent, Quota)>,
+    pub(super) pace: Vec<(Agent, fibo_core::quota::pace::Pace)>,
+}
+
 /// The newest account limits per CLI, worked out at most once a second per workspace
 /// revision: every pane header asks, and finding them looks at each session's content.
 /// Plugin quota files are read off the UI thread (`async_cache`) so `render()` never does
 /// synchronous filesystem I/O.
-pub(super) fn quotas(w: &Workspace, now: u64, host: &crate::attach::Host) -> Rc<[(Agent, Quota)]> {
-    type Seen = Option<(usize, u64, u64, u64, Rc<[(Agent, Quota)]>)>;
+pub(super) fn quotas(w: &Workspace, now: u64, host: &crate::attach::Host) -> Rc<Quotas> {
+    type Seen = Option<(usize, u64, u64, u64, Rc<Quotas>)>;
     thread_local!(static SEEN: std::cell::RefCell<Seen> = const { std::cell::RefCell::new(None) });
     let generation = host
         .quota_source()
@@ -40,13 +45,20 @@ pub(super) fn quotas(w: &Workspace, now: u64, host: &crate::attach::Host) -> Rc<
             // Plugins' readings are files on their machine: an attached window shows the
             // other machine's, as its host reads them there; local files come from the
             // background-refreshed cache.
-            let q: Rc<[_]> = if host.attached() {
+            let readings = if host.attached() {
                 let plugins = host.quotas();
-                fibo_core::quota::latest(w, &plugins, now).into()
+                fibo_core::quota::latest(w, &plugins, now)
             } else {
                 let plugins = async_cache::cached_plugin_quotas();
-                fibo_core::quota::latest(w, &plugins, now).into()
+                fibo_core::quota::latest(w, &plugins, now)
             };
+            let pace = readings
+                .iter()
+                .filter_map(|(agent, q)| {
+                    fibo_core::quota::pace::recent(w, *agent, q, now).map(|p| (*agent, p))
+                })
+                .collect();
+            let q = Rc::new(Quotas { readings, pace });
             *seen = Some((at_of(w), w.revision, now, generation, q.clone()));
             q
         }
@@ -740,7 +752,8 @@ mod tests {
         };
         w.content
             .insert("a".into(), std::sync::Arc::new(reading(10)));
-        let used = |w: &Workspace, now| quotas(w, now, &Default::default())[0].1.windows[0].used;
+        let used =
+            |w: &Workspace, now| quotas(w, now, &Default::default()).readings[0].1.windows[0].used;
         assert_eq!(used(&w, 2000), 10);
         w.content
             .insert("a".into(), std::sync::Arc::new(reading(90)));

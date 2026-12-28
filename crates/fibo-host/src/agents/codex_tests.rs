@@ -199,3 +199,33 @@ fn only_the_final_resume_error_can_report_a_shutdown_even_when_wrapped() {
     assert!(!checks(&error.replace("reason", "detail")));
     assert!(!checks(&error.replace("Error: ", "Review this: ")));
 }
+
+#[test]
+fn quota_pace_recovers_the_account_on_append_and_ignores_unmetered_echoes() {
+    let path = std::env::temp_dir().join(format!("fibo-pace-{}.jsonl", uuid::Uuid::new_v4()));
+    let head = format!(
+        r#"{{"type":"session_meta","payload":{{"creator_account_id":"sample","base_instructions":"{}"}}}}"#,
+        "x".repeat(20000)
+    );
+    std::fs::write(&path, head).unwrap();
+    let source = Source {
+        path: path.to_str().unwrap().into(),
+        ..Source::default()
+    };
+    let mut parser = Parser::default();
+    let mut v = json!({"type":"event_msg","payload":{"type":"token_count",
+        "info":{"total_token_usage":{"total_tokens":9},"last_token_usage":{"output_tokens":9}}}});
+    Codex.add(&mut parser, &v, 120, &source);
+    std::fs::remove_file(path).unwrap();
+    v["payload"]["rate_limits"] = json!({"limit_id":"codex","primary":{
+        "window_minutes":10080,"used_percent":53,"resets_at":86400}});
+    Codex.add(&mut parser, &v, 180, &source);
+    let mut expected = ThreadUsage::new(Some("sample"));
+    expected.total = 9;
+    assert_eq!(parser.card.recent_usage.as_deref(), Some(&expected));
+    v["payload"]["info"]["total_token_usage"]["total_tokens"] = json!(18);
+    Codex.add(&mut parser, &v, 240, &source);
+    expected.total = 18;
+    expected.record(parser.card.quota.as_ref().unwrap(), 9);
+    assert_eq!(parser.card.recent_usage.as_deref(), Some(&expected));
+}

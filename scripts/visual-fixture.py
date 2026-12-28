@@ -278,6 +278,19 @@ if sys.argv[1] == 'prepare':
     if os.environ.get('MOORING_FIXTURE_CLAUDE_QUOTA'):
         import visual_quota_fixture
         visual_quota_fixture.prepare(home, BIN, now, os.environ['MOORING_FIXTURE_CLAUDE_QUOTA'])
+    # MOORING_FIXTURE_CODEX_CHILDREN=quota exercises the real log parser and status popover.
+    pace = os.environ.get('MOORING_FIXTURE_CODEX_CHILDREN') == 'quota'
+    if pace:
+        LONG_TITLES[1] = '定位侧栏里长标题挤占按钮空间的原因，保留右侧的用量数字和主对话入口'
+    def measure(records, at, used, tokens):
+        records[0][2]['creator_account_id'] = 'fixture-account'
+        records.append((at, 'event_msg', {'type': 'token_count',
+            'info': {'total_token_usage': {'total_tokens': tokens + 9000},
+                     'last_token_usage': {'input_tokens': 9000, 'cached_input_tokens': 9000, 'output_tokens': tokens}},
+            'rate_limits': {'limit_id': 'codex',
+                            'primary': {'used_percent': 42, 'window_minutes': 300, 'resets_at': now + 7200},
+                            'secondary': {'used_percent': used, 'window_minutes': 10080, 'resets_at': now + 4 * 86400}}}))
+
     image_prompt = os.environ.get('MOORING_FIXTURE_IMAGE_PROMPT')
     worktrees = session_worktrees(root) if os.environ.get('MOORING_FIXTURE_WORKTREES') else {}
     session_dirs = ({i: root / 'projects' / names[i + 1] for i in range(3)}
@@ -317,6 +330,8 @@ if sys.argv[1] == 'prepare':
             records.append((stamp - 250, 'event_msg', {'type':'agent_message', 'message':original}))
             for i in range(200):
                 records.append((stamp - 249, 'event_msg', {'type':'user_message', 'message': f'后续消息 #636 第 {i + 1} 条'}))
+        if pace and n < 3:
+            measure(records, stamp - 90, 31 if n != 2 else 25, [200, 130, 70][n])
         group = n % 8
         if group == 0: records.append((stamp, 'event_msg', {'type': 'request_user_input', 'message': '标签名在退出后要不要保留？我倾向保留，等你确认。', 'questions': [{'question': '标签名在退出后要不要保留？', 'options': [{'label': '保留，下次打开还叫这个名字'}, {'label': '不保留，按目录重新起名'}]}]}))
         elif group == 1: records.append((stamp, 'event_msg', {'type': 'task_complete', 'last_agent_message': '已找到 tab_name 的来源。'}))
@@ -334,6 +349,7 @@ if sys.argv[1] == 'prepare':
             spawn = {'parent_thread_id': 'visual-0', 'depth': 1, 'agent_path': '/root/' + name}
             records = [(now - 180 + n * 10, 'session_meta', {'id': cid, 'cwd': str(root / 'projects/工作空间'), 'source': {'subagent': {'thread_spawn': spawn}}, 'agent_nickname': name}),
                        (now - 180 + n * 10, 'event_msg', {'type': 'task_started', 'turn_id': cid})]
+            if pace: measure(records, now - 140 + n, 31, 200)
             if end: records.append((now - 50 + n * 10, 'event_msg', {'type': end}))
             (logs / (cid + '.jsonl')).write_text(''.join(json.dumps({'timestamp': at, 'type': kind, 'payload': payload}) + '\n' for at, kind, payload in records))
     child_sources = None
