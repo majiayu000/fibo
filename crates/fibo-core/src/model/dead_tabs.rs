@@ -46,7 +46,9 @@ impl Workspace {
         if tab.space == MANAGER_SPACE {
             return false;
         }
-        let named = !tab.is_side() && tab.custom_title().is_some();
+        let named = tab
+            .custom_title()
+            .is_some_and(|title| !tab.is_side() || !super::workspace_edit::side_tab_default(title));
         let has_open_todo = tab.default_task.as_ref().is_some_and(|id| {
             self.tasks.iter().any(|t| &t.id == id)
                 && !matches!(
@@ -196,6 +198,21 @@ mod tests {
             .state = ProcessState::Running;
         assert_eq!(w.close_dead_tabs(NOW), 2);
         assert_eq!(tabs(&w), ["named", "todo", "alive"]);
+    }
+
+    #[test]
+    fn a_side_tab_keeps_its_splits_if_you_renamed_it() {
+        let mut w = lost(&[("side~x", &[None]), ("side~x~2", &[None, None])]);
+        w.tabs[0].title = "Terminal side".into();
+        w.tabs[1].title = "Terminal side 2".into();
+        w.edit(Edit::RenameTab {
+            id: "side~x~2".into(),
+            title: "部署".into(),
+        })
+        .unwrap();
+        assert_eq!(w.close_dead_tabs(NOW), 1);
+        assert_eq!(tabs(&w), ["side~x~2"]);
+        assert_eq!(w.tab_terminals("side~x~2"), ["side~x~2-0", "side~x~2-1"]);
     }
 
     #[test]

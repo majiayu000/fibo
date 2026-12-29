@@ -234,8 +234,8 @@ pub struct Tab {
 /// Side tabs `fibo split`/`run` opens are `side~<terminal>`, then `~2`, `~3`.
 pub const SIDE_TAB: &str = "side~";
 impl Tab {
-    /// A side tab's title is the default it was opened with (「Codex 的旁屏」), never a
-    /// name someone gave: it stays on the tab and is not handed to a conversation.
+    /// Side tabs start with a generated title (「Codex 的旁屏」) that can be renamed.
+    /// Their titles stay on the tab and are not handed to a conversation.
     pub fn is_side(&self) -> bool {
         self.id.starts_with(SIDE_TAB)
     }
