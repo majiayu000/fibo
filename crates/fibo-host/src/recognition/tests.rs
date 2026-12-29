@@ -59,6 +59,21 @@ fn agent_hint_counts_the_outermost_wrapper_unless_the_cli_shows_below() {
 }
 
 #[test]
+fn a_visible_agents_command_inherits_its_hint_without_becoming_an_agent() {
+    let codex = Some(Agent::Codex);
+    // A wrapper starts Codex, whose command inherits FIBO_AGENT both before and after exec.
+    // Another wrapper with its own hint must still count.
+    let visible = [
+        (1, 0, None, codex),
+        (2, 1, codex, None),
+        (3, 2, None, codex),
+        (4, 3, None, codex),
+        (5, 2, None, Some(Agent::Claude)),
+    ];
+    assert_eq!(hinted_roots(&visible), HashMap::from([(5, Agent::Claude)]));
+}
+
+#[test]
 fn screen_wait_reads_only_strict_approval_and_choice_shapes() {
     let claude_approval = "⏺ Bash(git push origin feat/feedback)\n\n╭────────────────────────────╮\n│ Bash command               │\n│                            │\n│   git push origin feat/x   │\n│                            │\n│ Do you want to proceed?    │\n│ ❯ 1. Yes                   │\n│   2. Yes, and don't ask again for git push commands │\n│   3. No, and tell Claude what to do differently (esc) │\n╰────────────────────────────╯\n";
     assert_eq!(

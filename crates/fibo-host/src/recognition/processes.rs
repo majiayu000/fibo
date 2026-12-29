@@ -40,7 +40,7 @@ pub(super) fn hinted_roots(
 ) -> HashMap<u32, Agent> {
     let parent: HashMap<u32, u32> = raw.iter().map(|r| (r.0, r.1)).collect();
     let hinted: HashMap<u32, Agent> = raw.iter().filter_map(|r| Some((r.0, r.3?))).collect();
-    let named: Vec<u32> = raw.iter().filter(|r| r.2.is_some()).map(|r| r.0).collect();
+    let named: HashMap<u32, Agent> = raw.iter().filter_map(|r| Some((r.0, r.2?))).collect();
     let below = |root: u32, pid: u32| {
         let mut seen = HashSet::new();
         let mut at = pid;
@@ -55,8 +55,13 @@ pub(super) fn hinted_roots(
     };
     hinted
         .iter()
-        .filter(|(pid, _)| !parent.get(*pid).is_some_and(|p| hinted.contains_key(p)))
-        .filter(|(pid, _)| !named.iter().any(|n| below(**pid, *n)))
+        // A visible CLI has no hint in `raw`, but its commands still inherit the wrapper's hint.
+        .filter(|(pid, agent)| {
+            !parent
+                .get(*pid)
+                .is_some_and(|p| hinted.contains_key(p) || named.get(p) == Some(*agent))
+        })
+        .filter(|(pid, _)| !named.keys().any(|n| below(**pid, *n)))
         .map(|(pid, agent)| (*pid, *agent))
         .collect()
 }
