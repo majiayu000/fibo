@@ -4,7 +4,7 @@
 //! go with them (`Adapter::background_registry`); this looks at its file names and the jobs'
 //! pids every few seconds. It asks the CLI on changes or after a failed observation.
 use super::{lock, HostWorker, Shared, WorkerHealth};
-use fibo_core::model::{Agent, BackgroundJob};
+use fibo_core::model::{Agent, BackgroundJob, Binding};
 use std::{
     collections::BTreeSet, ffi::OsString, io, path::PathBuf, sync::Arc, thread, time::Duration,
 };
@@ -127,6 +127,28 @@ fn publish(shared: &Shared, jobs: Vec<BackgroundJob>) -> io::Result<()> {
     if host.workspace.background_jobs == jobs {
         return Ok(());
     }
+    // A handoff keeps the old host's current bindings. A daemon hook alone can have
+    // named the shell that started it. Keep genuine attachments and continued panes.
+    let mut corrected = None;
+    for (i, s) in host.workspace.agent_sessions.iter().enumerate() {
+        if s.current
+            && s.binding == Some(Binding::Hook)
+            && jobs
+                .iter()
+                .any(|j| j.runtime == s.runtime && j.cli_session_id == s.cli_session_id)
+            && !host.agent_pids.values().any(|p| p.session == s.id)
+        {
+            let next = corrected.get_or_insert_with(|| host.workspace.clone());
+            let old = &mut next.agent_sessions[i];
+            old.current = false;
+            old.terminal = None;
+            old.binding = None;
+        }
+    }
+    if let Some(mut next) = corrected {
+        next.background_jobs = jobs;
+        return host.commit(next);
+    }
     host.workspace.background_jobs = jobs;
     host.bump_overlay_revision()
 }
@@ -134,6 +156,47 @@ fn publish(shared: &Shared, jobs: Vec<BackgroundJob>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_background_job_disowns_the_shell_an_older_hook_named() {
+        let (mut host, root) = super::super::tests::fixture();
+        let mut w = fibo_core::sample::every_state();
+        let mut jobs = vec![];
+        for (id, binding) in [
+            ("review", Binding::Hook),
+            ("fresh", Binding::Hook),
+            ("running", Binding::Process),
+            ("waiting", Binding::Continued),
+        ] {
+            let s = w.agent_sessions.iter_mut().find(|s| s.id == id).unwrap();
+            s.binding = Some(binding);
+            jobs.push(BackgroundJob {
+                runtime: s.runtime,
+                cli_session_id: s.cli_session_id.clone(),
+                id: id.into(),
+            });
+        }
+        let kept = w.terminals.iter().map(|t| t.id.clone()).collect();
+        host.commit(w).unwrap();
+        (host.store, host.workspace) = crate::store::Store::open_keeping(&root, &kept).unwrap();
+        assert!(host.workspace.current_agent("pty-review").is_some());
+        host.bind_process(std::process::id(), "pty-fresh", "fresh");
+        let shared = Arc::new(std::sync::Mutex::new(host));
+        publish(&shared, jobs).unwrap();
+        let w = lock(&shared).unwrap().snapshot();
+        drop(shared);
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(w.current_agent("pty-review").is_none());
+        assert_eq!(
+            crate::recognition::outside_terminal(&w, Agent::Claude, "cli-review"),
+            None
+        );
+        let job = w.agent_sessions.iter().find(|s| s.id == "review").unwrap();
+        assert!(w.resume_command(job).contains(" attach "));
+        for id in ["pty-running", "pty-waiting", "pty-fresh"] {
+            assert!(w.current_agent(id).is_some(), "{id}");
+        }
+    }
 
     #[test]
     fn a_live_conversation_appears_and_leaves_even_if_saving_would_fail() {
