@@ -138,7 +138,8 @@ def verify_delta(delta, since, session, message):
         raise RuntimeError(f'wrong refresh: expected {expected}, got {received}')
 
 
-def measure(root, host, count):
+def measure(root, host, count, *, method='Brief'):
+    """The gate budgets Brief. The small fixture also exercises a current client's BriefAll."""
     if count <= 0:
         raise ValueError('a refresh probe needs a positive count')
     log_file = root / 'home/.codex/sessions/perf-1.jsonl'
@@ -151,7 +152,7 @@ def measure(root, host, count):
                              "WHERE cli_session_id NOT LIKE 'perf-old-%' ORDER BY rowid").fetchall()
     with connect(root) as stream, connect(root) as status:
         def brief(since):
-            pf.send(stream, {'Brief': [since, 'Workspace']})
+            pf.send(stream, {method: [since, 'Workspace']})
             return pf.receive(stream)['WorkspaceDelta']
 
         pf.send(status, 'WatchRecognition')
