@@ -39,12 +39,13 @@ pub fn spaces(w: &Workspace) -> (Vec<rp::Space>, Vec<rp::Space>) {
 
 /// Every running terminal outside a space put aside, as a card.
 pub fn cards(w: &Workspace, seen: &RecognitionStatus, now: u64) -> Vec<rp::Card> {
+    let mut tab_title = w.terminal_tab_title_lookup();
     w.terminals
         .iter()
         .filter(|t| t.state == ProcessState::Running)
         // A space put aside stays off phones and other machines, older ones included.
         .filter(|t| !w.terminal_quiet(&t.id))
-        .map(|t| card(w, seen, t, now))
+        .map(|t| card_with_tab(w, seen, t, now, tab_title(&t.id)))
         .collect()
 }
 
@@ -68,7 +69,13 @@ pub fn agent(
 }
 
 /// What each Agent is doing and what it asks.
-fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::Card {
+fn card_with_tab(
+    w: &Workspace,
+    seen: &RecognitionStatus,
+    t: &Terminal,
+    now: u64,
+    tab: String,
+) -> rp::Card {
     let session = w.current_agent(&t.id);
     let cwd = w.terminal_cwd(t);
     let content = session.and_then(|s| w.content.get(&s.id));
@@ -122,7 +129,7 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
         controls: None,
         id: t.id.clone(),
         space: space.clone(),
-        tab: w.terminal_tab_title(&t.id),
+        tab,
         cwd: cwd.clone(),
         phase,
         agent: agent.map(|a| a.key().to_lowercase()),
@@ -302,6 +309,62 @@ pub(crate) fn outcome_key(o: &Outcome) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The one-at-a-time lookup used outside a batch.
+    fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::Card {
+        card_with_tab(w, seen, t, now, w.terminal_tab_title(&t.id))
+    }
+
+    #[test]
+    fn card_tabs_match_individual_lookups_and_refresh_after_a_rename() {
+        let mut w = crate::sample::every_state();
+        let seen = RecognitionStatus::default();
+        let now = crate::content::now();
+        let split = |w: &Workspace| {
+            let list = cards(w, &seen, now);
+            let single: Vec<_> = w
+                .terminals
+                .iter()
+                .filter(|t| t.state == ProcessState::Running)
+                .map(|t| card(w, &seen, t, now))
+                .collect();
+            assert_eq!(list, single);
+            list.into_iter()
+                .filter(|c| matches!(c.id.as_str(), "pty-split" | "pty-split-two"))
+                .map(|c| c.tab)
+                .collect::<Vec<_>>()
+        };
+        let title = w.terminal_tab_title("pty-split");
+        assert!(!title.is_empty());
+        assert_eq!(split(&w), [title.clone(), title]);
+        w.edit(Edit::RenameTab {
+            id: "tab-split".into(),
+            title: "release".into(),
+        })
+        .unwrap();
+        assert_eq!(split(&w), ["release", "release"]);
+    }
+
+    #[test]
+    fn a_lone_card_counts_exited_tabs_and_can_have_no_tab() {
+        let mut w = crate::sample::every_state();
+        w.agent_sessions.clear();
+        for t in &mut w.terminals {
+            t.state = ProcessState::Exited;
+        }
+        w.terminals[1].state = ProcessState::Running;
+        let titles = |w: &Workspace| {
+            cards(w, &RecognitionStatus::default(), 0)
+                .into_iter()
+                .map(|c| c.tab)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(titles(&w), ["zsh 2"]);
+        w.tabs.clear();
+        assert_eq!(titles(&w), [""]);
+        w.quiet_spaces.insert("space".into());
+        assert!(titles(&w).is_empty());
+    }
 
     #[test]
     fn live_cards_use_the_board_clock_and_leave_automation_off_the_board() {

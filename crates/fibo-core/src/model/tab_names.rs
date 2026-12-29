@@ -64,6 +64,21 @@ impl Workspace {
             .map(|tab| self.tab_title_in(&current, tab, titles, focused))
             .collect()
     }
+    /// Like `terminal_tab_title` for one list of cards. Only the tabs in the list
+    /// need names, and every pane of a split shares one.
+    pub(crate) fn terminal_tab_title_lookup(&self) -> impl FnMut(&str) -> String + '_ {
+        let current = std::cell::LazyCell::new(|| Current::of(self));
+        let mut names = FxHashMap::default();
+        move |terminal| {
+            let Some(tab) = self.terminal_tab(terminal) else {
+                return String::new();
+            };
+            names
+                .entry(tab.id.as_str())
+                .or_insert_with(|| self.tab_title_in(&current, tab, &Default::default(), None))
+                .clone()
+        }
+    }
     fn tab_title_in(
         &self,
         current: &Current,
