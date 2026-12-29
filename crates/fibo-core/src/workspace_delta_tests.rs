@@ -89,17 +89,53 @@ fn a_session_gone_new_or_moved_is_followed() {
 #[test]
 fn nothing_changed_sends_no_session() {
     let first = every_state();
-    let (_, index) = diff(first.clone(), None, true).unwrap();
-    let (delta, again) = diff(first, Some(&index), true).unwrap();
+    let (held, index) = whole(&first);
+    let (delta, applied, again) = roundtrip(&held, &index, &first, true);
+    assert!(same(&applied.workspace, &first));
     assert!(delta.sessions.is_empty() && delta.content.is_empty() && delta.gone.is_empty());
     assert!(delta.rest.is_empty());
     assert_eq!(again.stamp, index.stamp);
 }
 
 #[test]
+fn unchanged_order_shares_all_but_the_edited_rows() {
+    let first = every_state();
+    let (held, index) = whole(&first);
+    let mut next = first.clone();
+    next.agent_sessions[1].updated += 1;
+    next.agent_sessions[3].updated += 1;
+    for fields in [false, true] {
+        let (delta, applied, _) = roundtrip(&held, &index, &next, fields);
+        assert!(delta.order.is_none() && delta.content.is_empty());
+        assert!(same(&applied.workspace, &next));
+        for (i, row) in applied.workspace.agent_sessions.iter().enumerate() {
+            assert_eq!(
+                SharedRow::same(row, &held.workspace.agent_sessions[i]),
+                i != 1 && i != 3
+            );
+        }
+    }
+}
+
+#[test]
+fn an_order_alone_can_move_rows_but_cannot_invent_one() {
+    let mut next = every_state();
+    let (held, index) = whole(&next);
+    next.agent_sessions.swap(0, 1);
+    let (mut delta, applied, _) = roundtrip(&held, &index, &next, true);
+    assert!(delta.sessions.is_empty());
+    assert!(same(&applied.workspace, &next));
+    delta.order.as_mut().unwrap().push("missing".into());
+    assert_eq!(
+        apply(delta, Some(&held)).unwrap_err(),
+        "workspace delta names a session it lacks: missing"
+    );
+}
+
+#[test]
 fn a_delta_needs_its_base_and_one_id_twice_goes_whole() {
     let mut first = every_state();
-    let (_, index) = diff(first.clone(), None, true).unwrap();
+    let (held, index) = whole(&first);
     first.revision += 1;
     let (delta, _) = diff(first.clone(), Some(&index), true).unwrap();
     assert!(apply(delta, None).is_err());
@@ -107,7 +143,8 @@ fn a_delta_needs_its_base_and_one_id_twice_goes_whole() {
     first.agent_sessions.push(twice);
     let (delta, _) = diff(first.clone(), Some(&index), true).unwrap();
     assert_eq!(delta.base, None);
-    assert!(same(&apply(delta, None).unwrap().workspace, &first));
+    assert!(same(&apply(delta.clone(), None).unwrap().workspace, &first));
+    assert!(same(&apply(delta, Some(&held)).unwrap().workspace, &first));
 }
 
 /// A window before `BriefAll` reads the rest of a `Brief` reply as a workspace.
@@ -205,7 +242,9 @@ fn content_no_one_changed_is_shared_not_copied() {
     std::sync::Arc::make_mut(next.content.get_mut(&changed).unwrap()).title = "改了".into();
     let (delta, _) = diff_with(next.clone(), Some(&index), true, &mut hashes).unwrap();
     assert_eq!(delta.content.keys().collect::<Vec<_>>(), [&changed]);
+    assert!(delta.sessions.is_empty() && delta.order.is_none());
     let after = apply(delta, Some(&held)).unwrap();
+    assert!(same(&after.workspace, &next));
     for (id, c) in &after.workspace.content {
         let before = &held.workspace.content[id];
         assert_eq!(
