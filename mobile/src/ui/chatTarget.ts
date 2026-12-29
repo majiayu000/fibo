@@ -45,7 +45,9 @@ export function chatTarget(m: Machine | undefined, route: Route, before: Held | 
   }
   const cards = m?.cards ?? [];
   const online = m?.status === 'online';
-  const at = route.terminal ? cards.find((c) => c.id === route.terminal) : undefined;
+  // When both are given, the terminal is a hint. After a move, /clear belongs to the new one.
+  const terminal = route.session && route.terminal && before ? before.terminal : route.terminal;
+  const at = terminal ? cards.find((c) => c.id === terminal) : undefined;
   let held = before;
   if (!held) {
     const kept = saved && online && (!at || (!at.session && !at.agent && !at.launch && m?.others?.some((o) => o.session === saved))) ? saved : null;
@@ -66,6 +68,9 @@ export function chatTarget(m: Machine | undefined, route: Route, before: Held | 
   const { session } = held;
   // Wherever it runs now: a conversation picked back up is in another terminal.
   const running = (at?.session === session ? at : undefined) ?? cards.find((c) => c.session === session);
+  // A cached card can name the chosen chat, but cannot establish a /clear before the first live list.
+  const cachedOnly = !online && !!route.terminal && !held.card;
+  if (running && cachedOnly && route.session) return live(running, session, held);
   if (running) return on(running, session);
   if (comingBack(at, session)) return live(at, session, held);
   // `/clear` or a new Agent with nothing in between: the page follows the terminal, as the
@@ -77,7 +82,7 @@ export function chatTarget(m: Machine | undefined, route: Route, before: Held | 
   const rest = { terminal: held.terminal, session, other, taken: at?.session ? at : undefined, pane: at && !at.session ? at : undefined };
   const aside = home && !at && !other ? m?.quietSpaces?.find((s) => s.id === home) : undefined;
   if (aside) return { ...rest, state: 'aside', aside, held };
-  // Before the computer has answered there is nothing to say of it: read what is kept.
-  if (!online && !other && !held.card && !held.ended && route.terminal) return live(at, session, held);
+  // Read what is kept, but never use another conversation's cached card for the chosen one.
+  if (cachedOnly && !other && !held.ended && !(route.session && rest.taken)) return live(at, session, held);
   return { ...rest, held: gone, state: 'ended' };
 }

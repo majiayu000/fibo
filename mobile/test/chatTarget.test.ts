@@ -1,6 +1,8 @@
 // Every state an open conversation can go through under the page, and what the page does.
 import { expect, test } from 'bun:test';
-import type { Card, Machine, Other } from '../src/remote/types';
+import type { Card, Machine, Match, Other } from '../src/remote/types';
+import { chatOf } from '../src/ui/found';
+import { chatParams } from '../src/ui/others';
 import { type Held, type Route, type Target, chatTarget } from '../src/ui/chatTarget';
 import { closedWords } from '../src/ui/chatWords';
 import { chatDraft, keepChatDraft, moveChatDraft } from '../src/store/chatDraft';
@@ -24,6 +26,49 @@ function visit(route: Route, saved: string | null = null) {
   };
 }
 const T = { terminal: 't' };
+
+for (const entry of ['message', 'title']) {
+  test(`the terminal is reused between tapping a ${entry} and opening its conversation`, () => {
+    const picked = card('t', 'A');
+    const m = machine([picked]);
+    const route = entry === 'message' ? chatOf(m, { session: 'A', terminal: 't' } as Match) : chatParams(m.id, picked);
+    const replacement = card('t', 'B');
+    const gone = machine([replacement], { others: [ended('A')] });
+    const history = visit(route, 'B')(gone);
+    expect(history).toMatchObject({ state: 'ended', session: 'A', other: { session: 'A' }, taken: replacement });
+    expect(history.card).toBeUndefined();
+    expect(history.pane).toBeUndefined();
+    expect(visit(route)(machine([]))).toMatchObject({ state: 'ended', session: 'A' });
+
+    const see = visit(route);
+    const moved = card('u', 'A');
+    expect(see(machine([replacement, moved]))).toMatchObject({ state: 'live', terminal: 'u', session: 'A', card: moved });
+    expect(see(gone)).toMatchObject({ state: 'ended', terminal: 'u', session: 'A' });
+  });
+}
+
+test('after a move, /clear and unsent words both concern the new terminal', () => {
+  const old = card('t', 'B');
+  const next = card('u', 'C');
+  const see = visit({ ...T, session: 'A' });
+  const writing = visit({ ...T, session: 'A' });
+  for (const open of [see, writing]) open(machine([old, card('u', 'A')]));
+  expect(see(machine([old, next]))).toMatchObject({ state: 'live', terminal: 'u', session: 'C' });
+  expect(writing(machine([old, next]), true)).toMatchObject({ state: 'ended', terminal: 'u', session: 'A', taken: next });
+});
+
+test('an offline card cannot replace the chosen conversation before the first live list', () => {
+  const replacement = card('t', 'B');
+  for (const cached of [card('t', 'A'), replacement]) {
+    const see = visit({ ...T, session: 'A' }, 'B');
+    const offline = see(machine([cached], { status: 'offline' }));
+    expect(offline.session).toBe('A');
+    const expected = cached.session === 'A' ? cached : undefined;
+    expect(offline.card).toBe(expected);
+    expect(offline.pane).toBe(expected);
+    expect(see(machine([replacement]))).toMatchObject({ state: 'ended', session: 'A', taken: replacement });
+  }
+});
 
 test('its Agent leaves the terminal: the page keeps the conversation and says so', () => {
   const see = visit(T);
@@ -90,6 +135,9 @@ test('its space is put aside: said as that, and taken back it goes on', () => {
 
 test('opened by session alone: its terminal while one runs it, else read-only', () => {
   expect(visit({ session: 'A' })(machine([card('t', 'A')]))).toMatchObject({ state: 'live', terminal: 't', session: 'A' });
+  const fromHistory = visit({ session: 'A' });
+  fromHistory(machine([card('t', 'A')], { status: 'offline' }));
+  expect(fromHistory(machine([card('t', 'B')]))).toMatchObject({ state: 'ended', session: 'A', terminal: 't' });
   const bg = ended('A', { kind: 'background', status_label: '等你回答', detail: '用哪个？' });
   const m = machine([], { others: [bg] });
   const at = visit({ session: 'A' })(m);
