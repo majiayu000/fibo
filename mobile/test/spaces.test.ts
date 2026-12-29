@@ -19,6 +19,20 @@ describe('which space holds a folder', () => {
     expect(spaceOf([app], '/tmp')).toBeUndefined();
   });
 
+  test('a POSIX root space holds absolute folders without displacing a closer space', () => {
+    const root = { id: 'root', name: 'Root', cwd: '/' };
+    const list = [app, root];
+    expect(holds('/', '/')).toBe(true);
+    expect(holds('/', '/srv/demo')).toBe(true);
+    expect(holds('/', 'srv/demo')).toBe(false);
+    expect(holds('/', '')).toBe(false);
+    expect(holds('', '/')).toBe(false);
+    expect(landing(list, undefined, '/srv/demo')).toEqual({ space: root, why: 'folder' });
+    expect(pickDir(list, app.id, '/srv/demo')).toBe(root.id);
+    expect(pickSpace(root, '/srv/demo')).toEqual({ space: root.id, cwd: '/srv/demo', reset: false });
+    expect(pickDir(list, root.id, app.cwd + '/src')).toBe(app.id);
+  });
+
   test('a Windows subfolder picks the closest space and stays selected when picking it again', () => {
     const root = { id: 'root', name: 'Code', cwd: 'C:\\Code' };
     const repo = { id: 'repo', name: 'Fibo', cwd: 'C:\\Code\\Fibo' };

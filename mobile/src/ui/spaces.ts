@@ -15,7 +15,7 @@ export function holds(folder: string, path: string): boolean {
     path = path.replaceAll('\\', '/');
   }
   const f = folder.replace(/\/+$/, '');
-  if (!f) return false;
+  if (!f) return folder === '/' && path.startsWith('/');
   return path === f || path.startsWith(`${f}/`);
 }
 
