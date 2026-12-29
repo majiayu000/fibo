@@ -42,9 +42,16 @@ fn run_cli(home: &Path, envs: &[(&str, &str)], args: &[&str]) -> (bool, String, 
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fibo"));
     cmd.args(args)
         .env("HOME", home)
-        .env_remove("XDG_CONFIG_HOME")
-        .env_remove("MOORING_LANG")
-        .env_remove("FIBO_LANG");
+        .env_remove("XDG_CONFIG_HOME");
+    // Besides the language: run inside a Fibo terminal, the rest leads `--skill session` to
+    // the person's real todos.
+    for (name, _) in std::env::vars_os() {
+        if (name.to_string_lossy()).starts_with("FIBO_")
+            || name.to_string_lossy().starts_with("MOORING_")
+        {
+            cmd.env_remove(&name);
+        }
+    }
     for (k, v) in envs {
         cmd.env(k, v);
     }
