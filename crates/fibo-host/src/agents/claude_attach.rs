@@ -186,17 +186,32 @@ mod env_tests {
     /// commands must not take that terminal for theirs.
     #[test]
     fn a_background_session_does_not_name_the_terminal_its_daemon_came_from() {
-        let env = |bg: bool| {
+        let env = |set: &'static [(&str, &str)]| {
             move |name: &str| match name {
                 "MOORING_TERMINAL" => Some("52082-1796120813276338000-8".to_owned()),
-                "CLAUDE_CODE_SESSION_KIND" if bg => Some("bg".to_owned()),
-                _ => None,
+                _ => (set.iter().find(|(n, _)| *n == name)).map(|(_, v)| (*v).to_owned()),
             }
         };
-        assert_eq!(crate::agents::terminal_in(env(true)), None);
-        assert_eq!(
-            crate::agents::terminal_in(env(false)).as_deref(),
-            Some("52082-1796120813276338000-8")
-        );
+        for background in [
+            &[("CLAUDE_CODE_SESSION_KIND", "bg")][..],
+            // 2.1.358, 12-29: what a `--bg` session's hook really got.
+            &[
+                ("CLAUDE_JOB_DIR", "/Users/u/.claude/jobs/fdec6a78"),
+                ("CLAUDE_CODE_SESSION_ATTENDED", "0"),
+            ],
+        ] {
+            assert_eq!(crate::agents::terminal_in(env(background)), None);
+        }
+        // A session in the terminal, and its `claude -p`.
+        for own in [
+            &[][..],
+            &[("CLAUDE_CODE_SESSION_ATTENDED", "1")],
+            &[("CLAUDE_CODE_SESSION_ATTENDED", "0")],
+        ] {
+            assert_eq!(
+                crate::agents::terminal_in(env(own)).as_deref(),
+                Some("52082-1796120813276338000-8")
+            );
+        }
     }
 }

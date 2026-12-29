@@ -114,8 +114,10 @@ impl Adapter for Claude {
     fn conversation_env(&self) -> Option<&'static str> {
         Some("CLAUDE_CODE_SESSION_ID")
     }
-    fn background_env(&self) -> Option<(&'static str, &'static str)> {
-        Some(("CLAUDE_CODE_SESSION_KIND", "bg"))
+    /// 2.1.358 keeps the kind to itself: its hooks and shells only get the job's directory.
+    fn runs_in_background(&self, var: &dyn Fn(&str) -> Option<String>) -> bool {
+        var("CLAUDE_CODE_SESSION_KIND").is_some_and(|kind| kind == "bg")
+            || var("CLAUDE_JOB_DIR").is_some_and(|dir| !dir.is_empty())
     }
     fn launch_flags(&self, args: &[String]) -> Vec<String> {
         super::carried(

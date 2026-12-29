@@ -354,11 +354,11 @@ pub trait Adapter: Sync {
     fn conversation_env(&self) -> Option<&'static str> {
         None
     }
-    /// A variable and value this CLI's background daemon sets on every session it runs. A
-    /// daemon keeps the environment of whichever terminal started it, so the terminal those
-    /// sessions' variables name is not theirs.
-    fn background_env(&self) -> Option<(&'static str, &'static str)> {
-        None
+    /// Whether `var`, the environment of a hook or a `fibo` command, is one this CLI's
+    /// background daemon gives the sessions it runs. A daemon keeps the environment of
+    /// whichever terminal started it, so the terminal those variables name is not theirs.
+    fn runs_in_background(&self, _var: &dyn Fn(&str) -> Option<String>) -> bool {
+        false
     }
     /// Where this CLI finds skills, for one with no hook to be told things through.
     fn skills_dir(&self, _home: &Path) -> Option<PathBuf> {
@@ -503,8 +503,7 @@ fn hook_token_in(var: impl Fn(&str) -> Option<String>) -> Option<String> {
 fn in_background_daemon(var: &impl Fn(&str) -> Option<String>) -> bool {
     Agent::all()
         .into_iter()
-        .filter_map(|a| adapter(a).background_env())
-        .any(|(name, value)| var(name).is_some_and(|v| v == value))
+        .any(|a| adapter(a).runs_in_background(var))
 }
 /// The conversations the calling process says it runs in, in its CLI's own ids, for the
 /// CLIs that say so.
