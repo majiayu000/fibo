@@ -5,7 +5,8 @@ import { chatOf } from '../src/ui/found';
 import { chatParams } from '../src/ui/others';
 import { type Held, type Route, type Target, chatTarget } from '../src/ui/chatTarget';
 import { closedWords } from '../src/ui/chatWords';
-import { chatDraft, keepChatDraft, moveChatDraft } from '../src/store/chatDraft';
+import { messageTargets } from '../src/ui/sent';
+import { type ChatDraft, adoptChatDraft, chatDraft, gatherChatDraft, hasWords, keepChatDraft, moveChatDraft } from '../src/store/chatDraft';
 
 const card = (id: string, session: string | null, over: Partial<Card> = {}) =>
   ({ id, session, agent: session && 'claude', space: 's', tab: '', cwd: '/x', phase: session ? 'idle' : 'shell', ...over }) as Card;
@@ -56,6 +57,29 @@ test('after a move, /clear and unsent words both concern the new terminal', () =
   expect(see(machine([old, next]))).toMatchObject({ state: 'live', terminal: 'u', session: 'C' });
   expect(writing(machine([old, next]), true)).toMatchObject({ state: 'ended', terminal: 'u', session: 'A', taken: next });
 });
+
+for (const when of ['before', 'during']) {
+  test(`words written ${when} loading the moved chat cannot be adopted by its successor`, () => {
+    const see = visit({ ...T, session: 'A' });
+    const from = { machine: 'loading-' + when, device: 'd', terminal: 't', session: 'A' };
+    const write = (d: ChatDraft) => ({ ...d, text: 'for A' });
+    see(machine([card('t', 'A')]));
+    if (when === 'before') keepChatDraft(from, write);
+    const moved = see(machine([card('u', 'A')]), hasWords(chatDraft(from)));
+    const { draftSession, sendSession } = messageTargets(null, true, moved);
+    expect(sendSession).toBeNull();
+    const to = { ...from, terminal: moved.terminal, session: draftSession };
+    if (moved.card?.session === draftSession) gatherChatDraft(to);
+    if (when === 'during') keepChatDraft(to, write);
+    const held = { ...from, terminal: moved.held!.terminal, session: moved.held!.session };
+    const next = see(machine([card('u', 'C')]), hasWords(chatDraft(held)));
+    expect(next).toMatchObject({ state: 'ended', session: 'A', taken: { session: 'C' } });
+    const successor = { ...to, session: 'C' };
+    adoptChatDraft(successor);
+    expect(chatDraft(successor).text).toBe('');
+    expect(chatDraft(held).text).toBe('for A');
+  });
+}
 
 test('an offline card cannot replace the chosen conversation before the first live list', () => {
   const replacement = card('t', 'B');
