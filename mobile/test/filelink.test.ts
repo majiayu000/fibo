@@ -36,6 +36,15 @@ test('a file link in a chat opens the preview, a web link the system, other file
   expect(tapOf('docs/plan.md')).toEqual({ kind: 'copy', path: 'docs/plan.md' });
 });
 
+test('a Windows drive file URI opens and copies the computer path', () => {
+  const uri = 'file:///D:/work/My%20Project/README.md';
+  expect(tapOf(uri + '#L3', KEPT)).toEqual({ kind: 'preview', path: 'D:/work/My Project/README.md' });
+  expect(tapOf(uri)).toEqual({ kind: 'copy', path: 'D:/work/My Project/README.md' });
+  expect(tapOf('file:///c:/src/main.rs:12', MEDIA)).toEqual({ kind: 'preview', path: 'c:/src/main.rs' });
+  expect(tapOf('file:///home/me/readme.md', KEPT)).toEqual({ kind: 'preview', path: '/home/me/readme.md' });
+  expect(tapOf('/D:/work/README.md', KEPT)).toEqual({ kind: 'preview', path: '/D:/work/README.md' });
+});
+
 test('a link in a Windows preview starts beside that file, not in the conversation folder', () => {
   for (const root of ['C:\\repo', '\\\\team\\docs', '\\\\?\\C:\\repo', '\\\\?\\UNC\\team\\docs']) {
     const { name, near } = previewLocation(root + '\\guides\\index.md');

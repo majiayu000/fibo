@@ -71,7 +71,8 @@ export const openable = (url: string) => /^(?:https?:|mailto:)/i.test(url);
 
 /** A file link's target as the path a person would paste: no `file://`, no URL escapes. */
 export function pathOf(url: string): string {
-  const bare = url.replace(/^file:\/\//i, '');
+  // The slash before a Windows drive is part of the file URI, not the host path.
+  const bare = url.replace(/^file:\/\/\/(?=[a-z]:\/)|^file:\/\//i, '');
   try {
     return decodeURI(bare);
   } catch {
