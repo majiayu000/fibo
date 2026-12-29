@@ -454,10 +454,10 @@ impl Explained {
                         && !lower.contains("enter to")
                 })
                 .map(|l| l.trim());
-            let text = std::iter::once(first)
-                .chain(rest)
-                .collect::<Vec<_>>()
-                .join(" ");
+            let text = rest.fold(first.to_owned(), |text, l| {
+                let gap = crate::screen_lines::gap(&text);
+                text + gap + l
+            });
             let letter = (text.strip_suffix(')'))
                 .and_then(|t| t.rsplit_once('('))
                 .map(|(_, k)| k)
