@@ -525,7 +525,8 @@ pub(super) fn pump(
             }
         }
         if let Some(tail) = tail {
-            // A spinner can keep an OpenCode permission or Codex follow-up from going quiet.
+            // A spinner can keep an OpenCode permission, a Codex follow-up or a turn that went
+            // on past its unanswered prompt from going quiet.
             // Use the existing once-a-second read, including when the prompt goes away.
             let mut question = false;
             if let Err(e) = lock(shared).and_then(|mut host| {
@@ -533,7 +534,8 @@ pub(super) fn pump(
                     || tail.contains("⇧← to answer")
                     || tail.contains("⇧→ main prompt")
                     || tail.contains("⇧→ prev question")
-                    || (streaming && host.busy_permission_changed(id, &tail));
+                    || (streaming && host.busy_permission_changed(id, &tail))
+                    || host.prompt_left(id, &tail);
                 if approval_read
                     .as_ref()
                     .is_none_or(thread::JoinHandle::is_finished)
