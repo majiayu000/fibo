@@ -7,8 +7,22 @@ pub(super) fn left_running(tail: &str) -> bool {
     reports_running(tail) && !bottom(tail).any(|l| l.contains("esc to interrupt"))
 }
 
+/// Codex can cover the entire footer with this menu immediately after Esc.
+/// Nothing on the menu says a command survived, or that it stopped.
+pub(super) fn check_interrupt(tail: &str) -> std::io::Result<bool> {
+    if bottom(tail).any(|l| l.trim() == "Approaching rate limits")
+        && bottom(tail).any(|l| l.contains("Keep current model"))
+        && bottom(tail).any(|l| l.contains("enter select · esc back"))
+    {
+        return Err(std::io::Error::other(t!(
+            "Codex 正在询问是否换模型，暂时无法确认后台命令是否还在运行。请打开终端查看"
+        )));
+    }
+    Ok(reports_running(tail))
+}
+
 /// Codex can wrap the shortcuts or clip the line after `/ps to view` in a narrow pane.
-pub(super) fn reports_running(tail: &str) -> bool {
+fn reports_running(tail: &str) -> bool {
     let close = bottom(tail).any(|l| l.contains("/stop to close"));
     bottom(tail).any(|l| {
         l.contains("background terminal") && (close || l.contains(" running · /ps to view"))
@@ -46,9 +60,15 @@ mod tests {
                       qa/phone-walk · Create phone-\n\
                       walk codex file\n\
                       ← for agents           ⚠ 1 warning · f2 to view";
-        assert!(super::reports_running(footer));
+        assert!(super::check_interrupt(footer).unwrap());
         assert!(left_running(footer));
         assert!(!left_running(&format!("esc to interrupt · {footer}")));
+    }
+
+    #[test]
+    fn a_quota_warning_alone_does_not_hide_the_interrupt_result() {
+        let idle = "Approaching rate limits\n⚠ weekly limit: 8% left\n› Ask Codex to do anything";
+        assert!(!super::check_interrupt(idle).unwrap());
     }
 
     /// The strategy, not the host, says who reads the screen: the host never names a CLI.

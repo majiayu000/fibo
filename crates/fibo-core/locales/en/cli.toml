@@ -448,6 +448,7 @@
 
 "回合已中断，Codex 仍有后台命令在运行。请打开终端查看" = "The turn was interrupted. Codex still has background commands. Open the terminal to check."
 "Codex 仍有后台命令在运行，请打开终端查看" = "Codex still has background commands. Open the terminal to check."
+"Codex 正在询问是否换模型，暂时无法确认后台命令是否还在运行。请打开终端查看" = "Codex is asking whether to switch models. Open the terminal to check if any background commands are still running."
 "已发送中断，暂时还没确认停下。可以打开终端查看" = "Interrupt sent. The stop has not been confirmed yet. Open the terminal to check."
 "这条工具调用不在记录里" = "This tool call is not in the log"
 "读更早的消息时出错" = "Could not read earlier messages"

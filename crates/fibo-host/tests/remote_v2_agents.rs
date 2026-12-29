@@ -480,6 +480,27 @@ fn remote_stop_reports_a_command_still_running_after_codex_logs_the_interrupt() 
     );
 }
 
+/// The model switcher can replace the footer as soon as Codex logs the interrupt.
+#[test]
+fn remote_stop_cannot_verify_commands_behind_the_codex_rate_limit_menu() {
+    let h = Host::start();
+    let menu = "Approaching rate limits\nSwitch to gpt-6-luna for lower credit usage?\n\
+                › 1. Switch to gpt-6-luna\n  2. Keep current model\n\
+                  3. Keep current model (never show again)\n  enter select · esc back";
+    fake_codex_saying(&h, "covered", &["1b"], 1, menu);
+    let mut r = Remote::open(&h, None, &[]);
+    wait_phase(&mut r, "covered", "working");
+    let error = r.error_control(json!({ "op": "stop", "terminal": "covered", "request": "s1" }));
+    assert!(error.contains("无法确认后台命令"), "{error}");
+    let card = wait_card(&mut r, "covered", "status", "paused");
+    assert!(card["doing"].is_null(), "{card}");
+    let screen = h.screen("covered");
+    assert!(
+        screen.contains("keys: 1b") && !screen.contains("KEY="),
+        "{screen}"
+    );
+}
+
 /// Even while the log still says Working, never type that session-wide /stop into Codex.
 #[test]
 fn remote_stop_never_uses_the_slash_command_to_close_every_background_job() {

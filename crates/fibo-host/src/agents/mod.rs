@@ -179,8 +179,8 @@ pub trait Adapter: Sync {
     fn hooks_page(&self, _lines: &[&str]) -> bool {
         false
     }
-    /// Reads the CLI's report of commands left alive after its interrupt key.
-    fn interrupt_background(&self) -> Option<fn(&str) -> bool> {
+    /// Reads the CLI's report after its interrupt key. An obscured report is inconclusive.
+    fn interrupt_background(&self) -> Option<fn(&str) -> io::Result<bool>> {
         None
     }
     /// Whether the environment its hooks run in says nobody is at this run (`claude -p`
