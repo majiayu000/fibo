@@ -73,7 +73,9 @@ pub fn apply(c: &mut Content, r: &ProgramReport) {
         let before = std::mem::replace(&mut c.turn, turn);
         c.end_wait(before, r.since);
     }
-    if turn != Turn::Running && !idle {
+    // `done` ends the turn and says nothing of what it left: Claude Code sends it with a
+    // server up or a wake-up scheduled, which only its Stop hook lists.
+    if matches!(turn, Turn::Waiting | Turn::Error) {
         c.background = None;
     }
     c.signal = not_ui!("程序上报").into();
