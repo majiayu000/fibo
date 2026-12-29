@@ -306,6 +306,8 @@ fn a_chat_message_never_answers_a_choice_or_plan_menu() {
     const PLAN: &str = include_str!("../../../../tests/fixtures/screens/claude/plan-wide-real.txt");
     const OLD_PLAN: &str =
         include_str!("../../../../tests/fixtures/screens/claude/plan-keep-planning-2.0.txt");
+    const GROK_LIMIT: &str =
+        include_str!("../../../../tests/fixtures/menu-screens/grok-limit-real.txt");
     check_writer(|shared, terminal, id| {
         let draw = |text: &str| {
             let mut live = lock(&terminal).unwrap();
@@ -317,6 +319,8 @@ fn a_chat_message_never_answers_a_choice_or_plan_menu() {
             (Agent::Codex, CHOICE),
             (Agent::Codex, "2. Which shape?\n› 1. Circle\n  2. Star\n  3. Triangle\n  4. Other\n\n  enter submit   ⌃] skip   ⇧→ main prompt"),
             (Agent::Codex, "› 1. Circle\n  2. Star\n\n  enter submit\n  ⌃] skip\n  ⇧→ main prompt"),
+            // Enter there would pick 「Upgrade tier」, a digit 「Buy more credits」.
+            (Agent::Grok, GROK_LIMIT),
             (Agent::Claude, CHOICE),
             (Agent::Claude, PLAN),
             (Agent::Claude, OLD_PLAN),
