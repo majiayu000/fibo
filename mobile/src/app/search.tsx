@@ -32,7 +32,7 @@ export default function Search() {
   const found = useMemo(() => searchCards(a, query, filter), [a, query, filter]);
   const asked = query.trim().length > 0 || filter !== null;
   const named = namesComputer(machines);
-  const messages = useMessageSearch(query);
+  const messages = useMessageSearch(query, filter);
   const inMessages = worthAsking(query) && machines.length > 0;
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>

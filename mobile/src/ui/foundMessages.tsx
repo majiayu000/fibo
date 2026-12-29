@@ -44,6 +44,7 @@ export function FoundMessages({ m, place, query, space, named, onMore }: {
 }) {
   const t = useTheme();
   const note = (text: string) => <Text style={[s.note, { color: t.dim }]}>{text}</Text>;
+  // A computer predating space_name still pages over all spaces.
   const hits = place?.hits.filter((h) => space === null || spaceName(m, h) === space) ?? [];
   const searching = place?.status === 'searching';
   return (

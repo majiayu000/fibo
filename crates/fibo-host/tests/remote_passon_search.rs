@@ -180,6 +180,54 @@ fn a_phone_reads_the_handover_and_starts_exactly_that_once() {
 }
 
 #[test]
+fn the_first_hit_in_a_space_is_on_page_one_even_when_it_is_61st_globally() {
+    let h = Host::start_over(|root| {
+        let logs = root.join("logs/claude/project");
+        fs::create_dir_all(&logs).unwrap();
+        let now = fibo_core::content::now();
+        for (cwd, range) in [("/usr/project", 0..60), ("/archive/project", 60..61)] {
+            let id = uuid::Uuid::new_v4().to_string();
+            let mut log = fs::File::create(logs.join(format!("{id}.jsonl"))).unwrap();
+            for n in range {
+                let row = json!({
+                    "sessionId":id, "cwd":cwd, "entrypoint":"cli", "userType":"external",
+                    "type":"user", "uuid":format!("u{n}"), "timestamp":now - n,
+                    "message":{"content":format!("spacescope-61 {n}")},
+                });
+                writeln!(log, "{row}").unwrap();
+            }
+        }
+    });
+    h.call(Request::Edit {
+        request: None,
+        edit: Edit::AddSpace(Space {
+            id: "s1".into(),
+            name: "sys".into(),
+            cwd: "/archive/project".into(),
+        }),
+    })
+    .unwrap();
+    until("both logs indexed", || {
+        (h.workspace().agent_sessions.len() == 2).then_some(())
+    });
+    let mut phone = Remote::open(&h, Some("view"), &[]);
+    let mut global = json!({ "op": "search", "query": "spacescope-61" });
+    for _ in 0..3 {
+        let page = phone.ok(global.clone());
+        let hits = page["matches"].as_array().unwrap();
+        assert_eq!(hits.len(), 20);
+        assert!(hits.iter().all(|hit| hit["space"] == "s"));
+        global["before"] = page["next"].clone();
+    }
+    let last = phone.ok(global);
+    assert_eq!(last["matches"].as_array().unwrap().len(), 1);
+    assert_eq!(last["matches"][0]["space"], "s1");
+    assert!(last["next"].is_null());
+    let scoped = phone.ok(json!({ "op": "search", "query": "spacescope-61", "space_name": "sys" }));
+    assert_eq!(scoped, last);
+}
+
+#[test]
 fn a_phone_finds_words_in_saved_messages_a_page_at_a_time() {
     let h = Host::start();
     let work = scratch(&h, "work");
@@ -214,6 +262,13 @@ fn a_phone_finds_words_in_saved_messages_a_page_at_a_time() {
         assert!(!m["text"].as_str().unwrap().contains("ghp_"), "{m}");
     }
     assert!(all["next"].is_null());
+    assert_eq!(r.ok(ask(json!({ "space_name": null }))), all);
+    assert_eq!(r.ok(ask(json!({ "space_name": "Tests" }))), all);
+    assert_eq!(
+        r.ok(ask(json!({ "space_name": "missing" }))),
+        json!({ "matches": [] })
+    );
+    r.error(ask(json!({ "space_name": ["Tests"] })));
 
     let first = r.ok(ask(json!({ "limit": 2 })));
     assert_eq!(first["matches"].as_array().unwrap().len(), 2);

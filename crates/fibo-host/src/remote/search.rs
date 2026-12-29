@@ -17,6 +17,11 @@ pub(super) fn search(socket: &Path, request: &Value) -> io::Result<Value> {
     if query.chars().count() > rp::LONGEST_QUERY {
         return Err(io::Error::other(t!("要搜的字太长了")));
     }
+    let space_name = if request["space_name"].is_null() {
+        None
+    } else {
+        Some(text(request, "space_name")?)
+    };
     // A cursor that cannot be read must not silently give the first page again.
     let before: Option<MessagePosition> = (request["before"].as_str())
         .map(serde_json::from_str)
@@ -24,7 +29,7 @@ pub(super) fn search(socket: &Path, request: &Value) -> io::Result<Value> {
         .map_err(|_| io::Error::other(t!("这一页已经失效，请重新搜")))?;
     let limit = request["limit"].as_u64().unwrap_or(LIMIT).clamp(1, MOST) as usize;
     let w = super::held::workspace(socket)?;
-    let sessions = searchable(&w);
+    let sessions = searchable(&w, space_name);
     let ask = Request::SearchMessages {
         query: query.to_owned(),
         sessions: sessions.keys().map(|id| (*id).to_owned()).collect(),
@@ -38,13 +43,53 @@ pub(super) fn search(socket: &Path, request: &Value) -> io::Result<Value> {
     Ok(json!(found))
 }
 
-/// The conversations the window's search covers, less those in a space put aside.
-fn searchable(w: &Workspace) -> HashMap<&str, &AgentSession> {
-    (w.agent_sessions.iter())
+/// Narrow the same visible conversations before the host sorts and pages them. The phone's
+/// chip groups equal names across machines and includes history beyond the cards in 'list'.
+fn searchable<'a>(
+    w: &'a Workspace,
+    space_name: Option<&str>,
+) -> HashMap<&'a str, &'a AgentSession> {
+    let visible = (w.agent_sessions.iter())
         .map(|s| &**s)
         .filter(|s| status_group::shown(w, s) && !w.session_quiet(s))
-        .map(|s| (s.id.as_str(), s))
+        .map(|s| (s.id.as_str(), s));
+    let Some(name) = space_name else {
+        return visible.collect();
+    };
+    let names: HashMap<_, _> = fibo_core::remote_cards::spaces(w)
+        .0
+        .into_iter()
+        .filter(|p| !p.name.is_empty())
+        .map(|p| (p.id, p.name))
+        .collect();
+    visible
+        .filter(|(_, s)| {
+            let id = w.session_space(s).unwrap_or_default();
+            let label = names
+                .get(id)
+                .map(String::as_str)
+                .unwrap_or_else(|| unnamed_space(&s.cwd, id));
+            label == name
+        })
         .collect()
+}
+
+/// As in mobile/src/ui/status.ts (spaceName and base): the last folder, then the space id.
+/// A backslash can be part of a POSIX folder name. Keep Windows drive roots intact.
+fn unnamed_space<'a>(cwd: &'a str, id: &'a str) -> &'a str {
+    if cwd.is_empty() {
+        return id;
+    }
+    let path = cwd.strip_prefix(r"\\?\").unwrap_or(cwd);
+    let drive =
+        matches!(path.as_bytes(), [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic());
+    if drive && path.trim_end_matches('\\').len() == 2 {
+        return cwd;
+    }
+    let windows = drive || cwd.starts_with(r"\\");
+    cwd.rsplit(|c| c == '/' || windows && c == '\\')
+        .find(|part| !part.is_empty())
+        .unwrap_or(cwd)
 }
 
 /// The host pages by its own size; a cursor is a place in the order, so a shorter page's is
@@ -117,22 +162,72 @@ mod tests {
             name: "other".into(),
             cwd: "/other".into(),
         });
-        let id = searchable(&w).keys().next().unwrap().to_string();
-        let c = std::sync::Arc::make_mut(w.content.get_mut(&id).unwrap());
+        let c = std::sync::Arc::make_mut(w.content.get_mut("running").unwrap());
         c.hidden_reason = "automation".into();
-        assert!(!searchable(&w).contains_key(id.as_str()) && !searchable(&w).is_empty());
+        let name = w.spaces[0].name.as_str();
+        for scope in [None, Some(name)] {
+            let visible = searchable(&w, scope);
+            assert!(!visible.contains_key("running") && !visible.is_empty());
+        }
         w.edit(Edit::SetSpaceQuiet {
             id: "space".into(),
             quiet: true,
         })
         .unwrap();
-        assert!(searchable(&w).is_empty());
+        assert!(searchable(&w, None).is_empty());
+        assert!(searchable(&w, Some("project")).is_empty());
+    }
+
+    #[test]
+    fn the_chip_includes_history_and_every_space_with_its_name_before_paging() {
+        let mut w = fibo_core::sample::every_state();
+        w.spaces[0].name = "elsewhere".into();
+        for (id, cwd, name) in [
+            ("closed", "/one", "sys"),
+            ("review", "/two", "sys"),
+            ("exited", "/old/sys", ""),
+        ] {
+            w.spaces.push(Space {
+                id: id.into(),
+                name: name.into(),
+                cwd: cwd.into(),
+            });
+            let s = w.agent_sessions.iter_mut().find(|s| s.id == id).unwrap();
+            s.terminal = None;
+            s.current = false;
+            s.cwd = cwd.into();
+        }
+        let scoped = searchable(&w, Some("sys"));
+        assert_eq!(scoped.len(), 3);
+        assert!(["closed", "review", "exited"]
+            .iter()
+            .all(|id| scoped.contains_key(id)));
+        assert!(searchable(&w, Some("SYS")).is_empty());
+        assert!(searchable(&w, Some("project")).is_empty());
+        assert!(searchable(&w, None).contains_key("running"));
+    }
+
+    #[test]
+    fn unnamed_spaces_use_the_phones_folder_label() {
+        for (cwd, expected) in [
+            ("/tmp/A\\B", "A\\B"),
+            (r"C:\dev\Fibo", "Fibo"),
+            (r"\\home\share\Fibo\", "Fibo"),
+            (r"d:/work\Fibo", "Fibo"),
+            (r"\\?\D:\src\Fibo", "Fibo"),
+            (r"C:\", r"C:\"),
+            (r"\\?\D:\", r"\\?\D:\"),
+            ("/", "/"),
+            ("", "id"),
+        ] {
+            assert_eq!(unnamed_space(cwd, "id"), expected);
+        }
     }
 
     #[test]
     fn a_page_is_cut_to_the_limit_and_the_next_starts_after_its_last() {
         let w = fibo_core::sample::every_state();
-        let sessions = searchable(&w);
+        let sessions = searchable(&w, None);
         let id = sessions.keys().next().unwrap().to_string();
         let all = || (1..=3).rev().map(|at| found(&id, at, "x")).collect();
         let first = page(&w, &sessions, all(), None, 2);

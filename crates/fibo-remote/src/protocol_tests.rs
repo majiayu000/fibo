@@ -28,6 +28,17 @@ fn requests_are_flat_objects_tagged_by_op() {
 }
 
 #[test]
+fn search_space_name_is_optional_and_travels_with_the_cursor() {
+    let global = json!({ "id": 3, "op": "search", "query": "word", "before": "older" });
+    let mut scoped = global.clone();
+    scoped["space_name"] = json!("my project");
+    for wire in [global, scoped] {
+        let request: Request = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(request).unwrap(), wire);
+    }
+}
+
+#[test]
 fn worktree_selection_is_opt_in_on_open() {
     let original = json!({ "id": 3, "op": "open", "space": "sp", "request": "req" });
     let mut selected = original.clone();
@@ -346,6 +357,7 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
         },
         Op::Search {
             query: "parser".into(),
+            space_name: None,
             before: None,
             limit: Some(20),
         },

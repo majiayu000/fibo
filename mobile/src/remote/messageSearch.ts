@@ -21,27 +21,29 @@ export const worthAsking = (query: string) => {
   return q.length > 1 || (q.length === 1 && q.charCodeAt(0) > 127);
 };
 
-type Ask = (computer: string, fields: { query: string; before?: string }) => Promise<Found>;
+type Ask = (computer: string, fields: { query: string; space_name?: string; before?: string }) => Promise<Found>;
 
 export class MessageSearch {
   query = '';
+  private space: string | null = null;
   private places = new Map<string, Place>();
   private asking = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private ask: Ask, private changed: () => void, private delayMs = DEBOUNCE_MS) {}
 
-  /** What the page shows of one computer; undefined when it is not searched for these words. */
-  place(computer: string, query: string): Place | undefined {
-    return query.trim() === this.query ? this.places.get(computer) : undefined;
+  /** A render can already show another chip before the effect calls set. */
+  place(computer: string, query: string, space: string | null = null): Place | undefined {
+    return query.trim() === this.query && space === this.space ? this.places.get(computer) : undefined;
   }
 
   /** The words now typed, and the computers that can search. Words to nobody clear the rest. */
-  set(text: string, computers: string[]) {
+  set(text: string, computers: string[], space: string | null = null) {
     const query = worthAsking(text) ? text.trim() : '';
-    if (query !== this.query) {
+    if (query !== this.query || space !== this.space) {
       this.places.clear();
       this.query = query;
+      this.space = space;
     }
     for (const c of this.places.keys()) if (!computers.includes(c)) this.places.delete(c);
     const fresh = query ? computers.filter((c) => !this.places.has(c)) : [];
@@ -66,6 +68,7 @@ export class MessageSearch {
 
   stop() {
     this.query = '';
+    this.space = null;
     this.places.clear();
     this.disarm();
   }
@@ -86,14 +89,18 @@ export class MessageSearch {
     this.asking.add(computer);
     let answer: Place;
     try {
-      const found = await this.ask(computer, { query: this.query, ...(place.next ? { before: place.next } : {}) });
+      const found = await this.ask(computer, {
+        query: this.query,
+        ...(this.space !== null && { space_name: this.space }),
+        ...(place.next && { before: place.next }),
+      });
       answer = { status: 'done', hits: [...place.hits, ...found.matches], next: found.next ?? null, error: '' };
     } catch (e) {
       answer = { ...place, status: 'failed', error: (e as Error).message };
     }
     this.asking.delete(computer);
     if (this.places.get(computer) === place) this.put(computer, answer);
-    // Its place was replaced while it answered: other words, or a new connection. The timer
+    // Its place was replaced while it answered: other words, chip or connection. The timer
     // asks for those, unless it already came by and found this one still busy.
     else if (!this.timer) void this.run(computer);
   }
