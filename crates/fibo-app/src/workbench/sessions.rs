@@ -60,6 +60,9 @@ pub(super) struct Resuming {
     /// Terminals opened to resume a session, so clicking it again returns there
     /// instead of opening another tab while the resume has not taken.
     pub(super) resumed: HashMap<String, String>,
+    /// A tab with lost panes that closing another one put in front. Nobody asked for it, so
+    /// it starts nothing until it is picked, or its button is.
+    pub(super) held: Option<String>,
 }
 impl Workbench {
     /// Shows the tab holding `terminal_id` and focuses its pane; false when no tab holds it.
@@ -81,6 +84,7 @@ impl Workbench {
         self.nav.zoomed = super::pane_sync::zoom_kept(self.nav.zoomed.take(), terminal_id);
         self.nav.space = tab.space.clone();
         self.nav.tab = Some(tab.id.clone());
+        self.resuming.held = None;
         self.leave_host(cx);
         self.go(Navigate::Terminal, cx);
         if let Some(pane) = self.layout.panes.get(terminal_id) {

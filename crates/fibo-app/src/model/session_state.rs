@@ -155,22 +155,9 @@ pub fn interrupted(workspace: &Workspace, id: &str) -> bool {
         .iter()
         .any(|t| t.id == id && t.state == ProcessState::Interrupted)
 }
-/// The conversation to pick up again in a terminal the host lost: the one it was running
-/// then, as the host recorded. A terminal lost before that record was kept falls back to
-/// the latest one it ran that has no outcome yet, which may have been quit already.
+/// See `Workspace::lost_conversation`.
 pub fn interrupted_session<'a>(w: &'a Workspace, terminal: &str) -> Option<&'a AgentSession> {
-    match w.lost_agents.get(terminal) {
-        Some(id) => id
-            .as_ref()
-            .and_then(|id| w.agent_sessions.iter().find(|s| &s.id == id))
-            .map(|s| &**s),
-        None => w
-            .agent_sessions
-            .iter()
-            .map(|s| &**s)
-            .filter(|s| s.terminal.as_deref() == Some(terminal) && s.outcome == Outcome::Open)
-            .max_by_key(|s| w.session_updated(s)),
-    }
+    w.lost_conversation(terminal)
 }
 /// The lost pane still holding this conversation, if a tab shows one: picking it up
 /// belongs there, or the old tab stays behind as a nameless shell.

@@ -71,6 +71,10 @@ impl Workbench {
         self.sync_panes(cx);
         cx.notify();
     }
+    /// The tab strip's own click on `tab`.
+    pub fn visual_pick_tab(&mut self, tab: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_tab(tab, window, cx);
+    }
     /// Zooms `terminal`'s pane, as its menu's 放大 does.
     pub fn visual_zoom(&mut self, terminal: &str, cx: &mut Context<Self>) {
         self.nav.zoomed = Some(terminal.to_owned());

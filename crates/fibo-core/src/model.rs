@@ -686,6 +686,7 @@ impl Workspace {
 
 mod agent_start;
 mod content_map;
+mod dead_tabs;
 mod history;
 mod manager;
 mod outcome_versions;

@@ -13,6 +13,10 @@ pub(super) fn reopen_candidate(
         .find(|id| interrupted(w, id) && !tried.contains(*id))
         .cloned()
 }
+/// Whether showing this tab would start something the host lost.
+pub(super) fn holds_lost(w: &Workspace, tab: &str) -> bool {
+    w.tab_terminals(tab).iter().any(|id| interrupted(w, id))
+}
 impl Workbench {
     /// An explicit 继续对话 clears the ending once the conversation is available.
     pub(super) fn continue_session(
@@ -164,6 +168,7 @@ impl Workbench {
     }
 
     fn reopen_pane(&mut self, id: String, continuing: bool, cx: &mut Context<Self>) {
+        self.resuming.held = None;
         if self.drop_pane_running_elsewhere(&id, cx) {
             return;
         }

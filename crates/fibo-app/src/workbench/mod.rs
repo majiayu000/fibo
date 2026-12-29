@@ -298,7 +298,7 @@ mod redraw;
 mod render;
 mod requests;
 mod resume;
-use resume::reopen_candidate;
+use resume::{holds_lost, reopen_candidate};
 mod scheduled;
 mod sessions;
 mod settings;
@@ -639,6 +639,7 @@ impl Workbench {
             },
             resuming: Resuming {
                 resumed: HashMap::new(),
+                held: None,
             },
         }
     }
@@ -662,6 +663,8 @@ impl Workbench {
         {
             if first_snapshot {
                 self.search.retire_messages();
+                // A restarted host closes tabs with nothing to pick up, the shown one too.
+                self.follow_closed_tab(&w);
             }
             self.replace_workspace(w, cx);
         }
