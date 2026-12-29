@@ -31,4 +31,7 @@ pub struct Match {
     pub role: Speaker,
     /// The words around the match, secrets hidden.
     pub text: String,
+    /// Non-overlapping [start, end) offsets in the displayed text, in UTF-16 code units.
+    #[serde(default)]
+    pub highlights: Vec<[usize; 2]>,
 }

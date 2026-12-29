@@ -2,7 +2,9 @@
 //! same query the window's ⌘P asks (`Request::SearchMessages`), over fewer conversations: a
 //! space put aside stays off phones, as in `list`.
 use super::text;
-use fibo_core::{model::*, protocol::*, redact::redact, status, status_group};
+use fibo_core::{
+    model::*, protocol::*, redact::redact, status, status_group, text_search::match_ranges,
+};
 use fibo_remote::protocol as rp;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -39,7 +41,7 @@ pub(super) fn search(socket: &Path, request: &Value) -> io::Result<Value> {
     let Reply::MessageMatches { messages, next } = rpc(socket, &ask)? else {
         return Err(io::Error::other("unexpected reply"));
     };
-    let found = page(&w, &sessions, messages, next, limit);
+    let found = page(&w, &sessions, messages, next, limit, query);
     Ok(json!(found))
 }
 
@@ -100,6 +102,7 @@ fn page(
     mut messages: Vec<MessageMatch>,
     next: Option<MessagePosition>,
     limit: usize,
+    query: &str,
 ) -> rp::Found {
     let next = if messages.len() > limit {
         messages.truncate(limit);
@@ -109,13 +112,33 @@ fn page(
     };
     rp::Found {
         matches: (messages.into_iter())
-            .filter_map(|m| Some(hit(w, sessions.get(m.position.session.as_str())?, &m)))
+            .filter_map(|m| {
+                let session = sessions.get(m.position.session.as_str())?;
+                Some(hit(w, session, &m, query))
+            })
             .collect(),
         next: next.map(|p| json!(p).to_string()),
     }
 }
 
-fn hit(w: &Workspace, s: &AgentSession, m: &MessageMatch) -> rp::Match {
+/// The core returns UTF-8 byte ranges in order. Walk each stretch once for the phone's String.slice.
+fn highlights(text: &str, query: &str) -> Vec<[usize; 2]> {
+    let (mut byte, mut units) = (0, 0);
+    let mut offset = |end: usize| {
+        units += text[byte..end].encode_utf16().count();
+        byte = end;
+        units
+    };
+    // Adjacent matches need only one pair on the wire and one styled span.
+    match_ranges(text, query)
+        .chunk_by(|a, b| a.end == b.start)
+        .map(|run| [offset(run[0].start), offset(run[run.len() - 1].end)])
+        .collect()
+}
+
+fn hit(w: &Workspace, s: &AgentSession, m: &MessageMatch, query: &str) -> rp::Match {
+    // Again here: a host from before `redacted` sends the passage as it is saved.
+    let text = redact(&m.text).into_owned();
     rp::Match {
         session: s.id.clone(),
         title: w.session_title(s),
@@ -130,8 +153,8 @@ fn hit(w: &Workspace, s: &AgentSession, m: &MessageMatch) -> rp::Match {
         } else {
             rp::Speaker::Agent
         },
-        // Again here: a host from before `redacted` sends the passage as it is saved.
-        text: redact(&m.text).into_owned(),
+        highlights: highlights(&text, query),
+        text,
     }
 }
 
@@ -230,14 +253,19 @@ mod tests {
         let sessions = searchable(&w, None);
         let id = sessions.keys().next().unwrap().to_string();
         let all = || (1..=3).rev().map(|at| found(&id, at, "x")).collect();
-        let first = page(&w, &sessions, all(), None, 2);
+        let first = page(&w, &sessions, all(), None, 2, "x");
         assert_eq!(first.matches.len(), 2);
         let next: MessagePosition = serde_json::from_str(&first.next.unwrap()).unwrap();
         assert_eq!(next.at, 2);
-        assert_eq!(page(&w, &sessions, all(), None, 3).next, None);
+        assert_eq!(page(&w, &sessions, all(), None, 3, "x").next, None);
         // Full as the host gave it: the host's own cursor.
-        let more = page(&w, &sessions, all(), Some(next.clone()), 3).next;
+        let more = page(&w, &sessions, all(), Some(next.clone()), 3, "x").next;
         assert_eq!(more, Some(json!(next).to_string()));
+    }
+
+    #[test]
+    fn adjacent_matches_share_one_highlight_but_leave_the_gap_alone() {
+        assert_eq!(highlights("𠮷🙂🙂 / 🙂", "🙂"), [[2, 6], [9, 11]]);
     }
 
     #[test]
@@ -248,12 +276,15 @@ mod tests {
             .unwrap()
             .clone();
         let m = found(&s.id, 1, "token ghp_0123456789abcdefghijABCDEFGHIJ end");
-        let live = hit(&w, &s, &m);
+        let live = hit(&w, &s, &m, "end");
         assert_eq!(live.terminal, s.terminal);
         assert!(!live.text.contains("ghp_") && live.text.ends_with(" end"));
+        let end = live.text.encode_utf16().count();
+        assert_eq!(live.highlights, [[end - 3, end]]);
+        assert!(hit(&w, &s, &m, "ghp_").highlights.is_empty());
         for t in &mut w.terminals {
             t.state = ProcessState::Exited;
         }
-        assert_eq!(hit(&w, &s, &m).terminal, None);
+        assert_eq!(hit(&w, &s, &m, "end").terminal, None);
     }
 }

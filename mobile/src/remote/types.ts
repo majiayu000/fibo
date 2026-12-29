@@ -204,6 +204,8 @@ export type Match = {
   at: number;
   role: 'user' | 'agent';
   text: string;
+  /** Ranges in the displayed text, in UTF-16 units as for String.slice. */
+  highlights?: [number, number][];
 };
 
 /** What `agents` answers: every Agent the computer knows, and what starting it takes. */

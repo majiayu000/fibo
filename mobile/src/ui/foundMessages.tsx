@@ -26,7 +26,7 @@ function Hit({ m, hit, query }: { m: Machine; hit: Match; query: string }) {
       <Text numberOfLines={1} style={[s.title, { color: t.text }]}>{hit.title}</Text>
       <Text numberOfLines={3} style={[s.said, { color: t.dim }]}>
         {hit.role === 'user' ? tr('你：') : ''}
-        {pieces(hit.text, query).map((p, n) => <Text key={n} style={p.on && { color: t.text, fontWeight: '600' }}>{p.text}</Text>)}
+        {pieces(hit.text, query, hit.highlights).map((p, n) => <Text key={n} style={p.on && { color: t.text, fontWeight: '600' }}>{p.text}</Text>)}
       </Text>
     </Pressable>
   );

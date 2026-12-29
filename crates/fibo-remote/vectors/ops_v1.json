@@ -183,6 +183,7 @@
       "agent_name",
       "at",
       "cwd",
+      "highlights",
       "role",
       "session",
       "space",
@@ -667,6 +668,12 @@
           "agent_name": "Claude Code",
           "at": 1765000000,
           "cwd": "/Users/dev/project",
+          "highlights": [
+            [
+              5,
+              13
+            ]
+          ],
           "role": "agent",
           "session": "sess-1",
           "space": "sp-1",

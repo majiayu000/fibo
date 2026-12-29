@@ -233,6 +233,7 @@ fn a_phone_finds_words_in_saved_messages_a_page_at_a_time() {
     let work = scratch(&h, "work");
     let line = |kind: &str, content: Value| json!({"type":kind,"uuid":uuid::Uuid::new_v4().to_string(),"cwd":work,"entrypoint":"cli","userType":"external","message":{"content":content}});
     let said = |text: &str| line("user", text.into());
+    let mixed = "🙂 Cafe\u{301} 手机 / Café 手机!";
     let reply = |text: &str| line("assistant", json!([{"type":"text","text":text}]));
     h.claude(
         "t",
@@ -241,6 +242,7 @@ fn a_phone_finds_words_in_saved_messages_a_page_at_a_time() {
             said("把解析器 Parser 改名"),
             reply("PARSER 已改名"),
             reply("parser key ghp_0123456789abcdefghijABCDEFGHIJ"),
+            said(mixed),
             said("谢谢"),
         ],
         "read done",
@@ -269,6 +271,13 @@ fn a_phone_finds_words_in_saved_messages_a_page_at_a_time() {
         json!({ "matches": [] })
     );
     r.error(ask(json!({ "space_name": ["Tests"] })));
+
+    for query in [" Café 手机 ", "Cafe\u{301} 手机"] {
+        let page = r.ok(ask(json!({ "query": query })));
+        let hit = &page["matches"][0];
+        assert_eq!(hit["text"], mixed);
+        assert_eq!(hit["highlights"], json!([[3, 11], [14, 21]]));
+    }
 
     let first = r.ok(ask(json!({ "limit": 2 })));
     assert_eq!(first["matches"].as_array().unwrap().len(), 2);
