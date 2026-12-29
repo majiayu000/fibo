@@ -16,7 +16,8 @@ pub(super) fn reports_running(tail: &str) -> bool {
 }
 
 fn bottom(tail: &str) -> impl Iterator<Item = &str> {
-    tail.lines().rev().filter(|l| !l.trim().is_empty()).take(6)
+    // A narrow pane can put the quota warning and a three-line title below the shortcut.
+    tail.lines().rev().filter(|l| !l.trim().is_empty()).take(8)
 }
 
 #[cfg(test)]
@@ -34,6 +35,20 @@ mod tests {
         ));
         assert!(!left_running(&format!("esc to interrupt · {footer}")));
         assert!(!left_running("› explain background terminals\n/ps to view"));
+    }
+
+    #[test]
+    fn a_wrapped_title_and_quota_warning_move_the_footer_up() {
+        let footer = "1 background terminal running · /ps to view · /s\n\
+                      ⚠ weekly limit: 16% left\n\
+                      › Ask Codex to do anything\n\
+                      GPT-6.3 Astra low · /private/tmp/fibo-\n\
+                      qa/phone-walk · Create phone-\n\
+                      walk codex file\n\
+                      ← for agents           ⚠ 1 warning · f2 to view";
+        assert!(super::reports_running(footer));
+        assert!(left_running(footer));
+        assert!(!left_running(&format!("esc to interrupt · {footer}")));
     }
 
     /// The strategy, not the host, says who reads the screen: the host never names a CLI.

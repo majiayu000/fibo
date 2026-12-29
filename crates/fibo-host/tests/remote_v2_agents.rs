@@ -229,17 +229,23 @@ fn fake_codex_saying(
     let marker = json!({"type":"response_item","timestamp":now,"payload":{"type":"reasoning","summary":[],"id":format!("marker-{id}")}});
     h.codex(id, Path::new("/tmp"), &[marker, started], &script)
 }
-/// Asks until the list says `want` about terminal `id`.
 fn wait_phase(r: &mut Remote, id: &str, want: &str) {
+    wait_card(r, id, "phase", want);
+}
+
+fn wait_card(r: &mut Remote, id: &str, field: &str, want: &str) -> Value {
     let until = Instant::now() + Duration::from_secs(30);
     loop {
         let list = r.ok(json!({ "op": "list" }));
         let cards = list["terminals"].as_array().unwrap();
         let card = cards.iter().find(|c| c["id"] == id);
-        if card.is_some_and(|c| c["phase"] == want) {
-            return;
+        if let Some(card) = card.filter(|c| c[field] == want) {
+            return card.clone();
         }
-        assert!(Instant::now() < until, "{id} never {want}: {card:?}");
+        assert!(
+            Instant::now() < until,
+            "{id} never {field}={want}: {card:?}"
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -463,6 +469,10 @@ fn remote_stop_reports_a_command_still_running_after_codex_logs_the_interrupt() 
     wait_phase(&mut r, "left", "working");
     let error = r.error_control(json!({ "op": "stop", "terminal": "left", "request": "s1" }));
     assert!(error.contains("回合已中断，Codex 仍有后台命令"), "{error}");
+    // The one-shot warning can disappear before the phone reconnects. The card must
+    // still name the surviving command without turning the interrupted turn into a job.
+    let card = wait_card(&mut r, "left", "doing", "后台留着 1 个进程");
+    assert_eq!(card["status"], "paused", "{card}");
     let screen = h.screen("left");
     assert!(
         screen.contains("keys: 1b") && !screen.contains("2f"),
