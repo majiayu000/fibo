@@ -83,11 +83,28 @@ pub fn processes(workspace: &Workspace) -> io::Result<Vec<Process>> {
     let mut selected: Vec<_> = selected.into_iter().collect();
     selected.sort_unstable();
     PS_SPAWNS.fetch_add(1, Ordering::Relaxed);
+    let selected = (selected.into_iter())
+        .map(|pid| (pid, parents.get(&pid).copied().unwrap_or(0)))
+        .collect();
+    Ok(described(selected, |pid| {
+        inspect::argv(pid).unwrap_or_default()
+    }))
+}
+/// What each (pid, parent) is, from one look at each command line. A command an Agent has just
+/// started shows the Agent's own line until it runs its program: not another Agent. Taken for
+/// one, it held the conversation beside the Agent for as long as it ran.
+pub(super) fn described(
+    selected: Vec<(u32, u32)>,
+    argv: impl Fn(u32) -> Vec<String>,
+) -> Vec<Process> {
+    let mut lines: HashMap<u32, Vec<String>> =
+        selected.iter().map(|(pid, _)| (*pid, argv(*pid))).collect();
     // pid, parent, the Agent its name shows, the Agent a MOORING_AGENT hint names.
     let mut raw = vec![];
-    for pid in selected {
-        let parent = parents.get(&pid).copied().unwrap_or(0);
-        let runtime = crate::agents::from_argv(&inspect::argv(pid).unwrap_or_default());
+    for (pid, parent) in selected {
+        let args = &lines[&pid];
+        let started = !args.is_empty() && lines.get(&parent) == Some(args);
+        let runtime = crate::agents::from_argv(args).filter(|_| !started);
         let hint = if runtime.is_none() {
             agent_hint(pid)
         } else {
@@ -99,11 +116,7 @@ pub fn processes(workspace: &Workspace) -> io::Result<Vec<Process>> {
     let mut processes = vec![];
     for (pid, parent, runtime, _) in raw {
         let runtime = runtime.or_else(|| hinted.get(&pid).copied());
-        let args = if runtime.is_some() {
-            inspect::argv(pid).unwrap_or_default()
-        } else {
-            vec![]
-        };
+        let args = lines.remove(&pid).unwrap_or_default();
         let (cli_session_id, no_daemon) = runtime
             .map(|a| crate::agents::adapter(a).process_session(pid, &args))
             .unwrap_or_default();
@@ -119,5 +132,5 @@ pub fn processes(workspace: &Workspace) -> io::Result<Vec<Process>> {
             launch,
         });
     }
-    Ok(processes)
+    processes
 }
