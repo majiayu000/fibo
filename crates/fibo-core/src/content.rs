@@ -184,6 +184,9 @@ pub struct Content {
     /// The account's usage limits as this conversation's log last recorded them.
     #[serde(default)]
     pub quota: Option<crate::quota::Quota>,
+    /// Recent measured use follows this thread, even when the thread is hidden as a child.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recent_usage: Option<Box<crate::quota::pace::ThreadUsage>>,
     /// How full the context window was at the last request, when the log states the window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<crate::context_fill::Fill>,

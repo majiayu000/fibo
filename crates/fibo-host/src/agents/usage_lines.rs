@@ -77,18 +77,29 @@ struct CodexUsage {
 pub(super) fn codex_line(line: &[u8], since: u64, running: &mut u64) -> Option<(u64, u64)> {
     let v: CodexLine = serde_json::from_slice(line).ok()?;
     let info = v.payload?.info?;
-    let total = info.total_token_usage?.total_tokens;
-    if total <= *running {
-        return None;
-    }
-    *running = total;
-    let last = info.last_token_usage?;
-    (at(v.timestamp.as_ref()) >= since).then(|| {
-        (
-            last.input_tokens.saturating_sub(last.cached_input_tokens) + last.output_tokens,
+    let counts = info.advance(running)?;
+    (at(v.timestamp.as_ref()) >= since).then_some(counts)
+}
+
+pub(super) fn codex_counts(info: &Value, running: &mut u64) -> Option<(u64, u64)> {
+    CodexInfo::deserialize(info).ok()?.advance(running)
+}
+
+impl CodexInfo {
+    fn advance(self, running: &mut u64) -> Option<(u64, u64)> {
+        let total = self.total_token_usage?.total_tokens;
+        if total <= *running {
+            return None;
+        }
+        *running = total;
+        let last = self.last_token_usage?;
+        Some((
+            last.input_tokens
+                .saturating_sub(last.cached_input_tokens)
+                .saturating_add(last.output_tokens),
             last.cached_input_tokens,
-        )
-    })
+        ))
+    }
 }
 
 fn at(v: Option<&Value>) -> u64 {

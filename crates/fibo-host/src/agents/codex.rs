@@ -4,7 +4,7 @@ use crate::content::{input, re, show_question, text, Parser};
 use fibo_core::content::{short, Source, Turn};
 use fibo_core::model::AgentSession;
 use fibo_core::protocol::TerminalNote;
-use fibo_core::quota::{Quota, Window};
+use fibo_core::quota::{pace::ThreadUsage, Quota, Window};
 use regex::Regex;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::Deserialize;
@@ -155,7 +155,7 @@ impl Adapter for Codex {
         }
         static KEYS: LazyLock<Regex> = LazyLock::new(|| {
             re(
-                r#"(?:^|[,{])\s*"(id|cwd|originator|source|thread_source|parent_thread_id|is_exec)"\s*:\s*"#,
+                r#"(?:^|[,{])\s*"(id|cwd|originator|source|thread_source|parent_thread_id|creator_account_id|is_exec)"\s*:\s*"#,
             )
         });
         let mut p = serde_json::Map::new();
@@ -193,6 +193,9 @@ impl Adapter for Codex {
             {
                 parser.card.forked_from = from.to_owned();
             }
+            parser.card.recent_usage.get_or_insert_with(|| {
+                Box::new(ThreadUsage::new(m["creator_account_id"].as_str()))
+            });
             let spawn = &m["source"]["subagent"]["thread_spawn"];
             if let Some(parent) = spawn["parent_thread_id"]
                 .as_str()
@@ -297,7 +300,24 @@ impl Adapter for Codex {
                     if let Some(fill) = fibo_core::context_fill::from_codex(&p["info"]) {
                         parser.card.context = Some(fill);
                     }
-                    if let Some(q) = quota(&p["rate_limits"], at) {
+                    let reading = quota(&p["rate_limits"], at);
+                    if p["info"].is_object() {
+                        let usage = parser
+                            .card
+                            .recent_usage
+                            .get_or_insert_with(|| Box::new(usage_header(source)));
+                        // Even a request without limits advances the counter. An echo
+                        // with an old weekly reading must not look like a new request.
+                        let counts = super::usage_lines::codex_counts(&p["info"], &mut usage.total);
+                        if let (Some((tokens, _)), Some(q), Some("codex")) = (
+                            counts,
+                            reading.as_ref(),
+                            p["rate_limits"]["limit_id"].as_str(),
+                        ) {
+                            usage.record(q, tokens);
+                        }
+                    }
+                    if let Some(q) = reading {
                         if parser.card.quota.as_ref().is_none_or(|old| q.at >= old.at) {
                             parser.card.quota = Some(q);
                         }
@@ -530,6 +550,22 @@ fn quota(v: &Value, at: u64) -> Option<Quota> {
         windows,
     })
 }
+
+/// A thread already indexed when tracking starts can append without another header.
+/// Recover just its account scope once, never the log body or a login credential.
+fn usage_header(source: &Source) -> ThreadUsage {
+    let mut head = Vec::new();
+    let header = File::open(&source.path)
+        .and_then(|file| file.take(16 * 1024).read_to_end(&mut head))
+        .ok()
+        .and_then(|_| Codex.header_value(head.split(|b| *b == b'\n').next()?));
+    ThreadUsage::new(
+        header
+            .as_ref()
+            .and_then(|v| v["payload"]["creator_account_id"].as_str()),
+    )
+}
+
 /// The Codex app's own sidebar reads `threads.name` from `state_<n>.sqlite` beside
 /// `sessions/`, which also names threads `session_index.jsonl` never got. One read-only
 /// connection to the newest schema is kept; one that stops answering is dropped and found

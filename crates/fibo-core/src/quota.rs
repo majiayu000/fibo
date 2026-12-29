@@ -4,6 +4,8 @@
 //! The `claude-quota` command queries HTTP and shares a credential-scoped snapshot.
 //! A reading is only as fresh as its source, so every use keeps its sample time.
 //! A plugin's command may go online, and says so in its manifest.
+pub mod pace;
+
 use crate::agent::Loaded;
 use crate::model::{Agent, Workspace};
 use serde::{Deserialize, Serialize};

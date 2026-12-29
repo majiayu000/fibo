@@ -373,3 +373,64 @@ fn deleting_a_child_log_ends_its_own_dialog_and_preserves_the_live_sibling() {
     assert_eq!(card.turn, Turn::Running);
     assert!(card.waiting.is_empty());
 }
+
+#[test]
+fn quota_pace_indexes_children_once_and_resumes_after_a_host_restart() {
+    use fibo_core::model::Workspace;
+    use fibo_core::quota::{latest, pace::recent};
+
+    let f = Fixture::new();
+    let now = fibo_core::content::now();
+    let write = |id: &str, parent: Option<&str>, at: u64, used: u16| {
+        let path = f.0.join(format!("logs/{id}.jsonl"));
+        let meta = json!({"type":"session_meta","payload":{
+            "id":id,"cwd":"/repo","source":"cli","parent_thread_id":parent,
+            "creator_account_id":"fixture-account"
+        }});
+        let ask = json!({"type":"event_msg","timestamp":at-1,"payload":{"type":"user_message","message":"Inspect the diff"}});
+        let usage = json!({"type":"event_msg","timestamp":at,"payload":{
+            "type":"token_count",
+            "rate_limits":{"limit_id":"codex","secondary":{"window_minutes":10080,"resets_at":now + 86400,"used_percent":used}},
+            "info":{"total_token_usage":{"total_tokens":50000},"last_token_usage":{
+                "input_tokens":1000,"cached_input_tokens":990,"output_tokens":15,"reasoning_output_tokens":9
+            }}
+        }});
+        fs::write(&path, format!("{meta}\n{ask}\n{usage}\n")).unwrap();
+        (path, usage)
+    };
+    let (parent, _) = write("main", None, now - 1500, 2);
+    let (child, mut repeated) = write("child", Some("main"), now - 180, 8);
+    let mut index = f.index();
+    index
+        .update_many([child.clone(), parent.clone()], 1)
+        .unwrap();
+    index.flush().unwrap();
+    drop(index);
+
+    // A resumed thread echoes the previous usage with an old quota. No extra tokens.
+    repeated["timestamp"] = json!(now - 70);
+    repeated["payload"]["rate_limits"]["secondary"]["used_percent"] = json!(90);
+    writeln!(
+        fs::OpenOptions::new().append(true).open(&child).unwrap(),
+        "{repeated}"
+    )
+    .unwrap();
+    let mut index = f.index();
+    index.update_many([child.clone()], 1).unwrap();
+    let mut w = Workspace::default();
+    for (id, path) in [("main", parent), ("child", child)] {
+        let mut s = fibo_core::sample::every_state().agent_sessions.remove(0);
+        s.id = format!("row-{id}");
+        s.runtime = Agent::Codex;
+        s.cli_session_id = id.into();
+        let card = index.card(path.to_str().unwrap()).unwrap().unwrap();
+        w.content.insert(s.id.clone(), card.into());
+        w.agent_sessions.push(s);
+    }
+    let readings = latest(&w, &[], now);
+    let p = recent(&w, Agent::Codex, &readings[0].1, now).unwrap();
+    assert_eq!((p.from, p.to, p.tokens), (2, 8, 50));
+    assert_eq!(p.leaders.len(), 1);
+    assert_eq!(p.leaders[0].session.id, "row-main");
+    assert_eq!(p.leaders[0].children, 1);
+}

@@ -9,6 +9,7 @@ use fibo_core::agent::Agent;
 use fibo_core::quota::{NEAR, OVER, Quota, Window as QuotaWindow};
 
 mod awake;
+mod pace;
 mod sessions;
 
 /// Which of the bar's popovers is open.
@@ -200,7 +201,13 @@ impl Workbench {
     fn quota_cells(&self, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
         let pins = cx.global::<QuotaPins>();
         let on = self.statusbar == Some(StatusPop::Quota);
+        let now = now();
+        let all = super::redraw::quotas(&self.workspace, now, &self.host);
+        let fast = all.pace.iter().find(|(_, p)| p.fast());
         let b = item("status-quota", on)
+            .when_some(fast, |d, (agent, pace)| {
+                d.child(self.pace_mark(*agent, pace))
+            })
             .min_w_0()
             .gap(px(T::S10))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_status(StatusPop::Quota, cx)));
@@ -210,8 +217,6 @@ impl Workbench {
                 .child(div().text_color(T::color(T::muted())).child(t!("额度")))
                 .child(caret());
         }
-        let now = now();
-        let all = super::redraw::quotas(&self.workspace, now, &self.host);
         // Lay out whole cells in the space left by the other controls. Keep the
         // opener outside the clipped row so folded providers are always reachable.
         let row_height = px(T::STATUSBAR - T::S6);
@@ -224,7 +229,7 @@ impl Workbench {
             .content_start()
             .gap(px(T::S10));
         let mut said = Vec::new();
-        for (agent, quota) in pins.readings(&all) {
+        for (agent, quota) in pins.readings(&all.readings) {
             let name = self.host.agent_name(agent);
             let stale = quota.is_some_and(|q| q.stale(now));
             let mut cell = div()
@@ -346,11 +351,11 @@ impl Workbench {
         let now = now();
         let all = super::redraw::quotas(&self.workspace, now, &self.host);
         let pins = cx.global::<QuotaPins>();
-        let mut readings: Vec<_> = all.iter().map(|(a, q)| (*a, Some(q))).collect();
+        let mut readings: Vec<_> = all.readings.iter().map(|(a, q)| (*a, Some(q))).collect();
         readings.sort_by_key(|(_, q)| {
             std::cmp::Reverse(q.and_then(|q| q.tightest(now)).map_or(0, |w| w.used))
         });
-        readings.extend(pins.readings(&all).filter(|(_, q)| q.is_none()));
+        readings.extend(pins.readings(&all.readings).filter(|(_, q)| q.is_none()));
         panel = panel.child(
             div()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -360,6 +365,7 @@ impl Workbench {
             panel = panel.child(label(t!("这一周用过的 Agent 都还没留下额度记录")));
         }
         let named = all
+            .readings
             .iter()
             .any(|(_, q)| q.windows.iter().any(|w| !w.name.is_empty()));
         for (agent, quota) in readings {
@@ -461,6 +467,9 @@ impl Workbench {
                         })),
                 );
             }
+            if let Some((_, pace)) = all.pace.iter().find(|(a, _)| *a == agent) {
+                block = block.child(self.pace_rows(pace, cx));
+            }
             panel = panel.child(
                 block
                     .border_t(px(T::BORDER_WIDTH))
@@ -520,7 +529,7 @@ impl Workbench {
     pub(super) fn quota_alert(&self, session: &AgentSession) -> Option<String> {
         let now = now();
         let all = super::redraw::quotas(&self.workspace, now, &self.host);
-        let (_, quota) = all.iter().find(|(a, _)| *a == session.runtime)?;
+        let (_, quota) = all.readings.iter().find(|(a, _)| *a == session.runtime)?;
         let w = quota
             .windows
             .iter()

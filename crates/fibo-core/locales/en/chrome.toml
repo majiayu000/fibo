@@ -270,6 +270,15 @@
 "等你 {len}" = "Waiting {len}"
 
 [quota]
+"近 30 分钟 · 周额度已用 {from}% → {to}%" = "Last 30 min · Weekly usage {from}% → {to}%"
+"{name} 周额度用得较快" = "{name} weekly usage is rising quickly"
+"这台电脑上没有可定位的主对话" = "No parent conversation to show on this computer"
+"{name} 周 +{delta} 点 / 30m" = "{name} week +{delta} pp / 30m"
+"本机 Token 占比 · 不含缓存，含子线程" = "Local token share · Excludes cache, includes subthreads"
+"非缓存输入和输出合计 {tokens} Token" = "{tokens} uncached input and output tokens"
+"定位主对话「{title}」" = "Show parent conversation “{title}”"
+"{count} 个子线程" = "Subthreads: {count}"
+"主对话已不在当前工作区" = "The parent conversation is no longer in this workspace"
 "周" = "week"
 "月" = "month"
 "{n}天" = "{n}d"
