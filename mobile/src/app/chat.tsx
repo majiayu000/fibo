@@ -248,6 +248,9 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
   }
   const generation = useRef<string | null>(null);
   const last = useRef(0);
+  // Sent from further up, the words and their reply would land off screen, as if nothing went.
+  const list = useRef<FlatList>(null);
+  const toLatest = () => list.current?.scrollToOffset({ offset: 0, animated: false });
   last.current = messages.at(-1)?.seq ?? 0;
 
   // The newest page; again whenever the connection comes back, and when the terminal's
@@ -468,6 +471,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
       // Queued only once it is saved; otherwise the words stay in the box.
       try {
         await enqueue({ machine, terminal, session: to, text, device });
+        toLatest();
         showActionNotice('');
         return true;
       } catch {
@@ -479,6 +483,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
       text, at: Date.now() / 1000, queued: running, pictures: pictures.length, uris: pictures.map((p) => p.uri), how,
       after: last.current, generation: generation.current, sentTurn: displayedTurn,
     });
+    toLatest();
     try {
       const images = await upload(machine, terminal, pictures, device);
       // A line separate from the pictures: each CLI shows them as [Image #1] right before it.
@@ -655,6 +660,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
         <ActivityIndicator style={{ marginTop: 40 }} />
       ) : (
         <FlatList
+          ref={list}
           inverted
           // Let the history take the remaining space, even after a long reply.
           style={{ flex: 1, minHeight: 0 }}
@@ -714,6 +720,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
         <WaitPanel
           key={JSON.stringify([machine, device, terminal, ...approvalScope(card)])}
           view={view} canKey={supports(m, 'keys') && !starting && !!card?.session && !!instance}
+          reading={supports(m, 'keys') && !starting && !!card?.session && !instance}
           onKey={press} onTerminal={term.open}
         />
       )}
