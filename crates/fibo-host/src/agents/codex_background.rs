@@ -7,10 +7,12 @@ pub(super) fn left_running(tail: &str) -> bool {
     reports_running(tail) && !bottom(tail).any(|l| l.contains("esc to interrupt"))
 }
 
-/// The narrower UI can wrap the controls across multiple rows.
+/// Codex can wrap the shortcuts or clip the line after `/ps to view` in a narrow pane.
 pub(super) fn reports_running(tail: &str) -> bool {
-    bottom(tail).any(|l| l.contains("background terminal"))
-        && bottom(tail).any(|l| l.contains("/stop to close"))
+    let close = bottom(tail).any(|l| l.contains("/stop to close"));
+    bottom(tail).any(|l| {
+        l.contains("background terminal") && (close || l.contains(" running · /ps to view"))
+    })
 }
 
 fn bottom(tail: &str) -> impl Iterator<Item = &str> {
@@ -20,6 +22,19 @@ fn bottom(tail: &str) -> impl Iterator<Item = &str> {
 #[cfg(test)]
 mod tests {
     use super::left_running;
+
+    #[test]
+    fn a_narrow_side_pane_cuts_off_the_close_shortcut() {
+        let footer = "1 background terminal running · /ps to view · /s";
+        assert!(super::reports_running(footer));
+        assert!(left_running(footer));
+        assert!(left_running("2 background terminals running · /ps to view"));
+        assert!(left_running(
+            "1 background terminal running\n/stop to close"
+        ));
+        assert!(!left_running(&format!("esc to interrupt · {footer}")));
+        assert!(!left_running("› explain background terminals\n/ps to view"));
+    }
 
     /// The strategy, not the host, says who reads the screen: the host never names a CLI.
     #[test]
