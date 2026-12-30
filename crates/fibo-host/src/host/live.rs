@@ -341,6 +341,7 @@ pub(super) fn run_live(
     replies: Arc<Mutex<Vec<u8>>>,
     reaper: Reaper,
 ) {
+    let read_shutdown = host.resume_shutdown_reader(&id);
     let terminal = Arc::new(Mutex::new(live));
     host.terminals.insert(id.clone(), Arc::clone(&terminal));
     let shared_read = Arc::clone(shared);
@@ -358,6 +359,7 @@ pub(super) fn run_live(
             &shared_read,
             &id_read,
             initial_check,
+            read_shutdown,
         ) {
             log::warn!("terminal {id_read}: {e}");
         }
@@ -417,6 +419,7 @@ pub(super) fn pump(
     shared: &Shared,
     id: &str,
     mut quiet_at: Option<Instant>,
+    read_shutdown: Option<fn(&Vt) -> bool>,
 ) -> io::Result<()> {
     let mut bytes = vec![0; 64 * 1024];
     // A running turn ticks its working line every second, so its screen is never quiet:
@@ -450,15 +453,18 @@ pub(super) fn pump(
         let Live {
             marks, master, pid, ..
         } = &mut *live;
-        let finished = marks.scan(&bytes[..n], Instant::now());
+        let mut finished = marks.scan(&bytes[..n], Instant::now());
         let handoff_end =
             marks.take_handoff_prompt(|| master.foreground_group() == Some(*pid as i32));
         // Back at the prompt: nothing a program that died mid-run left on stays on.
-        let ends: Vec<usize> = handoff_end
-            .into_iter()
-            .chain(finished.iter().map(|f| f.end))
-            .collect();
-        let out = crate::prompt_modes::feed(&mut live.vt, &bytes[..n], &ends).into_owned();
+        let out = crate::prompt_modes::feed(
+            &mut live.vt,
+            &bytes[..n],
+            handoff_end,
+            &mut finished,
+            read_shutdown,
+        )
+        .into_owned();
         let response = std::mem::take(&mut *lock(&replies)?);
         if !response.is_empty() {
             live.input.reply(response);
