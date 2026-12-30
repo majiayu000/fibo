@@ -77,6 +77,7 @@ pub(super) fn key(a: Args) -> io::Result<()> {
             "它在等审批或问要不要信任文件夹，没有按键；这些由用户在窗口或手机上处理"
         )));
     }
+    super::handoff::past_the_user(&w, &id)?;
     expect_ok(rpc(&a.socket, &Request::SendKeys { id, keys })?)
 }
 

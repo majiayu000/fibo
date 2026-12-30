@@ -138,7 +138,11 @@ pub fn run_then_stay(shell: &str, command: &str, argument: Option<&str>) -> Vec<
     ]
 }
 
-pub fn run(shell: &str, command: &str) -> Vec<String> {
+pub fn run(shell: &str, command: &str, argument: Option<&str>) -> Vec<String> {
+    let command = match argument {
+        Some(argument) => format!("{command} {}", quote(argument)),
+        None => command.to_owned(),
+    };
     vec![
         shell.into(),
         "-NoLogo".into(),

@@ -68,6 +68,7 @@ Fibo 以前叫 Mooring：旧的 `mooring` 命令还能用。新写的命令一�
 | `fibo step list [--task <待办>] [--json]` | 每件事分成哪几步、谁在做、卡在哪；不写 `--task` 就是全部没收尾的 |
 | `fibo step set <步骤> [--task <待办>] [--session <会话>\|none] [--after <步骤,步骤>\|none] [--wait <等谁做什么> \| --ask <要用户定什么> \| --done <结果> [--left <没做到的>] \| --open] [--json]` | 加一步，或改同名的那一步，只改写了的那几项。`--open` 去掉 `--wait` `--ask` `--done`。写了 `--done` 会打印轮到谁。只记录，不启动也不催任何会话 |
 | `fibo step remove <步骤> [--task <待办>]` | 去掉一步，等它的步骤不再等它 |
+| `fibo handoff accept <编号> [--tasks <待办,待办>]` | 只给接手当总管的那个用：交接单上写着怎么用。你没收到交接单就用不到 |
 
 ### 其他命令
 

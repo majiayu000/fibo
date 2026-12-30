@@ -4,10 +4,12 @@
 //! while the starter is working or waiting on the user, and goes in once it is idle.
 //!
 //! Links and waiting reports follow a live host takeover and end when either terminal
-//! exits or its starter no longer owns the parent terminal.
+//! exits or its starter no longer owns the parent terminal. What 总管 started reports to 总管,
+//! whoever that is by then: its reports wait while nobody is, and through a handover
+//! (docs/decisions/2026-12-30-manager-handover.md).
 use fibo_core::content::{now, Turn};
 use fibo_core::hook::Event;
-use fibo_core::model::{ProcessState, Workspace};
+use fibo_core::model::{Manager, ProcessState, Workspace, MANAGER_SPACE};
 use fibo_core::protocol::{
     ControlTarget, HandedReport, HandedReportQueue, HandedReports, ReportLink, ReportRecipient,
 };
@@ -20,6 +22,8 @@ use std::sync::Arc;
 const LONGEST: usize = 6000;
 /// Reports for a starter that never goes idle; past this the oldest goes.
 const QUEUE: usize = 20;
+/// The same for 总管, which may be away for a while.
+const OFFICE_QUEUE: usize = 100;
 /// A report held back by half-typed words in its starter's input is tried again this often.
 pub(super) const DRAFT_AGAIN: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -37,13 +41,14 @@ struct Outbox {
 
 pub(super) struct Delivery {
     to: ReportRecipient,
+    terminal: String,
     pub(super) target: ControlTarget,
     report: Arc<HandedReport>,
 }
 
 impl Delivery {
     pub(super) fn terminal(&self) -> &str {
-        &self.to.terminal
+        &self.terminal
     }
 
     pub(super) fn text(&self) -> &str {
@@ -56,7 +61,68 @@ fn still_bound(parent: &ReportRecipient, w: &Workspace) -> bool {
         .is_some_and(|s| s.id == parent.session)
 }
 
+/// 总管 as somebody to report to. No terminal is called this, so a host from before it drops
+/// these links as it does any whose parent is gone.
+fn office() -> ReportRecipient {
+    ReportRecipient {
+        terminal: MANAGER_SPACE.into(),
+        session: String::new(),
+    }
+}
+fn is_office(to: &ReportRecipient) -> bool {
+    to.terminal == MANAGER_SPACE
+}
+/// Who reads what is sent to `to` now: the terminal and its conversation. Nobody while 总管
+/// has no conversation, and while another one checks what it takes over: what comes in then
+/// is not on the sheet it was given.
+fn reads(to: &ReportRecipient, w: &Workspace) -> Option<(String, String)> {
+    if !is_office(to) {
+        return Some((to.terminal.clone(), to.session.clone()));
+    }
+    if (w.handover()).is_some_and(|h| !h.stand(w, now()).needs_you()) {
+        return None;
+    }
+    match w.manager() {
+        Manager::Up {
+            terminal,
+            session: Some(s),
+        } => Some((terminal.id.clone(), s.id.clone())),
+        _ => None,
+    }
+}
+
 impl ReportBack {
+    /// Fibo's own words to 总管, whoever it is, in turn with the reports.
+    pub(super) fn tell_manager(&mut self, text: String) {
+        let queue = self.outbox.entry(office()).or_default();
+        queue.reports.push_back(Arc::new(HandedReport {
+            child: MANAGER_SPACE.into(),
+            text,
+        }));
+    }
+    /// How many of them wait.
+    pub(super) fn for_manager(&self) -> usize {
+        self.outbox.get(&office()).map_or(0, |q| q.reports.len())
+    }
+    /// What a host from before `office` wrote down: that terminal was 总管's.
+    fn move_to_office(&mut self, w: &Workspace) {
+        for link in self.links.values_mut() {
+            if w.is_manager_terminal(&link.parent.terminal) {
+                link.parent = office();
+            }
+        }
+        let own: Vec<_> = (self.outbox.keys())
+            .filter(|to| w.is_manager_terminal(&to.terminal))
+            // One being typed there is settled under the name it was sent with.
+            .filter(|to| !self.outbox[*to].sending)
+            .cloned()
+            .collect();
+        for to in own {
+            let reports = self.outbox.remove(&to).map(|q| q.reports);
+            let queue = self.outbox.entry(office()).or_default();
+            queue.reports.extend(reports.into_iter().flatten());
+        }
+    }
     /// From now on `child` reports only to the conversation the caller selected.
     pub(super) fn link(
         &mut self,
@@ -74,7 +140,12 @@ impl ReportBack {
                 "原来的父对话已不在这个终端，未设置自动汇报"
             )));
         }
-        let now = turn_end(w, child);
+        // Registered to the position from the start: this one may be replaced any time.
+        let parent = match w.is_manager_terminal(&parent.terminal) {
+            true => office(),
+            false => parent,
+        };
+        let now = turn_end(w, child, is_office(&parent));
         self.links.insert(
             child.into(),
             ReportLink {
@@ -147,8 +218,10 @@ impl ReportBack {
                 .iter()
                 .any(|t| t.id == id && t.state == ProcessState::Running)
         };
-        let available =
-            |parent: &ReportRecipient| running(&parent.terminal) && still_bound(parent, w);
+        self.move_to_office(w);
+        let available = |parent: &ReportRecipient| {
+            is_office(parent) || running(&parent.terminal) && still_bound(parent, w)
+        };
         self.links
             .retain(|child, l| running(child) && available(&l.parent));
         self.outbox.retain(|parent, queue| {
@@ -165,7 +238,7 @@ impl ReportBack {
             false
         });
         for (child, link) in self.links.iter_mut() {
-            let Some((key, text, event)) = turn_end(w, child) else {
+            let Some((key, text, event)) = turn_end(w, child, is_office(&link.parent)) else {
                 continue;
             };
             if link.last.as_ref() == Some(&key) {
@@ -177,13 +250,17 @@ impl ReportBack {
             }
             link.said = Some(text.clone());
             let queue = self.outbox.entry(link.parent.clone()).or_default();
-            if queue.reports.len() == QUEUE {
+            let room = match is_office(&link.parent) {
+                true => OFFICE_QUEUE,
+                false => QUEUE,
+            };
+            if queue.reports.len() >= room {
                 // Leave the report already handed to a writer in the queue until its receipt.
                 if let Some(dropped) = queue.reports.remove(usize::from(queue.sending)) {
                     log::warn!(
                         "report from {} to {}: report queue is full",
                         dropped.child,
-                        link.parent.session
+                        link.parent.terminal
                     );
                 }
             }
@@ -195,17 +272,19 @@ impl ReportBack {
         self.outbox
             .iter_mut()
             .filter_map(|(parent, queue)| {
-                if queue.sending || !idle(w, &parent.terminal) {
+                if queue.sending {
                     return None;
                 }
+                let (terminal, session) = reads(parent, w).filter(|(t, _)| idle(w, t))?;
                 let report = Arc::clone(queue.reports.front()?);
                 queue.sending = true;
                 Some(Delivery {
                     to: parent.clone(),
                     target: ControlTarget {
-                        session: parent.session.clone(),
-                        turn: w.current_turn(&parent.session).unwrap_or_default().into(),
+                        turn: w.current_turn(&session).unwrap_or_default().into(),
+                        session,
                     },
+                    terminal,
                     report,
                 })
             })
@@ -243,7 +322,8 @@ impl ReportBack {
 }
 
 /// The turn end `child`'s Agent shows now, keyed so each is reported once, and its report.
-fn turn_end(w: &Workspace, child: &str) -> Option<(String, String, Event)> {
+/// `manager`: 总管 reads it, whose answers for the user Fibo shows them first.
+fn turn_end(w: &Workspace, child: &str, manager: bool) -> Option<(String, String, Event)> {
     let s = w.current_agent(child)?;
     let c = w.content.get(&s.id)?;
     let event = crate::plugin_hooks::event(status::of(w, s, now()), c.turn)?;
@@ -256,6 +336,12 @@ fn turn_end(w: &Workspace, child: &str) -> Option<(String, String, Event)> {
                 reply => reply.to_owned(),
             },
             t!("要它接着做：fibo prompt {child} \"…\"；看画面：fibo read {child}", child),
+        ),
+        Event::Waiting if manager => (
+            t!("它在等回答：{question}", question = c.waiting.trim()),
+            t!(
+                "看画面：fibo read {child}；用户说过怎么定的，就 fibo prompt {child} --force \"…\"，Fibo 给用户看过、准了才发；没说过就先问用户", child
+            ),
         ),
         Event::Waiting => (
             t!("它在等回答：{question}", question = c.waiting.trim()),
@@ -530,6 +616,158 @@ mod tests {
             ReportBack::from_handoff(next.handoff()).plan(&w).is_empty(),
             "cannot duplicate a completed attempt"
         );
+    }
+
+    /// 总管 in `old` with a child running, and `new` beside it once `taking` over.
+    fn managed(taking: bool) -> Workspace {
+        let mut w = workspace();
+        w.agent_sessions.remove(0);
+        w.spaces.push(Space {
+            id: MANAGER_SPACE.into(),
+            name: "总管".into(),
+            cwd: "/r/manager".into(),
+        });
+        for id in ["old", "new"].into_iter().take(1 + usize::from(taking)) {
+            w.terminals.push(terminal(id));
+            w.tabs.push(Tab {
+                id: format!("tab-{id}"),
+                space: MANAGER_SPACE.into(),
+                default_task: None,
+                title: String::new(),
+                layout: Some(fibo_core::layout::Layout::Leaf(id.into())),
+            });
+            let s = format!("s-{id}");
+            w.agent_sessions.push(session(&s, id, Agent::Claude).into());
+            w.content
+                .insert(s, Arc::new(content(Turn::Completed, "", 1)));
+        }
+        w.manager_desk = Some(ManagerDesk {
+            handover: taking.then(|| Handover {
+                id: "3f2a9c".into(),
+                from: "old".into(),
+                to: "new".into(),
+                agent: Agent::Codex,
+                at: now(),
+                until: now() + 120,
+                left_out: vec![],
+                tries: 0,
+            }),
+            ..Default::default()
+        });
+        w
+    }
+    fn finishes(w: &mut Workspace, said: &str, started: u64) {
+        let done = content(Turn::Completed, said, started);
+        w.content.insert("c".into(), Arc::new(done));
+    }
+
+    /// 2026-12-30: a worker finished right after another 总管 took over, and nobody was told.
+    #[test]
+    fn what_the_old_manager_started_reports_to_the_new_one() {
+        let mut w = managed(false);
+        let mut r = ReportBack::default();
+        r.link(&w, "child", "old", "s-old").unwrap();
+        // While one takes over: a report then is on no sheet, so neither gets it yet.
+        w = managed(true);
+        finishes(&mut w, "价格算对了", 2);
+        assert!(r.plan(&w).is_empty(), "it waits for whoever is let in");
+        assert_eq!(r.for_manager(), 1);
+        // It took over; the old one and its terminal are gone.
+        w.manager_desk.as_mut().unwrap().handover = None;
+        w.tabs.retain(|t| t.id != "tab-old");
+        w.terminals.retain(|t| t.id != "old");
+        let mut sent = r.plan(&w);
+        assert_eq!(sent.len(), 1);
+        let delivery = sent.pop().unwrap();
+        assert_eq!(
+            (delivery.terminal(), &*delivery.target.session),
+            ("new", "s-new")
+        );
+        assert!(delivery.text().contains("价格算对了"));
+        r.finish(delivery, Ok(()));
+        // And its next turn too, over a live takeover of the host.
+        let json = serde_json::to_vec(&r.handoff()).unwrap();
+        let mut r = ReportBack::from_handoff(serde_json::from_slice(&json).unwrap());
+        finishes(&mut w, "第二轮", 3);
+        assert_eq!(r.plan(&w)[0].terminal(), "new");
+    }
+
+    #[test]
+    fn one_that_never_takes_over_leaves_the_reports_to_the_old_one() {
+        let mut w = managed(true);
+        let mut r = ReportBack::default();
+        r.link(&w, "child", "old", "s-old").unwrap();
+        finishes(&mut w, "价格算对了", 2);
+        assert!(r.plan(&w).is_empty());
+        let desk = w.manager_desk.as_mut().unwrap();
+        desk.handover.as_mut().unwrap().until = 1;
+        assert_eq!(r.plan(&w)[0].terminal(), "old", "it is still in office");
+    }
+
+    #[test]
+    fn reports_wait_while_nobody_is_the_manager() {
+        let mut w = managed(false);
+        let mut r = ReportBack::default();
+        r.link(&w, "child", "old", "s-old").unwrap();
+        w.terminals.retain(|t| t.id != "old");
+        w.tabs.clear();
+        for n in 0..OFFICE_QUEUE as u64 + 3 {
+            finishes(&mut w, &format!("第 {n} 轮"), 2 + n);
+            assert!(r.plan(&w).is_empty());
+        }
+        assert_eq!(r.for_manager(), OFFICE_QUEUE, "bounded, the oldest go");
+        w = managed(false);
+        assert_eq!(r.plan(&w).len(), 1);
+    }
+
+    /// A host from before this handed over links to 总管's own terminal.
+    #[test]
+    fn links_an_older_host_kept_move_to_the_position() {
+        let mut w = managed(false);
+        let old = ReportRecipient {
+            terminal: "old".into(),
+            session: "s-old".into(),
+        };
+        let mut r = ReportBack::from_handoff(Some(HandedReports {
+            links: [(
+                "child".to_owned(),
+                ReportLink {
+                    parent: old.clone(),
+                    last: None,
+                    said: None,
+                },
+            )]
+            .into(),
+            queued: vec![HandedReportQueue {
+                parent: old,
+                reports: vec![HandedReport {
+                    child: "child".into(),
+                    text: "换之前攒下的".into(),
+                }],
+            }],
+        }));
+        w.content
+            .insert("s-old".into(), Arc::new(content(Turn::Running, "", 1)));
+        assert!(r.plan(&w).is_empty());
+        w = managed(true);
+        w.manager_desk.as_mut().unwrap().handover = None;
+        let sent = r.plan(&w);
+        assert_eq!(
+            (sent[0].terminal(), sent[0].text()),
+            ("new", "换之前攒下的")
+        );
+        assert_eq!(r.links["child"].parent, office());
+    }
+
+    #[test]
+    fn a_question_tells_the_manager_that_fibo_asks_the_user() {
+        let mut w = managed(false);
+        let mut asking = content(Turn::Waiting, "", 2);
+        asking.waiting = "覆盖吗？".into();
+        w.content.insert("c".into(), Arc::new(asking));
+        let hint = |manager| turn_end(&w, "child", manager).unwrap().1;
+        assert!(hint(true).contains("Fibo 给用户看过"));
+        assert!(hint(false).contains("替它回答前先问用户"));
     }
 
     #[test]

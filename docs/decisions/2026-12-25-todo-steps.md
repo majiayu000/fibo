@@ -94,4 +94,6 @@ decision-makers: Fibo
 
 ## More Information
 
+2026-12-30：总管可以[换人](2026-12-30-manager-handover.md)。上面三处以那份为准：汇报登记给总管这个位置，不登记给它的终端；普通的 `fibo prompt` 不再问，带 `--force` 的由 Fibo 给用户看过才发，不再靠各家 CLI 的规则；「新对话」改叫「换人」，新的核对完旧的才结束。
+
 要重新打开这份决定：一周试用的结果，或者手机上也要有总管。相关：[会话状态的来源](2026-12-16-action-targets.md)、[验收支线由用户明确关联](2026-12-03-review-manual-branches.md)。

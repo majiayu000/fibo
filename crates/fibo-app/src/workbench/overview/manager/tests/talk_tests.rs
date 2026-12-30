@@ -11,7 +11,7 @@ const NARROW_W: f32 = 1000.;
 const NARROW_H: f32 = 700.;
 
 /// 总管's space with one terminal in `state`, and what was said in it when `said`.
-fn managed(state: ProcessState, exit: Option<i32>, said: bool) -> Workspace {
+pub(super) fn managed(state: ProcessState, exit: Option<i32>, said: bool) -> Workspace {
     let mut w = stepped(1);
     w.spaces.push(Space {
         id: MANAGER_SPACE.into(),
@@ -53,7 +53,7 @@ fn managed(state: ProcessState, exit: Option<i32>, said: bool) -> Workspace {
 fn starting(view: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
     view.read_with(cx, |w, _| w.overview.manager.talk.starting.is_some())
 }
-fn typing(view: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn typing(view: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
     view.update_in(cx, |w, window, cx| {
         (w.layout.panes.get("m")).is_some_and(|p| p.focus_handle(cx).is_focused(window))
     })

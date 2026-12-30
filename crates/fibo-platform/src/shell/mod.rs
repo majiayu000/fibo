@@ -64,9 +64,9 @@ pub fn run_then_stay(shell: &str, command: &str, argument: Option<&str>) -> Vec<
 }
 
 /// How to have `shell` run `command` and end with it, with the command's own exit status: for a
-/// terminal that is that one program's.
-pub fn run(shell: &str, command: &str) -> Vec<String> {
-    imp::run(shell, command)
+/// terminal that is that one program's. `argument` as in `run_then_stay`.
+pub fn run(shell: &str, command: &str, argument: Option<&str>) -> Vec<String> {
+    imp::run(shell, command, argument)
 }
 
 /// What a terminal's environment starts from: what logging in afresh gives, whatever started

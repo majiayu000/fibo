@@ -4,6 +4,7 @@ use std::io;
 mod archive;
 pub mod backup;
 mod keep_awake;
+mod manager_desk;
 mod outcome_turns;
 pub(crate) mod reclaim;
 mod requests;
@@ -321,6 +322,7 @@ impl Store {
         }
         scheduled::load(&self.0, &mut w, can_read("scheduled")?)?;
         task_steps::load(&self.0, &mut w, can_read("task_steps")?)?;
+        manager_desk::load(&self.0, &mut w, can_read("manager_desk")?)?;
         Ok(w)
     }
     #[cfg(test)]
@@ -476,6 +478,7 @@ impl Store {
         starts::save(tx, before, w)?;
         scheduled::save(tx, before, w)?;
         task_steps::save(tx, before, w)?;
+        manager_desk::save(tx, before, w)?;
         let order_changed = before.tabs.len() != w.tabs.len()
             || before.tabs.iter().zip(&w.tabs).any(|(a, b)| a.id != b.id);
         if order_changed {

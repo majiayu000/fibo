@@ -50,6 +50,7 @@ MOORING_FIXTURE_STEPS=1 (with MOORING_FIXTURE_BOARD, for its running turn) cuts 
 steps with `fibo step`, for Manager and ManagerStep; =many adds enough to fold some.
 MOORING_FIXTURE_MANAGER=1 with it has 总管 started, by a `claude` that prints a recorded
 conversation; without it Manager shows how one is started. =ended has that `claude` exit.
+ManagerPick, ManagerSheet, ManagerTaking, ManagerStuck, ManagerAnswer, in this order, show 换人.
 MOORING_FIXTURE_WORKTREES=1 gives the first two sessions long, nearly identical branches
 in linked worktrees. The third stays on the space's own branch.
 """

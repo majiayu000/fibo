@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 mod backup;
 mod events_text;
 mod explain;
+mod handoff;
 mod inspect;
 mod keys;
 mod list_text;
@@ -179,6 +180,12 @@ fibo todo note [<文字|->] [--task <待办>] [--due <日期>|none] [--done]
         usage: step::USAGE,
     },
     Command {
+        name: "handoff",
+        valued: &["tasks"],
+        switches: &[],
+        usage: handoff::USAGE,
+    },
+    Command {
         name: "remote",
         valued: &[
             "relay",
@@ -345,6 +352,7 @@ const SUMMARIES: &[(&str, &str)] = &[
     ("spaces", tk!("有哪些空间，各自的目录")),
     ("todo", tk!("待办：看、记一件事、写进展")),
     ("step", tk!("把一件待办分成几步，记下谁在做、谁等谁")),
+    ("handoff", tk!("接手当总管时交回执")),
     ("remote", tk!("手机和别的电脑：配对、状态、断开")),
     ("themes", tk!("主题：列出、检查")),
     ("plugins", tk!("插件：检查、安装、卸载、试跑")),
@@ -759,10 +767,11 @@ fn expect_ok(reply: Reply) -> io::Result<()> {
 /// The commands this module carries out; `main` sends each of them here.
 pub(crate) const DRIVES: &[&str] = &[
     "list", "read", "send", "prompt", "key", "wait", "explain", "events", "split", "run", "close",
-    "spaces", "todo", "step", "backup",
+    "spaces", "todo", "step", "handoff", "backup",
 ];
 pub fn run(cmd: &Command, args: impl Iterator<Item = String>) -> io::Result<()> {
     let a = Args::parse(args, cmd)?;
+    handoff::may_act(cmd.name, &a)?;
     match cmd.name {
         "list" => list(a),
         "read" => read(a),
@@ -778,6 +787,7 @@ pub fn run(cmd: &Command, args: impl Iterator<Item = String>) -> io::Result<()> 
         "spaces" => spaces::spaces(a),
         "todo" => todo(a),
         "step" => step::step(a),
+        "handoff" => handoff::handoff(a),
         "backup" => backup::backup(a),
         _ => Err(io::Error::other(usage())),
     }

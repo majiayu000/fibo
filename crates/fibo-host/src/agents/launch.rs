@@ -46,6 +46,30 @@ pub fn launch(
     pictures: &[String],
     resuming: bool,
 ) -> io::Result<(Vec<String>, Option<String>)> {
+    let (command, argument, message) = line(agent, command, prompt, pictures, resuming)?;
+    let argv = shell::run_then_stay(shell, &command, argument.as_deref());
+    Ok((argv, message))
+}
+
+/// `launch` for a terminal that ends with its Agent.
+pub fn launch_alone(
+    shell: &str,
+    agent: &str,
+    command: String,
+    prompt: Option<&str>,
+) -> io::Result<(Vec<String>, Option<String>)> {
+    let (command, argument, message) = line(agent, command, prompt, &[], false)?;
+    Ok((shell::run(shell, &command, argument.as_deref()), message))
+}
+
+/// The command, what follows it as one argument, and the first message as the CLI gets it.
+fn line(
+    agent: &str,
+    command: String,
+    prompt: Option<&str>,
+    pictures: &[String],
+    resuming: bool,
+) -> io::Result<(String, Option<String>, Option<String>)> {
     // Refuse before opening anything rather than report success after losing the message.
     let takes = takes(agent);
     if prompt.is_some() && resuming && !takes.message_resuming {
@@ -70,8 +94,7 @@ pub fn launch(
             text.clone()
         }
     };
-    let argv = shell::run_then_stay(shell, &command, argument.as_deref());
-    Ok((argv, message))
+    Ok((command, argument, message))
 }
 
 /// The command and first message to start `agent` with, `pictures` attached. No pictures:

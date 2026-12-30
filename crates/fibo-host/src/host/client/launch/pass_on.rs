@@ -8,7 +8,7 @@ use fibo_core::protocol::ChatMessage;
 use sha2::{Digest, Sha256};
 
 /// Messages read back, tool counts with them.
-const BACK: usize = 400;
+pub(in crate::host) const BACK: usize = 400;
 
 pub(super) fn dispatch(shared: &Shared, ask: PassOn) -> io::Result<Reply> {
     match ask {
@@ -135,7 +135,7 @@ fn read(shared: &Shared, session: &str) -> io::Result<String> {
     .text())
 }
 
-fn chat(
+pub(in crate::host) fn chat(
     shared: &Shared,
     session: &str,
     after: Option<i64>,

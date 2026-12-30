@@ -23,6 +23,14 @@ pub(in crate::workbench) struct Talk {
     pub(super) note: Option<String>,
     /// The conversation shown when 新对话 was pressed, until confirmed or cancelled.
     pub(super) again: Option<String>,
+    /// Who takes over, until it starts.
+    pub(super) changing: Option<super::handover::Changing>,
+    /// While one takes over, the old one's terminal is looked at.
+    pub(super) old_in_front: bool,
+    /// A handover being taken back to pick again: the same Agent, or None for any.
+    pub(super) after: Option<Option<Agent>>,
+    /// The handover and the end of its time a redraw is set for.
+    pub(super) awaited: Option<(String, u64)>,
     /// The page was just opened: the last conversation goes on by itself, once.
     opened: bool,
 }
@@ -61,6 +69,9 @@ impl Workbench {
     pub(in crate::workbench) fn talk_terminal(&self) -> Option<&str> {
         if !self.manager_open() || self.overview.manager.talk.hidden {
             return None;
+        }
+        if let Some(new) = self.taking_over_terminal() {
+            return Some(new);
         }
         match self.workspace.manager() {
             Manager::Up { terminal, .. } => Some(&terminal.id),
@@ -153,6 +164,7 @@ impl Workbench {
         if arrived {
             (talk.starting, talk.opened) = (None, false);
         }
+        self.keep_changing(cx);
         if self.linked_manager()
             || !self.manager_open()
             || !self.has_manager()
@@ -167,6 +179,8 @@ impl Workbench {
             ..
         } = self.workspace.manager()
             && (talk.opened || lost)
+            && self.workspace.handover().is_none()
+            && talk.changing.is_none()
             && talk.starting.is_none()
             && talk.note.is_none()
             && !self.agent_missing(last.runtime)
@@ -254,7 +268,7 @@ impl Workbench {
         if let Some(blocked) = status.filter(|s| s.blocked()) {
             return Some(blocked);
         }
-        if fibo_core::task_flow::asks_you(&self.workspace, now()) {
+        if self.desk_needs_you() || fibo_core::task_flow::asks_you(&self.workspace, now()) {
             return Some(Status::Waiting);
         }
         let unread = matches!(

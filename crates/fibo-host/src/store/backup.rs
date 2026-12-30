@@ -12,7 +12,7 @@ use std::{
 };
 
 /// Copied as empty tables. Everything else is copied whole, a table added later included.
-const LEFT_OUT: [&str; 16] = [
+const LEFT_OUT: [&str; 17] = [
     // Read again from the logs (`log_index`, `content`).
     "log_index",
     "log_scan_dirs",
@@ -30,6 +30,7 @@ const LEFT_OUT: [&str; 16] = [
     // messages and todos the host would send or start by itself.
     "close_requests",
     "scheduled",
+    "manager_desk",
     // Of terminals that ended with their host.
     "agent_starts",
     "pending_tasks",

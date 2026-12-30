@@ -2,7 +2,7 @@ use super::*;
 use crate::host::scheduled::tests::{gone, stopped, terminal_row};
 
 /// A host with one space of the user's, and what `f` puts in its workspace.
-fn host(f: impl FnOnce(&mut Workspace)) -> (Shared, std::path::PathBuf) {
+pub(super) fn host(f: impl FnOnce(&mut Workspace)) -> (Shared, std::path::PathBuf) {
     let (shared, root) = stopped(&[]);
     let mut h = lock(&shared).unwrap();
     let mut next = h.workspace.clone();
@@ -12,7 +12,7 @@ fn host(f: impl FnOnce(&mut Workspace)) -> (Shared, std::path::PathBuf) {
     (shared, root)
 }
 /// 总管's space and one terminal of it, as an earlier start left them.
-fn left(w: &mut Workspace, root: &std::path::Path, state: ProcessState) {
+pub(super) fn left(w: &mut Workspace, root: &std::path::Path, state: ProcessState) {
     let folder = crate::manager::write_folder(root).unwrap();
     w.spaces.push(Space {
         id: MANAGER_SPACE.into(),
@@ -29,6 +29,13 @@ fn left(w: &mut Workspace, root: &std::path::Path, state: ProcessState) {
         title: String::new(),
         layout: Some(Layout::Leaf("old".into())),
     });
+}
+
+fn new(agent: Agent) -> First<'static> {
+    First {
+        agent: Some(agent),
+        told: None,
+    }
 }
 
 #[test]
@@ -50,14 +57,28 @@ fn a_new_one_ends_with_its_agent_and_the_last_one_goes_on() {
         other => panic!("{other:?}"),
     };
     let claude = Agent::from_key("Claude");
-    let (script, start) = argv(launch(&w, Some(claude), "t".into(), folder.clone()).unwrap());
+    let (script, start) = argv(launch(&w, new(claude), "t".into(), folder.clone()).unwrap());
     assert!(
         !script.contains("exec "),
         "no shell is left after it: {script}"
     );
     assert_eq!((start.agent, start.resume), (claude, None));
+    // What it takes over goes on its command line, and it still ends with its Agent.
+    let told = First {
+        told: Some("- 交接 $HOME"),
+        ..new(claude)
+    };
+    let request = launch(&w, told, "t".into(), folder.clone()).unwrap();
+    let Request::LaunchTab { launch: tab, .. } = &request else {
+        panic!("{request:?}")
+    };
+    let Request::Launch { argv: line, .. } = &**tab else {
+        panic!("{tab:?}")
+    };
+    assert!(line.join(" ").contains("- 交接 $HOME") && !line.join(" ").contains("exec "));
+    assert_eq!(argv(request).1.prompt.as_deref(), Some("- 交接 $HOME"));
 
-    let none = launch(&w, None, "t".into(), folder.clone()).unwrap_err();
+    let none = launch(&w, First::default(), "t".into(), folder.clone()).unwrap_err();
     assert!(none.to_string().contains("还没有对话"), "{none}");
 
     let mut s = crate::host::tests::session("s-m", 1_000, None, false);
@@ -72,7 +93,7 @@ fn a_new_one_ends_with_its_agent_and_the_last_one_goes_on() {
         ..Default::default()
     };
     w.content.insert("s-m".into(), said.into());
-    let (script, start) = argv(launch(&w, None, "t".into(), folder.clone()).unwrap());
+    let (script, start) = argv(launch(&w, First::default(), "t".into(), folder.clone()).unwrap());
     assert!(script.contains(&cli), "{script}");
     assert_eq!(start.resume, Some(cli));
     gone(shared, root);
@@ -100,7 +121,7 @@ fn one_that_runs_is_left_alone_and_a_resend_starts_no_second() {
 }
 
 /// Exercise the real start lock and tab close, without ever spawning a process.
-fn place(shared: &Shared, request: Request) -> io::Result<Reply> {
+pub(super) fn place(shared: &Shared, request: Request) -> io::Result<Reply> {
     let Request::LaunchTab { launch, tab, .. } = request else {
         panic!("a tab")
     };
@@ -132,7 +153,7 @@ fn place(shared: &Shared, request: Request) -> io::Result<Reply> {
 fn ask(shared: &Shared, id: &str, replace: Option<&str>) -> io::Result<String> {
     let reply = start_with(
         shared,
-        Some(Agent::default()),
+        new(Agent::default()),
         id.into(),
         replace.map(str::to_owned),
         place,
@@ -196,7 +217,8 @@ fn a_start_without_a_replacement_field_does_not_own_the_running_manager() {
     assert_eq!(replace_terminal, None);
     let (shared, root) = host(|_| ());
     ask(&shared, "first", None).unwrap();
-    let reply = start_with(&shared, agent, terminal, replace_terminal, |_, _| {
+    let first = First { agent, told: None };
+    let reply = start_with(&shared, first, terminal, replace_terminal, |_, _| {
         panic!("must join")
     })
     .unwrap();
@@ -214,7 +236,7 @@ fn a_tab_changed_during_launch_does_not_close_its_new_occupant() {
     ask(&shared, "first", None).unwrap();
     let result = start_with(
         &shared,
-        Some(Agent::default()),
+        new(Agent::default()),
         "second".into(),
         Some("first".into()),
         |shared, request| {

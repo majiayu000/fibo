@@ -7,6 +7,7 @@ mod desktop;
 mod pass_on;
 pub(in crate::host) use agent_tab::AgentTab;
 pub(super) use desktop::agent_command;
+pub(in crate::host) use pass_on::{chat, BACK};
 
 // Git already serializes worktree creation. A phone checks the receipt again
 // while this lock is held, without queuing on an unfinished Git checkout.
