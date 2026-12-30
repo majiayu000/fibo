@@ -20,9 +20,11 @@ fn mine() -> &'static str {
     }
 }
 /// Fibo's own commands 总管 works with. Its CLI runs them without asking each time, in this
-/// folder only; `close`, `split`, `key` and `send` still ask as that CLI is set to.
-const COMMANDS: [&str; 8] = [
-    "spaces", "list", "read", "wait", "events", "step", "todo", "run",
+/// folder only; `close`, `split`, `key` and `send` still ask as that CLI is set to. What the
+/// user has to be asked, Fibo asks (`control/handoff.rs`): no CLI's own rules can say when,
+/// and each says it another way.
+const COMMANDS: [&str; 10] = [
+    "spaces", "list", "read", "wait", "events", "step", "todo", "run", "prompt", "handoff",
 ];
 /// How to write them, for a CLI that asks before a command it was not told of.
 const HELP: [&str; 3] = ["--help", "--skill", "--version"];
@@ -30,28 +32,19 @@ const HELP: [&str; 3] = ["--help", "--skill", "--version"];
 fn claude_settings() -> String {
     let allow: Vec<String> = COMMANDS
         .into_iter()
-        .chain(["prompt"])
         .chain(HELP)
         .map(|c| format!("Bash(fibo {c}:*)"))
         .collect();
-    let settings = serde_json::json!({
-        // `--force` answers somebody's question for the user.
-        "permissions": { "allow": allow, "ask": ["Bash(fibo * --force*)"] }
-    });
+    let settings = serde_json::json!({ "permissions": { "allow": allow } });
     format!("{settings:#}\n")
 }
 fn codex_rules() -> String {
     let commands: Vec<&str> = COMMANDS.into_iter().chain(HELP).collect();
     let commands = serde_json::json!(commands);
-    // A prefix cannot cover --force at every position after an arbitrary terminal id.
     format!(
         r#"prefix_rule(
     pattern = ["fibo", {commands}],
     decision = "allow",
-)
-prefix_rule(
-    pattern = ["fibo", "prompt"],
-    decision = "prompt",
 )
 "#
     )
@@ -108,14 +101,18 @@ mod tests {
         assert!(allow.iter().any(|a| a == "Bash(fibo run:*)"));
         assert!(!allow.iter().any(|a| a.as_str().unwrap().contains("close")));
         assert!(allow.iter().any(|a| a == "Bash(fibo prompt:*)"));
-        assert_eq!(settings["permissions"]["ask"][0], "Bash(fibo * --force*)");
+        // Fibo asks before an answer for the user, so no CLI has to: Codex never asking
+        // refused every message to a conversation (2026-12-30).
+        assert_eq!(settings["permissions"]["ask"], serde_json::Value::Null);
         let codex = read(".codex/rules/fibo.rules");
-        let allowed = codex
-            .lines()
-            .find(|line| line.contains(r#"["fibo", ["spaces","list","#))
-            .unwrap();
-        assert!(!allowed.contains(r#""prompt""#));
-        assert!(codex.contains("pattern = [\"fibo\", \"prompt\"],\n    decision = \"prompt\""));
+        for command in COMMANDS {
+            assert!(allow
+                .iter()
+                .any(|a| *a == format!("Bash(fibo {command}:*)")));
+            assert!(codex.contains(&format!("{command:?}")), "{command}");
+        }
+        assert!(codex.matches("decision").count() == 1 && codex.contains(r#""allow""#));
+        assert!(!codex.contains("close") && !codex.contains("\"send\""));
 
         std::fs::write(folder.join("AGENTS.md"), "an older Fibo's").unwrap();
         std::fs::write(folder.join(MINE), "只用 Codex 改代码").unwrap();

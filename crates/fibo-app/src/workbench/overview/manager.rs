@@ -9,6 +9,10 @@ use fibo_core::task_flow::{self, Flow, FlowBox, FlowStep, StepState};
 mod detail;
 mod flow;
 mod grid;
+mod handover;
+#[cfg(feature = "visual-test")]
+#[path = "../visual/handover.rs"]
+mod handover_scenes;
 mod talk;
 mod talk_view;
 

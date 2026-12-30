@@ -37,6 +37,11 @@ impl Workbench {
                 | "Manager"
                 | "ManagerLight"
                 | "ManagerStep"
+                | "ManagerPick"
+                | "ManagerSheet"
+                | "ManagerTaking"
+                | "ManagerStuck"
+                | "ManagerAnswer"
         );
         self.go(Navigate::Fixture(overview), cx);
         self.overview.manager.on = false;
@@ -144,6 +149,10 @@ impl Workbench {
                 self.visual_manager(Some(("steps1", "节点尺寸")), cx);
             }
             "ManagerStep" => self.visual_manager(Some(("steps1", "节点尺寸")), cx),
+            // MOORING_FIXTURE_MANAGER with it: 换人, from who to how it stops.
+            "ManagerPick" | "ManagerSheet" | "ManagerTaking" | "ManagerStuck" | "ManagerAnswer" => {
+                self.visual_handover(name, cx)
+            }
             // The board: a card's drawer, an accepted drop with 撤销, a refused one.
             "BoardDrawer" => {
                 use super::board::Column;

@@ -22,6 +22,7 @@ impl Workbench {
             })
             .child(self.talk_bar(alone, cx))
             .children(self.answer_context(cx))
+            .children(self.desk_view(cx))
             .when_some(
                 terminal.filter(|id| talk.again.as_deref() == Some(*id)),
                 |d, id| d.child(self.talk_again(id, cx)),
@@ -136,7 +137,7 @@ impl Workbench {
         // What a list calls 等你验收 is an answer to read here, with nothing to accept.
         let said = status.filter(|s| s.blocked() || s.moving());
         let up = match manager {
-            _ if self.linked_manager() => None,
+            _ if self.linked_manager() || self.workspace.handover().is_some() => None,
             Manager::Up { terminal, .. } => Some(terminal.id.clone()),
             _ => None,
         };
@@ -185,14 +186,19 @@ impl Workbench {
             }))
             .child(div().flex_1())
             .when_some(up, |d, terminal| {
-                d.child(small("manager-again", t!("新对话")).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        let talk = &mut this.overview.manager.talk;
-                        talk.again =
-                            (talk.again.as_ref() != Some(&terminal)).then(|| terminal.clone());
-                        cx.notify();
-                    },
-                )))
+                d.child(
+                    small("manager-again", t!("换人"))
+                        .tooltip(diagnostics::tip(vec![
+                            t!("换一家接着当总管，或者同一家开个新对话").into(),
+                        ]))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let talk = &mut this.overview.manager.talk;
+                            talk.again =
+                                (talk.again.as_ref() != Some(&terminal)).then(|| terminal.clone());
+                            talk.changing = None;
+                            cx.notify();
+                        })),
+                )
             })
             .children(self.manager_rules(cx).map(|path| {
                 small("manager-rules", t!("我的规则"))
@@ -227,16 +233,21 @@ impl Workbench {
         replace_terminal: Option<&str>,
         cx: &Context<Self>,
     ) -> Vec<gpui::AnyElement> {
+        let same = self.workspace.manager().agent();
         offered
             .map(|a| (a, !self.agent_missing(a)))
             .map(|(agent, here)| {
                 let ink = T::color(if here { T::link() } else { T::muted() });
                 let name = self.host.agent_name(agent);
                 let mark = crate::workbench::board::agent_mark_in(agent, &name, ink, T::SMALL);
-                let name = if here {
-                    name
-                } else {
-                    t!("{name}（没装）", name)
+                let name = match replace_terminal {
+                    _ if !here => t!("{name}（没装）", name),
+                    Some(_) if same == Some(agent) => t!("{name} 开新对话", name),
+                    // Said where it is chosen: whether it can is not known yet.
+                    Some(_) if !agent.spec().is_some_and(|s| s.took_over) => {
+                        t!("{name}（没试过）", name)
+                    }
+                    _ => name,
                 };
                 let place = format!("manager-with-{}", self.host.agent_executable(agent));
                 let replace_terminal = replace_terminal.map(str::to_owned);
@@ -245,7 +256,7 @@ impl Workbench {
                     .px(px(T::S4))
                     .text_color(ink)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.start_manager(Some(agent), replace_terminal.clone(), cx)
+                        this.pick_manager(agent, replace_terminal.clone(), cx)
                     }))
                     .into_any_element()
             })
@@ -259,7 +270,7 @@ impl Workbench {
             .partition(|a| !self.agent_missing(*a));
         if here.is_empty() { missing } else { here }
     }
-    /// 新对话, before it takes the place of the one there is.
+    /// 换人, before one takes the place of the one there is.
     fn talk_again(&self, terminal: &str, cx: &Context<Self>) -> gpui::Div {
         let manager = self.workspace.manager();
         let agent = match manager {
@@ -269,6 +280,9 @@ impl Workbench {
             _ => self.workspace.settings.default_agent,
         };
         let words = match manager.idle(&self.workspace) {
+            _ if self.workspace.manager_desk.is_some() => {
+                t!("换谁接着当总管？进度、待办和你的规矩都跟着走，交接单先给你看。")
+            }
             true => t!("现在这个对话会结束，记下的步骤都还在。用谁开始新的："),
             false => t!("它正在做事，开新对话会打断它；记下的步骤都还在。用谁开始新的："),
         };

@@ -179,4 +179,6 @@ fn arrows_do_not_pick_a_card_out_of_sight(cx: &mut TestAppContext) {
     });
 }
 
+#[cfg(unix)]
+mod handover_tests;
 mod talk_tests;

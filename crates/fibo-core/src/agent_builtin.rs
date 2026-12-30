@@ -19,6 +19,7 @@ pub(super) fn builtin() -> Vec<AgentSpec> {
         answers: None,
         input_hint: vec![],
         asks_limits: false,
+        took_over: false,
     };
     let marked = |spec: AgentSpec, markers: &[&str], pins_own| AgentSpec {
         prompt: PromptLine {
@@ -34,6 +35,7 @@ pub(super) fn builtin() -> Vec<AgentSpec> {
         marked(
             AgentSpec {
                 asks_limits: true,
+                took_over: true,
                 ..spec("Codex", "Codex", "codex", "codex", "codex resume {id}")
             },
             &["›", "»"],
@@ -44,6 +46,7 @@ pub(super) fn builtin() -> Vec<AgentSpec> {
                 // Its daemon runs `--bg` and `/fork` sessions outside any terminal.
                 attach: Some("claude attach {id}".into()),
                 asks_limits: true,
+                took_over: true,
                 ..spec(
                     "Claude",
                     "Claude Code",

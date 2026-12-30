@@ -3,6 +3,13 @@
 //! stops at a turn that has moved on, since nobody would have read it against the new one.
 use super::*;
 
+/// Whether a message would be typed into `id` now: an approval or a menu takes none.
+pub(in crate::host) fn takes_a_message(host: &Host, id: &str) -> io::Result<()> {
+    let terminal =
+        (host.terminals.get(id)).ok_or_else(|| io::Error::other("terminal not found"))?;
+    message_allowed(host, &*lock(terminal)?, id)
+}
+
 pub(in crate::host::client) fn send(
     shared: &Shared,
     id: &str,

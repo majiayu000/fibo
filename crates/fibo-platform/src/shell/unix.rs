@@ -74,12 +74,20 @@ pub fn run_then_stay(shell: &str, command: &str, argument: Option<&str>) -> Vec<
 
 /// The shell stays the program's parent, as in `run_then_stay`: replaced by it, the terminal's
 /// own process would be the program, which reads as a shell at its prompt.
-pub fn run(shell: &str, command: &str) -> Vec<String> {
-    let script = match status(shell) {
-        Some(status) => format!("{command}; exit {status}"),
+pub fn run(shell: &str, command: &str, argument: Option<&str>) -> Vec<String> {
+    let command = match argument {
+        Some(_) => format!("{command} \"$1\""),
         None => command.to_owned(),
     };
-    vec![shell.into(), "-l".into(), "-i".into(), "-c".into(), script]
+    let script = match status(shell) {
+        Some(status) => format!("{command}; exit {status}"),
+        None => command,
+    };
+    let mut argv = vec![shell.into(), "-l".into(), "-i".into(), "-c".into(), script];
+    if let Some(argument) = argument {
+        argv.extend([shell.to_owned(), argument.to_owned()]);
+    }
+    argv
 }
 
 /// How this shell spells the last command's exit status; None for one not known here.
@@ -241,7 +249,7 @@ mod tests {
             if !std::path::Path::new(shell).exists() {
                 continue;
             }
-            let argv = run(shell, "sh -c 'exit 7'");
+            let argv = run(shell, "sh -c 'exit 7'", None);
             assert_eq!(&argv[..4], [shell, "-l", "-i", "-c"]);
             let status = std::process::Command::new(shell)
                 .args(["-c", &argv[4]])
@@ -249,7 +257,7 @@ mod tests {
                 .unwrap();
             assert_eq!(status.code(), Some(7), "{shell}");
         }
-        assert_eq!(run("/usr/bin/nu", "codex")[4], "codex");
+        assert_eq!(run("/usr/bin/nu", "codex", None)[4], "codex");
     }
 
     /// A terminal opened inside a desktop session can still reach it: open a browser, paste an

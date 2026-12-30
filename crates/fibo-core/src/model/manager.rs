@@ -56,12 +56,13 @@ impl Workspace {
     pub fn is_manager_terminal(&self, id: &str) -> bool {
         self.manager_space().is_some() && self.terminal_home(id) == Some(MANAGER_SPACE)
     }
-    /// 总管 as it is now. While one is being replaced by a new one there are two tabs: the
-    /// newer one counts.
+    /// 总管 as it is now. With two tabs the newer one counts, but not one that is only taking
+    /// over: until its receipt is good the old one is 总管.
     pub fn manager(&self) -> Manager<'_> {
         let terminal = (self.tabs.iter().rev())
             .filter(|t| t.space == MANAGER_SPACE)
             .filter_map(|t| t.layout.as_ref()?.ids().into_iter().next())
+            .filter(|id| !self.takes_over(id))
             .find_map(|id| self.terminals.iter().find(|t| t.id == id));
         if let Some(terminal) = terminal
             && matches!(
@@ -90,8 +91,13 @@ impl Workspace {
     /// one nobody spoke in.
     fn manager_last(&self) -> Option<&AgentSession> {
         let folder = self.manager_folder()?;
+        let new = self.handover().and_then(|h| self.current_agent(&h.to));
+        let passed = |s: &AgentSession| {
+            new.is_some_and(|new| new.id == s.id)
+                || (self.manager_desk.as_ref()).is_some_and(|d| d.passed_over.contains(&s.id))
+        };
         (self.agent_sessions.iter())
-            .filter(|s| s.cwd == folder)
+            .filter(|s| s.cwd == folder && !passed(s))
             .filter(|s| self.content.get(&s.id).is_some_and(|c| !c.asks.is_empty()))
             .max_by_key(|s| self.session_updated(s))
             .map(|s| &**s)

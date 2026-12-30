@@ -1,7 +1,7 @@
 //! Open, validate and stage the workspace before the host starts serving.
 use super::{
-    db_error, keep_awake, outcome_turns, requests, scheduled, settled_pins, starts, task_steps,
-    Store, SCHEMA_VERSION,
+    db_error, keep_awake, manager_desk, outcome_turns, requests, scheduled, settled_pins, starts,
+    task_steps, Store, SCHEMA_VERSION,
 };
 use fibo_core::model::{ProcessState, Workspace};
 use rusqlite::{Connection, OpenFlags};
@@ -117,6 +117,7 @@ impl Store {
         db.execute_batch(starts::TABLE).map_err(db_error)?;
         db.execute_batch(scheduled::TABLE).map_err(db_error)?;
         db.execute_batch(task_steps::TABLE).map_err(db_error)?;
+        db.execute_batch(manager_desk::TABLE).map_err(db_error)?;
         db.execute_batch(keep_awake::TABLE).map_err(db_error)?;
         check_tab_layout(root, &db)?;
         if version != SCHEMA_VERSION {
@@ -176,6 +177,7 @@ impl Store {
             }
         }
         workspace.settle_interrupted_schedule(fibo_core::time::now());
+        workspace.settle_lost_handover();
         workspace.revision += 1;
         Self::write_workspace(&self.0, &before, &workspace, None)?;
         Ok(workspace)

@@ -492,6 +492,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             terminal,
             replace_terminal,
         } => super::manager::start(shared, agent, terminal, replace_terminal),
+        Request::ManagerDesk(ask) => super::manager::desk::dispatch(shared, ask),
         request @ (Request::Chat { .. }
         | Request::ToolCalls { .. }
         | Request::ToolCall { .. }

@@ -30,6 +30,7 @@ macro_rules! rest_fields {
             scheduled,
             due_start_times,
             task_steps,
+            manager_desk,
             review_branches,
             spaces,
             tasks,

@@ -5,6 +5,7 @@ pub(super) fn send(a: Args) -> io::Result<()> {
     let w = workspace(&a.socket)?;
     let id = resolve(&w, a.arg(0, t!("终端"))?)?;
     let text = a.text(1)?;
+    super::handoff::past_the_user(&w, &id)?;
     if let Some(note) = super::keys::startup_menu(&a.socket, &id)? {
         return Err(io::Error::other(note));
     }
@@ -39,6 +40,9 @@ pub(super) fn prompt(a: Args) -> io::Result<()> {
         return Err(io::Error::other(t!(
             "Agent 正在等你回答，没有发送；请先处理审批，普通问题可用 --force 代答"
         )));
+    }
+    if let Some(by) = super::handoff::manager(&w).filter(|_| phase_before == Phase::Waiting) {
+        return super::handoff::ask_user(&a, by, session, text);
     }
     expect_ok(rpc(
         &a.socket,

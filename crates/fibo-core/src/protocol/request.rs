@@ -248,6 +248,9 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         replace_terminal: Option<String>,
     },
+    /// 换人 and what 总管 asks the user (`crate::handover`). Offered where the workspace has
+    /// a `manager_desk`; a host from before it refuses.
+    ManagerDesk(crate::handover::DeskAsk),
     /// Starts ordinary work for a to-do beside an observed pane, in one host transaction.
     LaunchTaskSplit {
         launch: Box<Request>,

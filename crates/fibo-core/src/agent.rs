@@ -250,6 +250,10 @@ pub struct AgentSpec {
     /// Whether the host can ask its account for the usage limits as they are now, free of
     /// charge (`fibo-host` `agents/limits.rs`). A declaration has no way to.
     pub asks_limits: bool,
+    /// Whether it was seen to take over as 总管 (docs/decisions/2026-12-30-manager-handover.md):
+    /// it says what is in hand, hands out nothing twice, asks nothing the user settled, passes
+    /// messages on and gets its reports. One that was not is offered too, and said to be untried.
+    pub took_over: bool,
 }
 
 /// Keys that interrupt a CLI's running turn, for one where Ctrl-C does something else.
@@ -768,6 +772,7 @@ fn declare(file: &Path, home: &Path, known: &[AgentSpec]) -> Result<AgentSpec, S
         answers: d.answers,
         input_hint: d.input_hint,
         asks_limits: false,
+        took_over: false,
     })
 }
 

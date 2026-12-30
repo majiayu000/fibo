@@ -86,6 +86,9 @@ def fake_claude(root, home):
     ends = os.environ['MOORING_FIXTURE_MANAGER'] == 'ended'
     (folder / 'claude').write_text(f'#!/bin/sh\ncat {folder}/talk\n' + ('exit 1\n' if ends else 'exec cat >/dev/null\n'))
     (folder / 'claude').chmod(0o755)
+    # Who takes over from it, on ManagerTaking.
+    (folder / 'codex').write_text('#!/bin/sh\nprintf "%s\\n" "" "› 收到交接单" "" "• 先不动手，把手上的 5 件核对一遍" ""\nexec cat >/dev/null\n')
+    (folder / 'codex').chmod(0o755)
     with (home / '.zprofile').open('a') as f:
         f.write(f'export PATH="$PATH:{folder}"\n')
 

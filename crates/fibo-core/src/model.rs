@@ -68,6 +68,10 @@ pub struct Workspace {
     /// The steps todos are cut into (`model/task_steps.rs`). None: a host from before them.
     #[serde(default, deserialize_with = "task_steps::read_steps")]
     pub task_steps: Option<TaskSteps>,
+    /// What belongs to 总管 as a position (`model/manager_desk.rs`). None: a host from before
+    /// it, which replaces one 总管 by another at once.
+    #[serde(default)]
+    pub manager_desk: Option<ManagerDesk>,
     /// A manually linked branch session ID and its parent session ID.
     #[serde(default)]
     pub review_branches: std::collections::BTreeMap<String, String>,
@@ -693,6 +697,10 @@ pub use agent_start::{AgentStart, EndedStart};
 pub use content_map::ContentMap;
 pub use history::History;
 pub use manager::{MANAGER_RULES, MANAGER_SPACE, Manager};
+mod manager_desk;
+#[cfg(test)]
+pub(crate) use manager_desk::tests::changing as manager_desk_changing;
+pub use manager_desk::{AnswerAsk, HANDOVER_PATIENCE, Handover, HandoverStand, ManagerDesk};
 pub use outcome_versions::OutcomeVersions;
 mod edit;
 pub use edit::{AgentRun, Edit, RunStamp, SeenSession, Setting, SpaceRemoval};

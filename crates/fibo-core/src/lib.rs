@@ -17,6 +17,7 @@ pub mod effect;
 pub mod face;
 pub mod git;
 pub mod git_head;
+pub mod handover;
 pub mod hook;
 pub mod launch;
 pub mod layout;

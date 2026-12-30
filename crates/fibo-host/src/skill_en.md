@@ -68,6 +68,7 @@ Handing out work and following it up has an Agent of its own, the manager: the M
 | `fibo step list [--task <todo>] [--json]` | Each task's steps, who has them and where they are stuck; without `--task`, every open one |
 | `fibo step set <step> [--task <todo>] [--session <conversation>\|none] [--after <step,step>\|none] [--wait <on whom, for what> \| --ask <what the user decides> \| --done <result> [--left <not covered>] \| --open] [--json]` | Add a step, or change the one with that name; only the parts you name change. `--open` takes back `--wait`, `--ask` and `--done`. `--done` prints whose turn it is. Only records: starts and prompts nothing |
 | `fibo step remove <step> [--task <todo>]` | Take a step off; what waited for it no longer does |
+| `fibo handoff accept <id> [--tasks <todo,todo>]` | Only for an Agent taking over as the manager; its handover sheet says how. Without one you never need it |
 
 ### Other commands
 
