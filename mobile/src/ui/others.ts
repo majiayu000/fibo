@@ -22,9 +22,12 @@ export function otherCards(m: Machine): Shown[] {
   });
 }
 
-/** Where a tap on it goes: its terminal, or the conversation alone. */
-export const chatParams = (machine: string, c: Shown): { machine: string; terminal: string } | { machine: string; session: string } =>
-  c.other && c.session ? { machine, session: c.session } : { machine, terminal: c.id };
+/** A terminal can change hands between the tap and the first list. Only an unbound row
+ *  follows the terminal alone. A history row has no real terminal. */
+export function chatParams(machine: string, c: Shown) {
+  if (!c.session) return { machine, terminal: c.id };
+  return c.other ? { machine, session: c.session } : { machine, terminal: c.id, session: c.session };
+}
 
 /** An Agent that was asked for and is not up: worth a row while it may need you, or has words to give back. */
 export const launchShown = (c: Card) => !!c.launch && (c.launch.state !== 'exited' || !!c.launch.prompt);
