@@ -71,7 +71,8 @@ test('search finds them, and each opens by its session', () => {
   const a = arrange([machine({ others: [asks, other('old', { title: '修登录' })] })], []);
   const [found] = searchCards(a, '修登录', null);
   expect(chatParams('m', found.c)).toEqual({ machine: 'm', session: 'old' });
-  expect(chatParams('m', { id: 'pty', session: 's1' } as Card)).toEqual({ machine: 'm', terminal: 'pty' });
+  expect(chatParams('m', { id: 'pty', session: 's1' } as Card)).toEqual({ machine: 'm', terminal: 'pty', session: 's1' });
+  expect(chatParams('m', { id: 'pty', session: null } as Card)).toEqual({ machine: 'm', terminal: 'pty' });
 });
 
 test('an Agent that did not come up keeps a row with its words; the count of what needs you is the computer’s', () => {
@@ -80,6 +81,7 @@ test('an Agent that did not come up keeps a row with its words; the count of wha
   const m = machine({ cards: [card('f', 'failed', '修登录\n第二行'), card('quit', 'exited'), card('kept', 'exited', '写测试'), { id: 'sh', phase: 'shell', cwd: '/x', space: 's', tab: '' }] });
   const shelf = shelve(arrange([m], []), null);
   expect(shelf.ahead.map((i) => i.c.id)).toEqual(['f']);
+  expect(chatParams(m.id, shelf.ahead[0].c)).toEqual({ machine: 'm', terminal: 'f' });
   expect(shelf.behind.map((i) => i.c.id)).toEqual(['kept']);
   expect([shelf.acts, shelf.waiting, pulse(shelf).urgent]).toEqual([0, 0, false]);
   expect([statusWord(shelf.ahead[0].c), rowDetail(shelf.ahead[0].c)]).toEqual(['没启动起来', '修登录']);

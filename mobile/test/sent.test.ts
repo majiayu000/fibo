@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { keepNewest, pairLogged, picturesFor, sameWords, sendTarget, shownWords, wordsBeside, type SentPictures } from '../src/ui/sent';
+import type { Card } from '../src/remote/types';
+import { keepNewest, messageTargets, pairLogged, picturesFor, sameWords, shownWords, wordsBeside, type SentPictures } from '../src/ui/sent';
 
 test('a message with pictures is found wherever the CLI put their tags', () => {
   // Claude Code on the real phone, 11-08: the words first, the tag after.
@@ -51,11 +52,12 @@ test('picture-only bubbles have no copy gesture, but captions and tap actions st
 });
 
 test('written while the computer is away, a message still knows its conversation', () => {
-  expect(sendTarget('s1', true, 's2')).toBe('s1');
-  expect(sendTarget(null, false, 's2')).toBe('s2');
-  // Online the page reads the conversation itself; until then there is none to send to.
-  expect(sendTarget(null, true, 's2')).toBe(null);
-  expect(sendTarget(null, false, undefined)).toBe(null);
+  const live = { state: 'live', session: 's2', card: { session: 's2' } as Card } as const;
+  expect(messageTargets('s1', true, live)).toEqual({ draftSession: 's1', sendSession: 's1' });
+  expect(messageTargets(null, false, live)).toEqual({ draftSession: 's2', sendSession: 's2' });
+  expect(messageTargets(null, true, live)).toEqual({ draftSession: 's2', sendSession: null });
+  expect(messageTargets(null, false, { ...live, card: undefined })).toEqual({ draftSession: 's2', sendSession: null });
+  expect(messageTargets(null, false, { state: 'live', session: undefined })).toEqual({ draftSession: null, sendSession: null });
 });
 
 test('a bubble uses exact uploaded paths, and keeps ambiguous image tags as labels', () => {
