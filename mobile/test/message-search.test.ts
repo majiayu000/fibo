@@ -94,7 +94,8 @@ describe('asking the computers', () => {
 describe('a found message', () => {
   test('opens the terminal only while its card still shows that conversation', () => {
     const m = { id: 'mac', cards: [{ id: 't1', session: 's1' }, { id: 't2', session: 'new' }] } as unknown as Machine;
-    expect(chatOf(m, hit('s1', { terminal: 't1' }))).toEqual({ machine: 'mac', terminal: 't1' });
+    expect(chatOf(m, hit('s1', { terminal: 't1' }))).toEqual({ machine: 'mac', terminal: 't1', session: 's1' });
+    expect(chatOf(m, hit('s1', { terminal: 'old' }))).toEqual({ machine: 'mac', terminal: 't1', session: 's1' });
     expect(chatOf(m, hit('s2', { terminal: 't2' }))).toEqual({ machine: 'mac', session: 's2' });
     expect(chatOf(m, hit('closed'))).toEqual({ machine: 'mac', session: 'closed' });
   });

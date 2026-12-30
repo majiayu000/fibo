@@ -55,7 +55,7 @@ import { agentName } from '@/ui/status';
 import { UnsentLine } from '@/ui/unsentLine';
 import { useStopUnsure } from '@/ui/useStopUnsure';
 import { useWordsFollow } from '@/ui/useWordsFollow';
-import { sendTarget } from '@/ui/sent';
+import { messageTargets } from '@/ui/sent';
 import { UserLine } from '@/ui/userLine';
 import { useTheme } from '@/ui/theme';
 import { useFiles } from '@/ui/useFiles';
@@ -146,7 +146,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const clearError = useCallback(() => setError(''), []);
-  const draftSession = sendTarget(session, online, target.state === 'live' ? card?.session : cardSession);
+  const { draftSession, sendSession } = messageTargets(session, online, target);
   const draftTarget = useMemo(() => ({ machine, device, terminal, session: draftSession }), [machine, device, terminal, draftSession]);
   const outbox = useMemo(
     () => unsentItems.filter((u) => u.machine === machine && u.terminal === terminal && u.session === draftSession),
@@ -454,7 +454,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
       showActionNotice('');
       return true;
     }
-    const to = draftSession;
+    const to = sendSession;
     // Picked back up and not yet running there: the words stay in the box.
     if (!to || !device || (online && card && card.session !== to)) {
       showActionNotice(tr('尚未识别对话，暂时不能发送'));
