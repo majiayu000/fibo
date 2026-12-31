@@ -1,6 +1,48 @@
 use super::*;
 
 #[test]
+fn a_resume_waits_for_its_own_directory_instead_of_running_in_the_space() {
+    let h = Host::start();
+    h.setup();
+    let root = h.root.canonicalize().unwrap();
+    let folder = root.join("old worktree");
+    let marker = root.join("actual-cwd");
+    let script = format!(
+        "pwd -P > {}; exec /bin/sleep 60",
+        fibo_platform::shell::quote(marker.to_str().unwrap())
+    );
+    let mut request = h.launch("resume", &script);
+    let Request::Launch { cwd, start, .. } = &mut request else {
+        unreachable!()
+    };
+    *cwd = folder.to_str().unwrap().into();
+    *start = Some(AgentStart::resuming(Agent::Claude, &ids::<1>()[0]));
+    let ran_in = || {
+        wait_for(&h, "the resume printed its working directory", |_| {
+            fs::metadata(&marker).is_ok_and(|m| m.len() > 0)
+        });
+        PathBuf::from(fs::read_to_string(&marker).unwrap().trim_end())
+    };
+
+    match h.call(request.clone()) {
+        Ok(_) => panic!("resume ran in {:?} while {folder:?} was gone", ran_in()),
+        Err(e) => assert!(e.to_string().contains("这段对话的目录已经不在了"), "{e}"),
+    }
+    assert!(h.workspace().terminals.is_empty());
+    fs::create_dir(&folder).unwrap();
+    h.call(request.clone()).unwrap();
+    assert_eq!(ran_in(), folder);
+    // Retrying this same launch must still return its receipt after a move.
+    fs::rename(folder, root.join("moved")).unwrap();
+    h.call(request).unwrap();
+    assert_eq!(h.workspace().terminals.len(), 1);
+    h.call(Request::Stop {
+        id: "resume".into(),
+    })
+    .unwrap();
+}
+
+#[test]
 fn worktree_cleanup_rechecks_merge_dirty_in_use_ignored_data_and_space_folders() {
     use std::path::Path;
 
@@ -171,7 +213,7 @@ fn worktree_cleanup_rechecks_merge_dirty_in_use_ignored_data_and_space_folders()
     assert!(matches!(reclaim(&whole, true).unwrap(), Reply::Ok));
     assert!(!whole.exists());
     assert!(!git(&repo, &["worktree", "list", "--porcelain"]).contains(whole.to_str().unwrap()));
-    // A saved session can still ask to start in the now-missing directory.
+    // A plain shell can still start in the space after its old working directory is gone.
     let mut resume = h.launch("old-cwd", "exec /bin/sleep 60");
     if let Request::Launch { cwd, space, .. } = &mut resume {
         *cwd = whole.to_str().unwrap().into();

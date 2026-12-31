@@ -2,6 +2,61 @@
 //! Only the host replies are supplied by the test.
 use super::*;
 
+#[gpui::test]
+fn opening_history_sends_its_original_folder_even_when_gone(cx: &mut gpui::TestAppContext) {
+    use fibo_core::protocol::{CONTROL, MAJOR, receive, send};
+    use fibo_platform::local::Listener;
+
+    let cx = cx.add_empty_window();
+    let mut w = super::super::tests::fixture();
+    w.tabs.clear();
+    let gone = std::env::temp_dir()
+        .join(id())
+        .to_string_lossy()
+        .into_owned();
+    w.agent_sessions[0].cwd = gone.clone();
+    let view = super::super::tests::bench(cx, "cwd", w);
+    let socket = view.update(cx, |this, _| this.store.socket().to_owned());
+    let listener = Listener::bind(&socket).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reason = t!("这段对话的目录已经不在了");
+    std::thread::spawn(move || {
+        loop {
+            let mut stream = listener.accept().unwrap();
+            receive::<Request>(&mut stream).unwrap();
+            let hello = Reply::Hello {
+                major: MAJOR,
+                instance: "cwd".into(),
+                build: Default::default(),
+            };
+            send(&mut stream, CONTROL, &hello).unwrap();
+            if let Request::Launch {
+                cwd,
+                start: Some(start),
+                ..
+            } = receive(&mut stream).unwrap()
+            {
+                tx.send((cwd, start.resume)).unwrap();
+                send(&mut stream, CONTROL, &Reply::Error(reason.into())).unwrap();
+                break;
+            }
+        }
+    });
+    view.update_in(cx, |this, window, cx| {
+        let session = this.workspace.agent_sessions[0].clone();
+        this.open_session(&session, window, cx);
+    });
+    cx.run_until_parked();
+    let _ = std::fs::remove_file(socket);
+    assert_eq!(rx.try_recv().unwrap(), (gone, Some("cli".into())));
+    view.update(cx, |this, _| {
+        assert_eq!(
+            this.shown_error(),
+            Some(t!("没能启动：{e}", e = reason).as_str())
+        );
+    });
+}
+
 fn with_launch(
     cx: &mut gpui::TestAppContext,
     run: impl FnOnce(&mut Workbench, TaskLaunch, &mut Window, &mut Context<Workbench>),

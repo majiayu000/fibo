@@ -427,6 +427,8 @@ impl Workbench {
         let cwd = match &branch {
             Some(branch) => branch.cwd.clone(),
             None if worktree.is_some() => self.workspace.space_start_dir(&space.id).to_owned(),
+            // Only the host can check a resumed conversation's original directory.
+            None if resuming.is_some() => cwd,
             None => usable_cwd(&self.host, [cwd, space_dir]),
         };
         let cwd_source = inherited
