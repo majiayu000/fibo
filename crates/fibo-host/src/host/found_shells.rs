@@ -87,9 +87,12 @@ impl Host {
     /// The commands a screen says `session` left running, for `overlay_shells`. The
     /// footer alone is enough for a note. Keeping the turn open requires a job verdict.
     pub(super) fn found_tasks(&self, terminal: &str, session: &str) -> Option<Vec<ShellTask>> {
-        if !self.shell_watch.on_screen.contains(terminal) || !self.turn_over(session) {
+        if !self.shell_watch.on_screen.contains(terminal) {
             return None;
         }
+        // An interrupted turn can leave a process too. Keep the screen note, but
+        // only a completed turn can still be waiting for an identified job.
+        self.workspace.content.get(session)?.ended_turn()?;
         let task = |id: &str, job: bool, why: &str| ShellTask {
             id: id.into(),
             description: "后台命令".into(),
@@ -98,8 +101,12 @@ impl Host {
             port: self.shell_watch.port(session, id),
             ended: self.shell_watch.ended(session, id),
         };
-        let found = self.shell_watch.found.get(session);
-        Some(match found.filter(|f| !f.is_empty()) {
+        let found = self
+            .shell_watch
+            .found
+            .get(session)
+            .filter(|pids| !pids.is_empty() && self.turn_over(session));
+        Some(match found {
             Some(f) => f
                 .iter()
                 .map(|pid| {

@@ -1,4 +1,4 @@
-use super::processes::{agent_hint_in, agent_named, hinted_roots};
+use super::processes::{agent_hint_in, agent_named, described, hinted_roots};
 use super::*;
 use crate::agents::{claude::claude_session_id, codex::codex_args};
 #[test]
@@ -56,6 +56,21 @@ fn agent_hint_counts_the_outermost_wrapper_unless_the_cli_shows_below() {
     // The real CLI is visible under the wrapper: it is counted by name, the hint is not.
     let visible = [(1, 0, None, None), (2, 1, None, c), (3, 2, c, None)];
     assert!(hinted_roots(&visible).is_empty());
+}
+
+#[test]
+fn a_visible_agents_command_inherits_its_hint_without_becoming_an_agent() {
+    let codex = Some(Agent::Codex);
+    // A wrapper starts Codex, whose command inherits FIBO_AGENT both before and after exec.
+    // Another wrapper with its own hint must still count.
+    let visible = [
+        (1, 0, None, codex),
+        (2, 1, codex, None),
+        (3, 2, None, codex),
+        (4, 3, None, codex),
+        (5, 2, None, Some(Agent::Claude)),
+    ];
+    assert_eq!(hinted_roots(&visible), HashMap::from([(5, Agent::Claude)]));
 }
 
 #[test]
@@ -553,4 +568,28 @@ fn entered_honors_test_submit_window_env_in_subprocess() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+/// Linux and macOS CI, 2026-12-29: the terminal of a `--no-daemon` Codex said 「仅显示状态」,
+/// and an Agent running a command could not be stopped.
+#[test]
+fn a_command_that_has_not_run_its_program_yet_is_not_another_agent() {
+    let asked = std::cell::RefCell::new(vec![]);
+    let seen = described(vec![(1, 0), (2, 1), (3, 2), (4, 1), (5, 0)], |pid| {
+        // A second look finds the program.
+        let again = asked.borrow().contains(&pid);
+        asked.borrow_mut().push(pid);
+        let line = match pid {
+            1 => "codex --no-daemon",
+            2 | 3 if !again => "codex --no-daemon",
+            4 => "codex exec review",
+            5 => "codex --no-daemon",
+            _ => "/bin/sleep 1.5",
+        };
+        line.split(' ').map(str::to_owned).collect()
+    });
+    let agents: Vec<_> = (seen.iter().filter(|p| p.runtime.is_some()))
+        .map(|p| (p.pid, p.no_daemon))
+        .collect();
+    // A Codex of its own, below the first or in another terminal, still counts.
+    assert_eq!(agents, [(1, true), (4, false), (5, true)]);
 }

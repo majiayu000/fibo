@@ -229,17 +229,53 @@ fn fake_codex_saying(
     let marker = json!({"type":"response_item","timestamp":now,"payload":{"type":"reasoning","summary":[],"id":format!("marker-{id}")}});
     h.codex(id, Path::new("/tmp"), &[marker, started], &script)
 }
-/// Asks until the list says `want` about terminal `id`.
 fn wait_phase(r: &mut Remote, id: &str, want: &str) {
+    wait_card(r, id, "phase", want);
+}
+
+fn wait_card(r: &mut Remote, id: &str, field: &str, want: &str) -> Value {
     let until = Instant::now() + Duration::from_secs(30);
     loop {
         let list = r.ok(json!({ "op": "list" }));
         let cards = list["terminals"].as_array().unwrap();
         let card = cards.iter().find(|c| c["id"] == id);
-        if card.is_some_and(|c| c["phase"] == want) {
+        if let Some(card) = card.filter(|c| c[field] == want) {
+            return card.clone();
+        }
+        assert!(
+            Instant::now() < until,
+            "{id} never {field}={want}: {card:?}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// A command the Agent has just started shows the Agent's own command line until it runs its
+/// program. Taken for a second Agent, it kept the conversation for as long as it ran, a dev
+/// server for days, and nothing could say which process to stop (macOS CI, 2026-12-29).
+#[test]
+fn a_command_seen_before_it_runs_its_program_does_not_share_the_conversation() {
+    let h = Host::start();
+    let started = json!({"type":"event_msg","timestamp":fibo_core::content::now(),"payload":{"type":"task_started","turn_id":"t1"}});
+    let program = h.root.join("program");
+    // The subshell is the command before its program: a fork with Codex's own line.
+    let script = format!(
+        "(while [ ! -e {} ]; do /bin/sleep 0.05; done; exec /bin/sleep 60); :",
+        shell_quote(&program.to_string_lossy())
+    );
+    h.codex("busy", Path::new("/tmp"), &[started], &script);
+    let mut r = Remote::open(&h, None, &[]);
+    wait_phase(&mut r, "busy", "working");
+    std::thread::sleep(Duration::from_secs(1));
+    std::fs::write(&program, "").unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let list = r.ok(json!({ "op": "list" }));
+        let card = &list["terminals"][0];
+        if card["run"].as_str().is_some_and(|run| !run.is_empty()) {
             return;
         }
-        assert!(Instant::now() < until, "{id} never {want}: {card:?}");
+        assert!(Instant::now() < until, "no run: {card}");
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -433,9 +469,34 @@ fn remote_stop_reports_a_command_still_running_after_codex_logs_the_interrupt() 
     wait_phase(&mut r, "left", "working");
     let error = r.error_control(json!({ "op": "stop", "terminal": "left", "request": "s1" }));
     assert!(error.contains("回合已中断，Codex 仍有后台命令"), "{error}");
+    // The one-shot warning can disappear before the phone reconnects. The card must
+    // still name the surviving command without turning the interrupted turn into a job.
+    let card = wait_card(&mut r, "left", "doing", "后台留着 1 个进程");
+    assert_eq!(card["status"], "paused", "{card}");
     let screen = h.screen("left");
     assert!(
         screen.contains("keys: 1b") && !screen.contains("2f"),
+        "{screen}"
+    );
+}
+
+/// The model switcher can replace the footer as soon as Codex logs the interrupt.
+#[test]
+fn remote_stop_cannot_verify_commands_behind_the_codex_rate_limit_menu() {
+    let h = Host::start();
+    let menu = "Approaching rate limits\nSwitch to gpt-6-luna for lower credit usage?\n\
+                › 1. Switch to gpt-6-luna\n  2. Keep current model\n\
+                  3. Keep current model (never show again)\n  enter select · esc back";
+    fake_codex_saying(&h, "covered", &["1b"], 1, menu);
+    let mut r = Remote::open(&h, None, &[]);
+    wait_phase(&mut r, "covered", "working");
+    let error = r.error_control(json!({ "op": "stop", "terminal": "covered", "request": "s1" }));
+    assert!(error.contains("无法确认后台命令"), "{error}");
+    let card = wait_card(&mut r, "covered", "status", "paused");
+    assert!(card["doing"].is_null(), "{card}");
+    let screen = h.screen("covered");
+    assert!(
+        screen.contains("keys: 1b") && !screen.contains("KEY="),
         "{screen}"
     );
 }

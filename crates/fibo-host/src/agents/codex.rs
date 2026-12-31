@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     fs::File,
-    io::{Read, Seek, SeekFrom},
+    io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
 };
@@ -68,8 +68,8 @@ impl Adapter for Codex {
     fn interrupt_key(&self) -> &'static [u8] {
         b"\x1b"
     }
-    fn interrupt_background(&self) -> Option<fn(&str) -> bool> {
-        Some(super::codex_background::reports_running)
+    fn interrupt_background(&self) -> Option<fn(&str) -> io::Result<bool>> {
+        Some(super::codex_background::check_interrupt)
     }
     fn background_commands(&self) -> super::BackgroundCommands {
         super::BackgroundCommands::Screen(super::codex_background::left_running)
