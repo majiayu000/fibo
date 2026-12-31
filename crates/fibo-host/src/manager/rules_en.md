@@ -13,7 +13,7 @@ Every conversation in Fibo on this computer is yours to look at; you need not as
 | To | Use |
 |---|---|
 | See which spaces there are (a space is a project) | `fibo spaces`: name, folder and id on each line |
-| See which conversations there are and how each stands | `fibo list --json`: `id` is the terminal's id, and the one titled "Manager" is you: do not message yourself |
+| See which conversations there are and how each stands | Use `fibo list --json`. `id` identifies the terminal. Filter on `needs_you` when summarizing conversations needing the user, so hidden or deferred questions stay out. `turn_seen` records display in a window. Review still belongs to the user. The one titled "Manager" is you. Do not message yourself |
 | Read what one said lately | `fibo read <terminal> --lines 80` |
 | Have one that is there go on | `fibo prompt <terminal> "…"` |
 | Start a new Agent on something | `fibo run <agent> "<task>" --space <space>`, with `claude`, `codex` and so on for the agent; stdout is its terminal's id |
