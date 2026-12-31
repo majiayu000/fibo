@@ -1,7 +1,7 @@
 // A chat message leaving this phone, and what becomes of one the computer holds back: words
 // somebody left in the terminal's input box would go out joined to it, so the computer types
 // nothing and says what they are (`senddraft`).
-import { tr } from '../i18n';
+import { tk, tr } from '../i18n';
 import { chatDraftKey } from '../store/chatDraft';
 import { type HeldDraft, enqueue, unsent } from '../store/outbox';
 import type { Picture } from '../ui/pictures';
@@ -28,6 +28,8 @@ export async function sendMessage(
 }
 
 export type Message = { machine: string; device: string; terminal: string; session: string; text: string; images?: string[]; pictures?: Picture[] };
+
+export const CHECK_PREVIOUS = tk('前一条可能已发出，后续消息未发送。重发前请先核对电脑上的对话和输入框。');
 
 // A chat can reopen or send feedback from Diff before its first picture has uploaded.
 // Only wait for the previous send or save, never for the outbox to drain.
@@ -56,7 +58,7 @@ export function sendOrKeep(m: Machine | undefined, msg: Message, how?: 'queue' |
   let uploading = false;
   async function send() {
     if (previous) {
-      if (!(await previous)) throw new Error(tr('上一条发送结果未确认，这条未发送。请先核对电脑上的对话和输入框，再决定是否重发。'));
+      if (!(await previous)) throw new Error(tr(CHECK_PREVIOUS));
       m = currentTarget(msg);
     }
     if (msg.pictures?.length) {

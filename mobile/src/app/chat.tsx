@@ -10,7 +10,7 @@ import { Hole } from '@/remote/gap';
 import { ChatPoll, type HistoryPage, mergeChat as merge, pageLines, readChatPage } from '@/remote/chatHistory';
 import { type Card, type Machine, getMachine, refresh, remote, speaksV2, supports, transcribe, useHub } from '@/remote/hub';
 import { UNSURE } from '@/remote/named';
-import { sendOrKeep } from '@/remote/sendMessage';
+import { CHECK_PREVIOUS, sendOrKeep } from '@/remote/sendMessage';
 import { useAsk } from '@/remote/useAsk';
 import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
@@ -146,6 +146,8 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
   const [readAll, setReadAll] = useState(false);
   const paging = useRef(false);
   const [loading, setLoading] = useState(true);
+  // Reading history on reconnect cannot settle an unconfirmed send.
+  const [historyError, setHistoryError] = useState('');
   const [error, setError] = useState('');
   const clearError = useCallback(() => setError(''), []);
   const { draftSession, sendSession } = messageTargets(session, online, target);
@@ -303,7 +305,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
         setPartial(!!page.partial);
         // Another conversation: its messages replace the old one's, not join them.
         setMessages((have) => (same ? merge(have, page.messages, page.reset) : page.messages));
-        setError('');
+        setHistoryError('');
         setLoading(false); // Newer messages can arrive while the older gap is filling.
         // Back after a while: what came between the last one seen and this page.
         const gap = await hole.current.fill<Message>(`${page.session} ${page.generation}`,
@@ -316,7 +318,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
         );
         if (gap.length) setMessages((have) => merge(have, gap));
       })
-      .catch((e) => stillCurrent() && setError(e.message))
+      .catch((e) => stillCurrent() && setHistoryError(e.message))
       .finally(() => live && setLoading(false));
     return () => {
       live = false;
@@ -499,7 +501,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
     } catch (e) {
       setPending((p) => p.filter((x) => x.id !== sending));
       const why = (e as Error).message;
-      showActionNotice(why === tr(UNSURE) ? why : tr('没发出去：{why}', { why }));
+      showActionNotice(why === tr(UNSURE) || why === tr(CHECK_PREVIOUS) ? why : tr('没发出去：{why}', { why }));
       return false;
     }
   }
@@ -657,6 +659,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
       />
       <ElsewhereLine line={elsewhere} />
       {!!offlineNotice && <Notice text={offlineNotice} />}
+      {online && !!historyError && <Notice tone="danger" text={historyError} />}
       {loading && online && !messages.length ? (
         <ActivityIndicator style={{ marginTop: 40 }} />
       ) : (

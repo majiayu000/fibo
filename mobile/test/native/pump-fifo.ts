@@ -335,8 +335,7 @@ try {
   // attachment there. Neither a waiting chat nor Diff may press Enter or replay.
   for (const status of ['online', 'offline']) {
     const first: number = calls.length;
-    const target = { ...item, session: 'recovery-' + status };
-    const update = keepChatDraft.bind(null, target);
+    const update = keepChatDraft.bind(null, item);
     const attempt = (draft: { text: string; pictures: typeof photo.pictures }) => {
       update(() => draft);
       return sendDraft(update, draft, async () => {
@@ -357,9 +356,9 @@ try {
     await Bun.sleep(0);
     assert.deepEqual(calls.slice(first).map(c => c.text), ['[upload]', ' A']);
     const answers = await results;
-    const warning = tr('上一条发送结果未确认，这条未发送。请先核对电脑上的对话和输入框，再决定是否重发。');
+    const warning = tr('前一条可能已发出，后续消息未发送。重发前请先核对电脑上的对话和输入框。');
     assert.deepEqual(answers.map(r => r.status === 'rejected' && r.reason.message), ['receipt lost', warning, warning]);
-    const draft = chatDraft(target);
+    const draft = chatDraft(item);
     assert.deepEqual([draft, ...(draft.saved ?? [])].map(d => [d.text, d.pictures.length]), [['A', 1], ['B', 0]]);
     await outbox.reloadOutbox();
     assert.deepEqual(outbox.unsent(), []);
@@ -370,6 +369,7 @@ try {
     assert.equal(calls.at(-1)!.text, 'checked');
     calls.at(-1)!.resolve();
     await retry;
+    update(() => ({ text: '', pictures: [] }));
   }
 
   // Reopen the chat offline while A is uploading. Before A finishes the second

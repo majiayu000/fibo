@@ -298,7 +298,7 @@ export const chat: Record<string, Entry> = {
   '对话换了终端，不确定这句之前发出去没有。请先看一眼再决定要不要重发': "The conversation moved to another terminal, so it's unclear whether this was sent. Check before resending",
   '隔了一天以上，不确定之前发出去没有。请先看一眼原对话再决定要不要重发': "It's been over a day, so it's unclear whether this was sent. Check the original conversation before resending",
   '上一条还在发送，刚说的话已放进输入框': 'Still sending the last message. What you just said is in the box',
-  '上一条发送结果未确认，这条未发送。请先核对电脑上的对话和输入框，再决定是否重发。': 'The previous send is unconfirmed. This message wasn’t sent. Check the conversation and input on your computer before retrying.',
+  '前一条可能已发出，后续消息未发送。重发前请先核对电脑上的对话和输入框。': 'An earlier message may have gone through. Later messages weren’t sent. Check the conversation and input on your computer before retrying.',
   '上一条还在发送，这条未排队。请稍后再发。': 'The previous message is still sending. This one wasn’t queued. Try again shortly.',
   '「{name}」先不管了，里面的对话不在手机上列出。这段对话没有关。': "“{name}” is put aside, so its conversations aren't listed on the phone. This one isn't closed.",
   '没发的话还留着，接着聊时带过去：{text}': 'What you had not sent is kept and comes along when you continue: {text}',
