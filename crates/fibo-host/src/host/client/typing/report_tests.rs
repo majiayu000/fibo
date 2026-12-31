@@ -256,8 +256,7 @@ fn a_scheduled_line_never_sends_a_draft_along() {
         let draw = |input: &str| {
             let mut live = lock(&terminal).unwrap();
             live.vt.feed(
-                format!("\x1b[2J\x1b[H■ You've hit your usage limit.\r\n\r\n› {input}\r\n")
-                    .as_bytes(),
+                format!("\x1b[2J\x1b[H■ You've hit your usage limit.\r\n\r\n› {input}").as_bytes(),
             );
         };
         let target = ControlTarget {
@@ -269,6 +268,15 @@ fn a_scheduled_line_never_sends_a_draft_along() {
             let refused = send_scheduled(&shared, id, "stale", &target).unwrap_err();
             assert!(not_typed_error(&refused), "{refused}");
         }
+        // The cursor moved back above a blank line. Only the last block is the footer.
+        let with_footer = |input: &str| {
+            draw(&format!(
+                "\x1b7{input}\r\n\r\n  GPT-6 · /work\r\n  ? for shortcuts\x1b8"
+            ));
+        };
+        with_footer("\r\n\r\n  third line");
+        let refused = send_scheduled(&shared, id, "stale", &target).unwrap_err();
+        assert!(not_typed_error(&refused), "{refused}");
         // Another turn began: refused before anything is typed.
         draw("\x1b[2mAsk Codex to do anything\x1b[22m");
         let next = ControlTarget {
@@ -295,6 +303,7 @@ fn a_scheduled_line_never_sends_a_draft_along() {
         let refused = send_scheduled(&shared, id, "stale", &target).unwrap_err();
         assert!(not_typed_error(&refused), "{refused}");
         working(fibo_core::content::Turn::Error);
+        with_footer("");
         send_scheduled(&shared, id, "current", &target).unwrap();
     });
 }

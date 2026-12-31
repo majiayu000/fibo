@@ -64,6 +64,43 @@ fn run_cli(home: &Path, envs: &[(&str, &str)], args: &[&str]) -> (bool, String, 
 }
 
 #[test]
+fn a_relay_error_keeps_its_exit_code_when_the_host_closes_stderr() {
+    for log_available in [true, false] {
+        let root = TempDir::new("relay");
+        let log = root.path().join("host.log");
+        if !log_available {
+            std::fs::create_dir(&log).unwrap();
+        }
+        // An invalid address makes the worker fail before it dials anything.
+        let mut worker = Command::new(env!("CARGO_BIN_EXE_fibo"));
+        worker
+            .env_clear()
+            .env("HOME", root.path())
+            .env("USERPROFILE", root.path())
+            .env("MOORING_LANG", "en")
+            .args(["remote", "--relay", "bad address", "--report", "--runtime"])
+            .arg(root.path());
+        let out = worker.output().unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(stderr.starts_with("fibo: host.log: "), !log_available);
+        assert_eq!(
+            stderr.lines().last(),
+            Some("fibo: Unrecognized relay address bad address")
+        );
+
+        // Close the read end before spawn so the error cannot race the host's exit.
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let status = worker.stderr(writer).status().unwrap();
+        assert_eq!(status.code(), Some(1), "log_available={log_available}");
+        if log_available {
+            assert!(!std::fs::read_to_string(log).unwrap().contains("panic:"));
+        }
+    }
+}
+
+#[test]
 fn cli_renders_english_via_env_and_saved_preference_without_cjk() {
     let tmp = TempDir::new("en");
 
