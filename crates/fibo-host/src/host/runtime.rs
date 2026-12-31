@@ -455,6 +455,13 @@ pub(super) fn serve_runtime(
     for t in taken {
         let pid = t.live.pid;
         let mut guard = lock(&host)?;
+        // The pump only publishes changes. An idle TUI may never set its title again.
+        if let Some(title) = fibo_core::terminal::shown_title(&t.live.title) {
+            guard
+                .recognition
+                .terminal_titles
+                .insert(t.id.clone(), title);
+        }
         if let Some(report) = t.report {
             guard
                 .recognition
