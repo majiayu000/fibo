@@ -5,13 +5,15 @@ import assert from 'node:assert/strict';
 import { rn } from '../rn';
 
 const React = await import('react');
+const refs: { current: unknown }[] = [];
+let refIndex = 0;
 const cleanups: (() => void)[] = [];
 mock.module('react', () => ({
   ...React,
   useEffect: () => undefined,
   useLayoutEffect: () => undefined,
   useState: (initial: unknown) => [typeof initial === 'function' ? initial() : initial, () => undefined],
-  useRef: (value: unknown) => ({ current: value }),
+  useRef: (value: unknown) => refs[refIndex++] ??= { current: value },
   useMemo: (make: () => unknown) => make(),
   useCallback: (f: unknown) => f,
   useSyncExternalStore: (_subscribe: unknown, get: () => unknown) => get(),
@@ -112,6 +114,41 @@ assert.equal(chatDraft(draftTarget).text, 'old note');
 await submit();
 assert.equal(notices.splice(0).length, 4);
 assert.deepEqual(delivered, ['my answer', 'old note']);
+
+// Re-render the same mounted box while its first photo is still uploading.
+// A second tap of an old button is not a new draft. A newly typed line is.
+const chatSlot = refIndex;
+const photo = Promise.withResolvers<boolean>();
+const tapped: string[] = [];
+const button = () => {
+  refIndex = chatSlot;
+  const box = Composer({
+    agent: 'Claude', draftTarget, running: true, canStop: true, offline: false,
+    onStop: () => assert.fail('double tap stopped the turn'), voiceOwner: () => null,
+    onSend: async (text) => {
+      tapped.push(text);
+      return text === 'photo' ? photo.promise : true;
+    },
+  });
+  return find(box, 'Pressable', '发送')!.props!.onPress as () => Promise<void>;
+};
+keepChatDraft(draftTarget, () => ({ text: 'photo', pictures: [{ uri: '1.jpg', base64: 'AA' }] }));
+const first = button();
+const uploading = first();
+void first();
+keepChatDraft(draftTarget, () => ({ text: 'next', pictures: [] }));
+void first();
+const second = button();
+const secondSend = second();
+void second();
+assert.deepEqual(tapped, ['photo', 'next']);
+assert.equal(chatDraft(draftTarget).text, '');
+await secondSend;
+keepChatDraft(draftTarget, () => ({ text: 'still editing', pictures: [] }));
+photo.resolve(false);
+await uploading;
+assert.equal(chatDraft(draftTarget).text, 'still editing');
+assert.equal(chatDraft(draftTarget).saved?.[0].text, 'photo');
 
 // Press the actual suggestion twice before the first send settles, without pressing Send.
 const attempts: string[] = [];
