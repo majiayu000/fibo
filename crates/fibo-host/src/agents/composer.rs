@@ -10,8 +10,6 @@ use fibo_core::terminal::{
 };
 use std::io;
 
-const PROMPTS: [&str; 2] = ["❯", "›"];
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Composer {
     Empty,
@@ -31,9 +29,11 @@ pub(crate) fn composer(vt: &Vt) -> io::Result<Composer> {
         let Some((x, mark)) = opening(t, y, cols)? else {
             continue;
         };
-        if !PROMPTS.contains(&mark.as_str()) {
-            continue;
-        }
+        let agent = match mark.as_str() {
+            "❯" => Agent::Claude,
+            "›" => Agent::Codex,
+            _ => continue,
+        };
         let mut typed = String::new();
         for x in x + 1..cols {
             let Some(c) = cell(t, x, y)? else { continue };
@@ -52,14 +52,15 @@ pub(crate) fn composer(vt: &Vt) -> io::Result<Composer> {
                 Composer::Draft
             });
         }
-        // A draft whose first line is empty: its words are on the next rows of the box.
+        // A visible continuation rules out an empty box even without a known layout.
         let below = if y + 1 < rows {
             opening(t, y + 1, cols)?
         } else {
             None
         };
         let ends = below.is_none_or(|(_, first)| matches!(first.as_str(), "─" | "╰" | "━"));
-        return Ok(if ends {
+        // A blank row can also separate paragraphs. Check the rest of a recognized box.
+        return Ok(if ends && draft(vt, agent)?.is_none() {
             Composer::Empty
         } else {
             Composer::Draft
@@ -258,6 +259,7 @@ mod tests {
             "半句话",
             "run\x1b[2m the tests\x1b[22m",
             "\r\n  second line",
+            "\r\n\r\n  third line",
         ] {
             assert_eq!(
                 composer(&claude(input)).unwrap(),
@@ -348,6 +350,14 @@ mod tests {
                 let mut vt = Vt::new(120, 12).unwrap();
                 let screen = format!("{mark} \x1b7{input}\n\n{footer}\x1b8");
                 vt.feed(screen.replace('\n', "\r\n").as_bytes());
+                if mark == "›" {
+                    let state = if expected.is_some() {
+                        Composer::Draft
+                    } else {
+                        Composer::Empty
+                    };
+                    assert_eq!(composer(&vt).unwrap(), state, "{screen:?}");
+                }
                 assert_eq!(
                     draft(&vt, Agent::Codex).unwrap().as_deref(),
                     expected,
