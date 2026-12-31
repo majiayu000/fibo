@@ -3,6 +3,7 @@
 use super::*;
 use crate::screen_rules::Explained;
 use fibo_core::hook::Event;
+mod left;
 pub(super) mod own;
 mod reply;
 pub(super) use reply::reply;
@@ -22,6 +23,14 @@ pub(super) struct Wait {
     pub provider: Option<uuid::Uuid>,
     /// First input hides the screen prompt. An arrow may redraw that same prompt.
     pub(super) hidden: Option<String>,
+    /// A key can hide the screen before the next menu is read.
+    subject: Option<Subject>,
+}
+
+enum Subject {
+    /// A queue header alone doesn't tell us the title. Keep it once expanded.
+    FollowUp(Option<String>),
+    Approval([u8; 32]),
 }
 
 impl Wait {
@@ -42,6 +51,7 @@ impl Wait {
             provider: None,
             changed: Instant::now(),
             hidden: None,
+            subject: None,
         }
     }
 }
@@ -79,6 +89,7 @@ impl Host {
                 provider: None,
                 changed: Instant::now(),
                 hidden: None,
+                subject: None,
             },
         );
     }
@@ -224,7 +235,11 @@ impl Host {
         let before = self.screen_waits.get(terminal).filter(|e| e.waiting());
         let asking = seen.as_ref().filter(|e| e.waiting());
         let changed = before != asking;
-        let hidden = self.waits.get_mut(terminal).and_then(|w| w.hidden.take());
+        let (hidden, last) = self
+            .waits
+            .get_mut(terminal)
+            .map(|w| (w.hidden.take(), w.subject.take()))
+            .unwrap_or_default();
         if let Some(question) = before
             .and_then(Explained::question)
             .filter(|_| asking.is_none())
@@ -232,13 +247,40 @@ impl Host {
             wait_log::ended(terminal, question);
         }
         if let Some(prompt) = asking {
-            let next_question = hidden
+            let previous = hidden
                 .as_deref()
-                .or_else(|| before.and_then(Explained::question))
-                .is_some_and(|previous| Some(previous) != prompt.question());
+                .or_else(|| before.and_then(Explained::question));
+            let mut next_question = previous.is_some_and(|old| Some(old) != prompt.question());
+            let subject = if async_prompt(prompt) {
+                let mut title = prompt
+                    .rule()
+                    .filter(|r| r.id == "async_choice")
+                    .and_then(|_| prompt.question())
+                    .map(str::to_owned);
+                if let Some(Subject::FollowUp(old)) = last {
+                    // Opening or closing the panel changes the available keys.
+                    // Compare actual titles across the fold, never title vs count.
+                    if let Some(now) = &title {
+                        next_question = old.as_ref().is_some_and(|prior| prior != now);
+                    } else if previous == old.as_deref() {
+                        next_question = false;
+                    }
+                    if !next_question {
+                        title = title.or(old);
+                    }
+                }
+                Some(Subject::FollowUp(title))
+            } else {
+                let subject = prompt.context.and_then(|(_, subject)| subject);
+                if let Some(Subject::Approval(old)) = last {
+                    next_question |= subject.is_some_and(|new| new != old);
+                }
+                subject.map(Subject::Approval)
+            };
             self.observe_wait(terminal, next_question);
-            if changed {
-                if let Some(wait) = self.waits.get_mut(terminal) {
+            if let Some(wait) = self.waits.get_mut(terminal) {
+                wait.subject = subject;
+                if changed {
                     wait.changed();
                 }
             }
@@ -711,86 +753,7 @@ mod tests {
         );
         assert!(!menu_key(&approval, "enter"));
     }
-
-    #[test]
-    fn codex_queued_question_is_actionable_while_the_program_keeps_working() {
-        use crate::program_status::Said;
-        use fibo_core::content::Turn;
-        let (mut host, root) = crate::host::tests::fixture();
-        host.workspace = fibo_core::sample::every_state();
-        let id = "pty-running";
-        host.bind_process(std::process::id(), id, "running");
-        let log = Arc::make_mut(host.workspace.content.get_mut("running").unwrap());
-        log.turn = Turn::Waiting;
-        log.waiting = "2) Which phone-walk shape?（Circle / Star / Triangle）".into();
-        log.choices = vec!["Circle".into(), "Star".into(), "Triangle".into()];
-        let show = |host: &mut Host, text: &str| {
-            let seen =
-                crate::screen_rules::explain(crate::screen_rules::bundled(Agent::Codex), text);
-            assert!(seen.waiting(), "{text}");
-            host.set_screen_wait(id, Some(seen)).unwrap();
-            host.program_said(
-                id,
-                Some(Said {
-                    child_pending: false,
-                    state: "working".into(),
-                    kind: None,
-                    progress: None,
-                    app: "codex".into(),
-                    title: String::new(),
-                    msg: String::new(),
-                }),
-            )
-            .unwrap();
-            fibo_core::remote_cards::cards(
-                &host.snapshot(),
-                &host.recognition,
-                fibo_core::content::now(),
-            )
-            .into_iter()
-            .find(|c| c.id == id)
-            .unwrap()
-        };
-        let queued = concat!(
-            "• Queued follow-up inputs\n  ? 1 question\n    ⇧← to answer\n\n",
-            "› Ask Codex to do anything\n\n  GPT-6"
-        );
-        let folded = show(&mut host, queued);
-        assert!(folded.wait_instance.is_some());
-        assert_eq!(
-            serde_json::to_value(folded.wait_kind).unwrap(),
-            "queued_question"
-        );
-        for countdown in [" · 9s", " · 8s", ""] {
-            let ticking = queued.replace("? 1 question", &format!("? 1 question{countdown}"));
-            let card = show(&mut host, &ticking);
-            assert_eq!(card.wait_instance, folded.wait_instance);
-            assert_eq!(serde_json::to_value(card.phase).unwrap(), "waiting");
-        }
-        let open = concat!(
-            "• Queued follow-up inputs\n\n  2. Which phone-walk\n     shape?\n\n",
-            "  › 1. Circle\n    2. Star\n    3. Triangle\n    4. Other\n\n",
-            "  enter submit\n  ⌃] skip\n  ⇧→ main prompt"
-        );
-        let card = show(&mut host, open);
-        assert_ne!(folded.wait_instance, card.wait_instance);
-        assert!(card.wait_instance.is_some());
-        assert_eq!(serde_json::to_value(card.phase).unwrap(), "waiting");
-        assert_eq!(
-            card.waiting.unwrap(),
-            "2) Which phone-walk shape?\n1. Circle\n2. Star\n3. Triangle"
-        );
-        let next = show(&mut host, &open.replace("Star", "Moon"));
-        assert_ne!(card.wait_instance, next.wait_instance);
-        assert!(next.waiting.unwrap().contains("2. Moon"));
-        for incomplete in [
-            open.replace("2. Which phone-walk\n     shape?", ""),
-            open.replace("    2. Star\n", ""),
-        ] {
-            let card = show(&mut host, &incomplete);
-            assert!(card.wait_instance.is_none(), "{incomplete}");
-        }
-        drop(host);
-        fs::remove_dir_all(root).unwrap();
-    }
 }
+
+#[cfg(test)]
+mod reminder_tests;

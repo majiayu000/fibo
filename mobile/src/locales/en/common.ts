@@ -27,4 +27,5 @@ export const common: Record<string, Entry> = {
   搁着: 'Idle',
   已完成: 'Completed',
   已放弃: 'Abandoned',
+  知道了: 'OK',
 };

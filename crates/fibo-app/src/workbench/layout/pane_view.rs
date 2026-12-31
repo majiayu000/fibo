@@ -13,6 +13,7 @@ impl Workbench {
             let reopen = id.to_owned();
             let close = id.to_owned();
             let ring = self.landing_ring(id, false, window);
+            let resumes = interrupted_session(&self.workspace, id).is_some();
             return div()
                 .relative()
                 .size_full()
@@ -30,7 +31,11 @@ impl Workbench {
                 .child(
                     button(
                         gpui::SharedString::from(format!("reopen-{id}")),
-                        t!("在这里重新开一个终端"),
+                        if resumes {
+                            t!("继续对话")
+                        } else {
+                            t!("在这里重新开一个终端")
+                        },
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.reopen(reopen.clone(), cx))),
                 )

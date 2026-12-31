@@ -486,10 +486,12 @@ pub struct TrustScreen {
     pub agent: Agent,
     pub question: String,
     pub folder: String,
-    /// The cursor is on the option that trusts, so Enter trusts.
+    /// The cursor is on the option that trusts, or needs not be: `yes` trusts now.
     pub on_yes: bool,
     /// The key that moves the cursor toward that option.
     pub toward_yes: &'static str,
+    /// What trusts once `on_yes`: Enter, or the option's own letter where no cursor shows.
+    pub yes: u8,
 }
 
 /// A screen's last 20 filled lines, where a CLI draws what it asks before any conversation.

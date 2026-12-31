@@ -13,7 +13,45 @@ pub(super) fn reopen_candidate(
         .find(|id| interrupted(w, id) && !tried.contains(*id))
         .cloned()
 }
+/// Whether showing this tab would start something the host lost.
+pub(super) fn holds_lost(w: &Workspace, tab: &str) -> bool {
+    w.tab_terminals(tab).iter().any(|id| interrupted(w, id))
+}
 impl Workbench {
+    /// A launch note only bridges the gap before the host binds a conversation.
+    /// The terminal keeps running its shell even after a successful resume exits.
+    pub(super) fn refresh_resumes(&mut self) {
+        let w = &self.workspace;
+        let active = |id: &str| {
+            w.terminals.iter().any(|t| {
+                t.id == id && matches!(t.state, ProcessState::Starting | ProcessState::Running)
+            }) && w.terminal_tab(id).is_some()
+        };
+        let resumed = &mut self.resuming.resumed;
+        resumed.retain(|_, id| {
+            active(id)
+                && (w.agent_starts.contains_key(id)
+                    || !w
+                        .agent_sessions
+                        .iter()
+                        .any(|s| s.terminal.as_ref() == Some(id)))
+        });
+        // Codex can name a conversation in argv before its server refuses the resume.
+        // The failure notice and the workspace can arrive in either order.
+        for (id, failed) in &self.store.recognition().terminal_launches {
+            if failed.server_shutting_down
+                && active(id)
+                && w.current_agent(id).is_none()
+                && let Some(s) = w
+                    .agent_sessions
+                    .iter()
+                    .find(|s| s.terminal.as_ref() == Some(id) && failed.start.resumes(s))
+            {
+                resumed.entry(s.id.clone()).or_insert_with(|| id.clone());
+            }
+        }
+    }
+
     /// An explicit 继续对话 clears the ending once the conversation is available.
     pub(super) fn continue_session(
         &mut self,
@@ -164,6 +202,7 @@ impl Workbench {
     }
 
     fn reopen_pane(&mut self, id: String, continuing: bool, cx: &mut Context<Self>) {
+        self.resuming.held = None;
         if self.drop_pane_running_elsewhere(&id, cx) {
             return;
         }

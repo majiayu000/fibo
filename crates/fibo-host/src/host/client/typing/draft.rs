@@ -137,7 +137,7 @@ impl Check {
         if matches!(self, Self::Join(seen) if *seen == instance) {
             return Ok(());
         }
-        let preview = fibo_core::content::short(&fibo_core::redact::redact(&words), SHOWN);
+        let preview = fibo_core::content::short(&fibo_core::redact::redact_rows(&words), SHOWN);
         Err(io::Error::other(NotTyped {
             why: t!("终端输入框里有没发的字，没有发送").into(),
             draft: Some((preview, instance)),

@@ -35,7 +35,8 @@ pub(super) fn exited(
 impl super::Host {
     /// Records that the command `terminal` was opened to run exited. Called holding the
     /// host, so the terminal's lock comes second.
-    pub(super) fn launch_exited(&mut self, terminal: &str, exit: Option<i32>) {
+    pub(super) fn launch_exited(&mut self, terminal: &str, mark: &crate::command_marks::Finished) {
+        let exit = mark.exit;
         let placed = self.workspace.terminals.iter().find(|t| t.id == terminal);
         // The line the shell ran, without the shell around it or the text handed to it.
         let command = placed.and_then(|t| t.argv.get(4)).map(|line| {
@@ -43,16 +44,13 @@ impl super::Host {
                 .map_or(line.as_str(), |(command, _)| command)
                 .trim_end_matches(" \"$1\"")
         });
-        let (tail, shutdown) = match self.terminals.get(terminal).map(|t| super::lock(t)) {
-            Some(Ok(live)) => (
-                live.vt.tail_text(LINES * 3).unwrap_or_default(),
-                matches!(exit, Some(1..=126))
-                    && self
-                        .resume_shutdown_reader(terminal)
-                        .is_some_and(|read| read(&live.vt)),
-            ),
-            _ => (String::new(), false),
-        };
+        // Reuse of this pane can have retired the resume since the pump was started.
+        let shutdown = mark.server_shutting_down && self.resume_shutdown_reader(terminal).is_some();
+        let tail = self
+            .terminals
+            .get(terminal)
+            .and_then(|t| super::lock(t).ok()?.vt.tail_text(LINES * 3).ok())
+            .unwrap_or_default();
         let session = self.workspace.current_agent(terminal);
         exited(terminal, command, session, exit, &tail);
         if let Err(error) = super::launch_probe::finish_waiting(self, terminal) {

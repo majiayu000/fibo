@@ -238,12 +238,12 @@ fn dispatch_with(
                     })
                     .transpose()?
             };
-            // A folder that is gone here (another machine's window asked for it, and only
-            // this host can look) starts in its space's folder, else home, as the window
-            // does for its own host.
+            // Only this host can check a remote folder. Ordinary launches may fall back
+            // to the space or home, but a resume belongs to the original directory.
             // A resend is matched by what was asked, which the folder fallback never changes.
             let asked = cwd.clone();
-            let cwd = if worktree.is_some() {
+            let resuming = start.as_ref().is_some_and(|s| s.resume.is_some());
+            let cwd = if worktree.is_some() || resuming {
                 cwd
             } else {
                 super::start_dir::start_dir(&host.workspace, &space, cwd)
@@ -290,12 +290,11 @@ fn dispatch_with(
                 }
                 return Ok(Reply::Workspace(host.snapshot()));
             }
-            if id.is_empty()
-                || argv.is_empty()
-                || argv[0].is_empty()
-                || !Path::new(&cwd).is_absolute()
-                || !Path::new(&cwd).is_dir()
-            {
+            let valid_dir = Path::new(&cwd).is_absolute() && Path::new(&cwd).is_dir();
+            if resuming && !valid_dir {
+                return Err(io::Error::other(t!("这段对话的目录已经不在了")));
+            }
+            if id.is_empty() || argv.is_empty() || argv[0].is_empty() || !valid_dir {
                 return Err(io::Error::other(
                     "launch needs an ID, argv and an absolute existing working directory",
                 ));

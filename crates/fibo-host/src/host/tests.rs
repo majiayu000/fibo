@@ -350,6 +350,59 @@ fn an_ended_turn_outlasts_its_old_busy_cues() {
 }
 
 #[test]
+fn idle_and_a_spinner_cannot_interrupt_a_completed_turn() {
+    use fibo_core::content::{Content, Turn};
+    let (mut host, root) = fixture();
+    host.workspace.agent_sessions = vec![session("live", 0, Some("t"), true).into()];
+    let ended = Content {
+        turn: Turn::Completed,
+        signal: "日志".into(),
+        signal_at: 100,
+        turn_started: 90,
+        turn_key: "first".into(),
+        ..Content::default()
+    };
+    host.workspace
+        .content
+        .insert("live".into(), Arc::new(ended));
+    let idle = crate::program_status::Said {
+        child_pending: false,
+        state: "idle".into(),
+        app: "codex".into(),
+        kind: None,
+        progress: None,
+        title: String::new(),
+        msg: String::new(),
+    };
+    host.program_said("t", Some(idle)).unwrap();
+    for title in [true, false] {
+        if title {
+            host.title_changed("t", "⠋ proj").unwrap();
+            assert!(host.title_busy.contains_key("t"));
+        } else {
+            host.screen_busy("t", "• Working (3s • esc to interrupt)")
+                .unwrap();
+            assert!(host.screen_busy.contains_key("t"));
+        }
+        let live = &host.current_snapshot().content["live"];
+        assert_eq!(live.turn, Turn::Completed);
+        assert_eq!(live.signal_at, 100);
+        assert!(
+            live.live_pending,
+            "a live cue still blocks automatic closure"
+        );
+        host.title_changed("t", "proj").unwrap();
+        host.screen_busy("t", "").unwrap();
+        assert!(!host.snapshot().content["live"].live_pending);
+    }
+    // A turn that really began in the transcript can still be interrupted.
+    Arc::make_mut(host.workspace.content.get_mut("live").unwrap()).turn = Turn::Running;
+    assert_eq!(host.snapshot().content["live"].turn, Turn::Interrupted);
+    drop(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn an_approved_dialog_runs_again_once_the_screen_ticks() {
     use fibo_core::content::{Content, Turn};
     let (mut host, root) = fixture();
@@ -378,6 +431,12 @@ fn an_approved_dialog_runs_again_once_the_screen_ticks() {
     let live = &host.snapshot().content["live"];
     assert_eq!(live.turn, Turn::Running);
     assert!(live.waiting.is_empty());
+    // The title can already have been spinning before this prompt appeared.
+    host.title_busy
+        .insert("t".into(), BusyCue::new("live", 99, None));
+    let live = &host.snapshot().content["live"];
+    assert_eq!(live.turn, Turn::Running);
+    assert_eq!(live.signal_at, 101);
     // A timer from before the dialog proves nothing about it.
     host.screen_busy
         .insert("t".into(), BusyCue::new("live", 99, None));

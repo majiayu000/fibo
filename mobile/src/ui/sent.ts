@@ -1,5 +1,6 @@
 // Whether a message the phone sent is now in the conversation's log, so its 「发送中」 copy can go.
 import { tr } from '../i18n';
+import type { Target } from './chatTarget';
 
 /**
  * How a picture shows in the logged message: Claude Code and Codex `[Image #1]`, OpenCode
@@ -29,13 +30,14 @@ export function shownWords(logged: string) {
   return `${tr('[{n} 张图片]', { n: tags })} ${words}`.trim();
 }
 
-/**
- * The conversation a message goes to. Opened while the computer is away, the page has not
- * read it yet; the terminal's card, kept from before, still names it, so what you write waits
- * for the computer instead of being refused (2026-11-10 walk).
- */
-export function sendTarget(read: string | null, online: boolean, card: string | null | undefined) {
-  return read ?? (online ? null : card ?? null);
+/** Words belong to the selected chat even while its history loads. Online, sending waits
+ *  for that history. Offline, a cached card can still identify the destination for the queue. */
+export function messageTargets(read: string | null, online: boolean, target: Pick<Target, 'state' | 'session' | 'card'>) {
+  const card = target.state === 'live' ? target.card?.session : target.session;
+  return {
+    draftSession: read ?? target.session ?? null,
+    sendSession: read ?? (online ? null : card ?? null),
+  };
 }
 
 /**

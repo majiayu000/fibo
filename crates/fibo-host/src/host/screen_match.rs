@@ -169,7 +169,18 @@ pub(super) fn terminals(
             None => launched(workspace, terminal, *runtime),
             Some(_) => None,
         };
-        let screen = lock(live)?.vt.tail_text(200)?;
+        let screen = {
+            let live = lock(live)?;
+            // Cloud and local turns may have the very same prompt. Only the local
+            // pane is evidence for a local rollout, even on an explicit screen match.
+            if crate::agents::adapter(*runtime)
+                .cloud_title(&live.title)
+                .is_some()
+            {
+                continue;
+            }
+            live.vt.tail_text(200)?
+        };
         let current = match current {
             Some(s) => Some((
                 s.cli_session_id.clone(),

@@ -137,8 +137,8 @@ fn mark(a: &Args) -> io::Result<Option<StepMark>> {
 }
 
 fn set(a: Args) -> io::Result<()> {
-    let w = stepped(&a)?;
-    let task = pick(&w, &a)?.id.clone();
+    let before = stepped(&a)?;
+    let task = pick(&before, &a)?.id.clone();
     let name = a.arg(1, t!("步骤名"))?.trim().to_owned();
     if a.has_arg(2) {
         return Err(io::Error::other(t!("步骤名里有空格时要加引号")));
@@ -146,17 +146,17 @@ fn set(a: Args) -> io::Result<()> {
     let mut changes = vec![];
     if let Some(who) = a.value("session") {
         let none = who.trim().eq_ignore_ascii_case("none");
-        let session = (!none).then(|| named_session(&w, who)).transpose()?;
+        let session = (!none).then(|| named_session(&before, who)).transpose()?;
         changes.push(StepChange::By(session));
     }
     if let Some(after) = a.value("after") {
-        changes.push(StepChange::After(named_steps(&w, &task, after)?));
+        changes.push(StepChange::After(named_steps(&before, &task, after)?));
     }
     changes.extend(mark(&a)?.map(StepChange::Mark));
     let edit = Edit::SetTaskStep {
         task: task.clone(),
         step: name.clone(),
-        from: own_session(&w),
+        from: own_session(&before),
         changes,
     };
     let w = match deliver_edit(&a, edit)? {
@@ -177,7 +177,10 @@ fn set(a: Args) -> io::Result<()> {
     for step in flow.steps.iter().filter(|s| s.at.name == here.step) {
         println!("{}  {}", step.at.name, status_line(&w, step));
     }
-    for (todo, step) in freed(&w, &here, now) {
+    if !a.has("done") {
+        return Ok(());
+    }
+    for (todo, step) in freed(&before, &w, &here, now) {
         let who = step.who(&w).unwrap_or_else(|| step.state.label().into());
         println!(
             "{}",
@@ -192,9 +195,14 @@ fn set(a: Args) -> io::Result<()> {
     Ok(())
 }
 
-/// The steps that waited for `on` and, now that it is done, can go on.
-fn freed<'a>(w: &'a Workspace, on: &StepRef, now: u64) -> Vec<(&'a Task, FlowStep<'a>)> {
-    if !met(w, on) {
+/// Only a new completion releases followers. Correcting the evidence does not.
+fn freed<'a>(
+    before: &Workspace,
+    w: &'a Workspace,
+    on: &StepRef,
+    now: u64,
+) -> Vec<(&'a Task, FlowStep<'a>)> {
+    if met(before, on) || !met(w, on) {
         return vec![];
     }
     (flows(w, now).into_iter())
@@ -203,7 +211,12 @@ fn freed<'a>(w: &'a Workspace, on: &StepRef, now: u64) -> Vec<(&'a Task, FlowSte
             flow.steps.into_iter().map(move |step| (task, step))
         })
         .filter(|(_, step)| {
-            step.at.after.contains(on) && !matches!(step.state, StepState::Behind | StepState::Done)
+            step.at.after.contains(on)
+                && !matches!(
+                    step.state,
+                    StepState::Behind | StepState::Done | StepState::Waits
+                )
+                && !step.state.needs_you()
         })
         .collect()
 }

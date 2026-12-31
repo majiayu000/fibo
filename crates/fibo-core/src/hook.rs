@@ -109,6 +109,7 @@ pub struct Payload {
 }
 /// One line of `fibo events`: a hook's payload under the hook's event name, or one
 /// only subscribers see: `approval` / `approval_gone` (the question in `detail`),
+/// `answerable` (a question or a plan already `waiting` can now be answered by a client),
 /// `terminal_started` / `terminal_exited`, and `lagged` (events were dropped; read the
 /// snapshot again). Card fields only, never the conversation's words.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

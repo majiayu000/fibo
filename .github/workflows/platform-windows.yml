@@ -50,6 +50,7 @@ jobs:
             crates/fibo-plugin-host/**
             crates/fibo-host/**
             crates/fibo-app/**
+            Cargo.toml
             Cargo.lock
             rust-toolchain.toml
             bootstrap.sh

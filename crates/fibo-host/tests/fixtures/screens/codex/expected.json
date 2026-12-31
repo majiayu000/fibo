@@ -78,7 +78,7 @@
       "note": "是否允许在当前临时目录创建 codex-allowed.txt，写入\nIOS_CODEX_ALLOWED，用于此次批准界面测试？"
     },
     "always": "p",
-    "always_label": "允许，`printf '%s\\n' IOS_CODEX_ALLOWED > codex- allowed.txt` 开头的命令以后不再询问"
+    "always_label": "允许，`printf '%s\\n' IOS_CODEX_ALLOWED > codex-allowed.txt` 开头的命令以后不再询问"
   },
   "neg-wrapped-reason-answered.txt": {
     "state": "idle",
@@ -95,7 +95,7 @@
       "note": "Do you\napprove running\n`touch\n./phone-walk-ok` once\nin the current\ntemporary directory?"
     },
     "always": "p",
-    "always_label": "允许，`touch ./phone-walk- ok` 开头的命令以后不再询问"
+    "always_label": "允许，`touch ./phone-walk-ok` 开头的命令以后不再询问"
   },
   "approval-narrow-wrapped-real.txt": {
     "state": "waiting",
@@ -108,7 +108,20 @@
       "note": "只读沙箱阻止了文件创建，是\n否允许执行你要求的 touch\nphone-walk-codex.txt？"
     },
     "always": "p",
-    "always_label": "允许，`touch phone-walk- codex.txt` 开头的命令以后不再询问"
+    "always_label": "允许，`touch phone-walk-codex.txt` 开头的命令以后不再询问"
+  },
+  "approval-narrow-hyphen-real.txt": {
+    "state": "waiting",
+    "rule": "approval",
+    "question": "Would you like to run the following command?",
+    "note": "真实 Codex 审批，25 列分屏（12-29 OPPO 走查）：2 号选项在 `phone-walk-` 的连字符后折行，拼回时不能加空格。",
+    "ask": {
+      "kind": "Command",
+      "subject": "touch\nphone-walk-unread.txt",
+      "note": "当前沙箱只读，是否允\n许在当前目录执行你指\n定的 touch\nphone-walk-unread.txt\n？"
+    },
+    "always": "p",
+    "always_label": "允许，`touch phone-walk-unread.txt` 开头的命令以后不再询问"
   },
   "approval-narrow44-real.txt": {
     "state": "waiting",
@@ -121,7 +134,7 @@
       "note": "是否批准执行 touch\nphone-walk-codex.txt？"
     },
     "always": "p",
-    "always_label": "允许，`touch phone-walk- codex.txt` 开头的命令以后不再询问"
+    "always_label": "允许，`touch phone-walk-codex.txt` 开头的命令以后不再询问"
   },
   "neg-ultra-composer-mentions.txt": {
     "state": "idle",

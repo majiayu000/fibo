@@ -170,12 +170,43 @@ pub(super) fn add_item(parser: &mut Parser, item: &Value, at: u64, source: &Sour
     true
 }
 
+const SPINNER: &str = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
+
+pub(super) fn without_spinner(title: &str) -> &str {
+    title
+        .strip_prefix(|c: char| SPINNER.contains(c))
+        .filter(|rest| rest.starts_with(char::is_whitespace))
+        .map_or(title, str::trim_start)
+}
+
+/// The error is immediately above the composer. Ignore quoted errors and older turns.
+pub(super) fn cloud_paused(tail: &str) -> bool {
+    const BANNER: &str = "■ Cloud conversation history is unavailable. Sending is paused and your draft is saved here.";
+    let mut lines = super::bottom_lines(tail, 12);
+    if !lines.any(|line| line.starts_with(['›', '»'])) {
+        return false;
+    }
+    // A physical row can end in the middle of a word.
+    let mut banner = BANNER.chars().rev().filter(|c| !c.is_whitespace());
+    for line in lines {
+        for c in line.chars().rev().filter(|c| !c.is_whitespace()) {
+            if banner.next() != Some(c) {
+                return false;
+            }
+        }
+        if line.starts_with('■') {
+            return banner.next().is_none();
+        }
+    }
+    false
+}
+
 pub(super) fn codex_state(title: &str) -> Option<&'static str> {
     if title.trim().is_empty() {
         None
     } else if title.contains("Action Required") {
         Some(tk!("需要你处理"))
-    } else if title.chars().any(|c| "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".contains(c)) {
+    } else if title.chars().any(|c| SPINNER.contains(c)) {
         Some(tk!("工作中"))
     } else {
         Some(tk!("空闲"))

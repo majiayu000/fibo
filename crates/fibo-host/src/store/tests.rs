@@ -173,7 +173,7 @@ fn current_tab_edits_and_restarts_reopen() {
                 id: id.into(),
                 space: "s".into(),
                 default_task: None,
-                title: String::new(),
+                title: "kept".into(),
                 layout: Some(Layout::Leaf(id.into())),
             },
         })
@@ -421,7 +421,7 @@ fn tab_order_and_removed_spaces_survive_reopen() {
             id: format!("t{i}"),
             space: (*space).into(),
             default_task: None,
-            title: String::new(),
+            title: "kept".into(),
             layout: Some(Layout::Leaf(format!("p{i}"))),
         });
     }

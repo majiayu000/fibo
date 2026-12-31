@@ -121,6 +121,7 @@ fibo explain <终端> [--json]               画面规则怎么读这块屏：�
         usage: tk!("\
 fibo events [--json]                       先列出现在的状态，再每有变化输出一行，直到 Ctrl-C：
                                              started / waiting / error / done、approval / approval_gone、
+                                             answerable（问题或计划的选项已读好，可以回答了）、
                                              terminal_started / terminal_exited、command_done / command_failed；
                                              lagged 表示跟不上丢了事件，应重新开一次取现状"),
     },

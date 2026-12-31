@@ -31,18 +31,27 @@ impl Workbench {
         };
         // Another machine's workbench kept here undrawn shows no tab yet.
         let undrawn = self.undrawn();
-        // A shell the host lost on restart comes back in place as soon as its tab shows.
+        if self.resuming.held.is_some() && self.resuming.held != self.nav.tab {
+            self.resuming.held = None;
+        }
+        let held = self.resuming.held.is_some() && !self.overview_active();
+        // A shell the host lost on restart comes back in place as soon as its tab shows,
+        // unless closing another tab is what showed it.
         if !undrawn
             && !self.store.busy()
             && self.tasks.chosen_agent.is_none()
             && !self.store.agent_waits()
             && let Some(id) = reopen_candidate(&self.workspace, &ids, &self.layout.reopened)
         {
-            self.layout.reopened.insert(id.clone());
+            if !held {
+                self.layout.reopened.insert(id.clone());
+            }
             if self.drop_lost_pane(&id, cx) {
                 return;
             }
-            self.reopen(id, cx);
+            if !held {
+                self.reopen(id, cx);
+            }
         }
         let ids = attachable_ids(&self.workspace, ids);
         self.drop_shown_peek(&ids);

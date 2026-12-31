@@ -11,6 +11,7 @@ impl Workbench {
         fresh: Vec<Remote>,
         cx: &mut Context<Self>,
     ) {
+        let picked = self.take_message_pick(cx);
         let mut old = std::mem::take(&mut self.machines);
         self.machines = fresh
             .into_iter()
@@ -48,12 +49,9 @@ impl Workbench {
                 self.layout.session_menu = None;
             }
             self.forget_sidebar_controls(&host, cx);
-            self.nav.trail.retire_host(&host);
-            self.search.retire_remote(&host);
+            self.retire_host_navigation(&host);
+            self.retire_remote(&host, cx);
             self.overview.forget_host_space(&host);
-            if self.hosts.behind_board.as_ref() == Some(&host) {
-                self.hosts.behind_board = None;
-            }
             if self.sidebar.machine_scope.as_deref() == Some(&host) {
                 self.sidebar.machine_scope = None;
             }
@@ -79,5 +77,6 @@ impl Workbench {
         }
         self.hosts.reach_again = true;
         self.refresh_remote_waiting();
+        self.keep_message_pick(picked, cx);
     }
 }

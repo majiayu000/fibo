@@ -361,13 +361,7 @@ impl Host {
                     pending @ (crate::agents::Pending::Unbound { .. }
                     | crate::agents::Pending::Quiet) => {
                         if let crate::agents::Pending::Unbound { title_status: true } = pending {
-                            let title = match self.terminals.get(&terminal) {
-                                Some(live) => lock(live)?.title.clone(),
-                                None => String::new(),
-                            };
-                            if let Some(hint) = adapter.title_status(&title) {
-                                self.hint(&terminal, hint);
-                            }
+                            self.read_title_hint(&terminal, runtime, None)?;
                         } else if pending
                             == (crate::agents::Pending::Unbound {
                                 title_status: false,
@@ -422,7 +416,7 @@ impl Host {
         // The command the terminal was opened for ended: kept on disk, not one of the
         // shell's commands for the pane, the plugins or `fibo events`.
         for f in finished.iter().filter(|f| f.launch) {
-            self.launch_exited(terminal, f.exit);
+            self.launch_exited(terminal, f);
         }
         finished.retain(|f| !f.launch);
         if finished.is_empty() {
@@ -557,9 +551,7 @@ impl Host {
         if let Some(runtime) =
             runtime.filter(|_| self.recognition.terminal_hints.contains_key(terminal))
         {
-            if let Some(hint) = crate::agents::adapter(runtime).title_status(title) {
-                changed |= self.hint(terminal, hint);
-            }
+            changed |= self.read_title_hint(terminal, runtime, None)?;
         }
         // Checked on every title change, but only a turn starting or stopping is news.
         let busy = self.workspace.current_agent(terminal).and_then(|s| {

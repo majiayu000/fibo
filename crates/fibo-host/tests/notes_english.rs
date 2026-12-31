@@ -31,7 +31,7 @@ fn notes(fake: Agent, nested: u32) -> Vec<[String; 3]> {
             Pending::Unrecorded(hint) => hint,
             other => panic!("{agent:?}: expected a note, got {other:?}"),
         };
-    let codex = |title| agent_adapter(Agent::Codex).title_status(title).unwrap();
+    let codex = |title| agent_adapter(Agent::Codex).title_status(title, "").unwrap();
     [
         unbound_hint(Agent::Claude),
         codex("⠋ fixing"),
@@ -40,6 +40,7 @@ fn notes(fake: Agent, nested: u32) -> Vec<[String; 3]> {
         codex(""),
         unrecorded(fake, 1),
         unrecorded(Agent::Claude, nested),
+        codex("☁️ Review changes | demo"),
     ]
     .into_iter()
     .map(|h| [h.text, h.note.note, h.note.why])
@@ -105,6 +106,7 @@ fn terminal_notes_are_in_the_hosts_language() {
     assert_eq!(note(5), "fake-cli · no transcript");
     assert!(en[5][2].contains("fake.json"), "{}", en[5][2]);
     assert_eq!(note(6), "claude · no transcript saved");
+    assert_eq!(note(7), "☁️ Review changes · Idle");
     // The state itself is still read by its Chinese key, whatever the language shown.
     assert_eq!(
         agent_adapter(Agent::Codex).title_busy("⠋ fixing"),

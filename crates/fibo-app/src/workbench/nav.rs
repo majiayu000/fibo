@@ -52,6 +52,8 @@ impl Nav {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Spot {
     pub(super) host: Option<String>,
+    /// The connection that closing the global board will reveal.
+    pub(super) behind_board: Option<String>,
     pub(super) hosted: Option<HostedSpot>,
     pub(super) peek: Option<PeekSpot>,
     pub(super) page: SavedPage,
@@ -75,6 +77,7 @@ pub(super) struct PeekSpot {
 pub(super) enum HostedSpot {
     Terminal(String),
     History(String),
+    EmptySpace(String),
 }
 
 /// 回到刚才 (#515): ⌘J and a notification swap the view for the session that waits, so the
@@ -118,6 +121,9 @@ impl Trail {
         let Some(spot) = self.back.as_mut() else {
             return;
         };
+        if spot.behind_board.as_deref() == Some(host) {
+            spot.behind_board = None;
+        }
         let owner = spot
             .peek
             .as_ref()

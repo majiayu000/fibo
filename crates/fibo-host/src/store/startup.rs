@@ -164,6 +164,12 @@ impl Store {
                     .agent_sessions
                     .iter()
                     .find(|s| s.current && s.terminal.as_ref() == Some(&terminal.id))
+                    .or_else(|| {
+                        // The host can stop between accepting a resume and binding its CLI.
+                        let start = workspace.agent_starts.get(&terminal.id)?;
+                        start.resume.as_ref()?;
+                        workspace.agent_sessions.iter().find(|s| start.resumes(s))
+                    })
                     .map(|s| s.id.clone());
                 workspace.lost_agents.insert(terminal.id.clone(), agent);
                 terminal.state = ProcessState::Interrupted;
@@ -176,6 +182,10 @@ impl Store {
             }
         }
         workspace.settle_interrupted_schedule(fibo_core::time::now());
+        let closed = workspace.close_dead_tabs(fibo_core::time::now());
+        if closed > 0 {
+            log::info!("closed {closed} tabs a restart left with nothing to pick up");
+        }
         workspace.revision += 1;
         Self::write_workspace(&self.0, &before, &workspace, None)?;
         Ok(workspace)

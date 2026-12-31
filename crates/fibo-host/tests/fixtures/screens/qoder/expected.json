@@ -1,0 +1,10 @@
+{
+  "trust-narrow-real.txt": {
+    "state": "idle",
+    "note": "同一版本，25 列分屏：选项、页脚和目录都折行，说明有一段被重画了两遍，screen_ask::trust_screen 认它。路径换成假的"
+  },
+  "trust-real.txt": {
+    "state": "idle",
+    "note": "真实 Qoder CLI 1.1.12，100 列（12-29 OPPO 走查）：光标停在 1. Trust folder，screen_ask::trust_screen 认它。路径换成假的"
+  }
+}

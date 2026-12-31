@@ -298,7 +298,7 @@ mod redraw;
 mod render;
 mod requests;
 mod resume;
-use resume::reopen_candidate;
+use resume::{holds_lost, reopen_candidate};
 mod scheduled;
 mod sessions;
 mod settings;
@@ -639,6 +639,7 @@ impl Workbench {
             },
             resuming: Resuming {
                 resumed: HashMap::new(),
+                held: None,
             },
         }
     }
@@ -662,6 +663,8 @@ impl Workbench {
         {
             if first_snapshot {
                 self.search.retire_messages();
+                // A restarted host closes tabs with nothing to pick up, the shown one too.
+                self.follow_closed_tab(&w);
             }
             self.replace_workspace(w, cx);
         }
@@ -703,6 +706,7 @@ impl Workbench {
             crate::desktop::notifications_enable();
         }
         let old_spaces = std::mem::replace(&mut self.workspace, w).spaces;
+        self.refresh_resumes();
         self.follow_removed_spaces(&old_spaces);
         self.facts.forget();
         self.first_run_follow(cx);
@@ -744,6 +748,7 @@ impl Workbench {
             || previous.terminal_notes != status.terminal_notes
             || previous.unread_logs != status.unread_logs
             || previous.terminal_commands != status.terminal_commands
+            || previous.terminal_launches != status.terminal_launches
             || previous.terminal_reports != status.terminal_reports
             || trust_asked(previous) != trust_asked(&status);
         self.follow_plugins(status.plugins_revision, cx);
@@ -758,12 +763,12 @@ impl Workbench {
             self.mark_pane_agents(cx);
         }
         if redraw {
+            self.refresh_resumes();
             cx.notify();
         } else if titles_changed {
             self.terminal_titles_changed(cx);
         }
     }
-
     /// Puts `text` on the clipboard and marks the button `key` as having copied it.
     pub(super) fn copy_text(&mut self, key: &'static str, text: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));

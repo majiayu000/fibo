@@ -31,14 +31,6 @@ impl RemoteSearch {
 }
 
 impl Search {
-    pub(in crate::workbench) fn retire_remote(&mut self, host: &str) {
-        // Dropping a pending task cancels its reply. Preserve a failure so an
-        // empty result from the remaining machines cannot authorize a launch.
-        if let Some(search) = self.remote_searches.get_mut(host) {
-            search.state = State::Failed;
-        }
-    }
-
     /// An empty list is conclusive only after every source answered this query.
     pub(super) fn no_message_matches(&self, query: &str) -> bool {
         let empty = |page: &MessagePage| page.query == query && page.hits.is_empty();
@@ -56,6 +48,17 @@ impl Search {
 }
 
 impl Workbench {
+    pub(in crate::workbench) fn retire_remote(&mut self, host: &str, cx: &mut Context<Self>) {
+        let picked = self.take_message_pick(cx);
+        // Dropping a pending task cancels its reply. Preserve a failure so an
+        // empty result from the remaining machines cannot authorize a launch.
+        if let Some(search) = self.search.remote_searches.get_mut(host) {
+            search.state = State::Failed;
+            self.pane_changed(cx);
+        }
+        self.keep_message_pick(picked, cx);
+    }
+
     pub(super) fn message_search_progress(&self) -> Option<String> {
         let mut pending = Vec::new();
         let mut failed = Vec::new();
@@ -89,6 +92,7 @@ impl Workbench {
     /// Called with the local search on every new query; a new query drops the requests
     /// still out for the last one.
     pub(super) fn search_remote_messages(&mut self, query: &str, cx: &mut Context<Self>) {
+        self.search.picked = false;
         self.search.remote_searches.clear();
         // Only the window's own workbench asks: a machine drawn here has no other machines.
         if query.is_empty()
@@ -183,12 +187,14 @@ impl Workbench {
             }
             _ => State::Failed,
         };
+        let picked = self.take_message_pick(cx);
         if let Some(search) = self.search.remote_searches.get_mut(host)
             && search.pending()
         {
             search.state = state;
             self.pane_changed(cx);
         }
+        self.keep_message_pick(picked, cx);
     }
 
     /// Every machine's matches for `query`, newest first.
@@ -248,10 +254,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let Some(view) = self.remote_search_view(&host, cx) else {
-            if let Some(search) = self.search.remote_searches.get_mut(&host) {
-                search.state = State::Failed;
-                self.pane_changed(cx);
-            }
+            self.retire_remote(&host, cx);
             return;
         };
         let Some(page) = self

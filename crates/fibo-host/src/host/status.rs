@@ -322,6 +322,39 @@ pub(super) fn answered_since(waiting: bool, answered: Option<Instant>, read_at: 
     waiting && answered.is_some_and(|at| at >= read_at)
 }
 
+impl Host {
+    /// A process probe (including after handoff) may be the only observation of an
+    /// idle pane. Later a banner can appear or disappear without changing its title.
+    pub(super) fn read_title_hint(
+        &mut self,
+        id: &str,
+        runtime: Agent,
+        settled: Option<&str>,
+    ) -> io::Result<bool> {
+        let adapter = crate::agents::adapter(runtime);
+        let hint = if let Some(live) = self.terminals.get(id) {
+            let live = lock(live)?;
+            let screen;
+            let tail = match (adapter.cloud_title(&live.title), settled) {
+                (None, Some(_)) => return Ok(false),
+                (None, None) => "",
+                // A spinner changes many times per second. It also supersedes a
+                // previous turn's banner that hasn't scrolled away yet.
+                (Some(_), _) if adapter.title_busy(&live.title) == Some(true) => "",
+                (Some(_), Some(tail)) => tail,
+                (Some(_), None) => {
+                    screen = live.vt.tail_text(usize::from(live.rows))?;
+                    &screen
+                }
+            };
+            adapter.title_status(&live.title, tail)
+        } else {
+            adapter.title_status("", "")
+        };
+        Ok(hint.is_some_and(|hint| self.hint(id, hint)))
+    }
+}
+
 /// Returns when to look again, if the user typed too recently to attribute the prompt.
 pub(super) fn check_screen_wait(
     terminal: &LiveTerminal,
@@ -396,8 +429,15 @@ pub(super) fn check_screen_wait(
         return Ok(Some(Instant::now() + SCREEN_QUIET));
     }
     host.read_first_asks(id, &tail)?;
-    if agent.is_none() && !host.screen_waits.get(id).is_some_and(|e| e.waiting()) {
-        return Ok(None);
+    if agent.is_none() {
+        if let Some(&runtime) = host.recognition.terminal_agents.get(id) {
+            if host.read_title_hint(id, runtime, Some(&tail))? {
+                host.publish_status()?;
+            }
+        }
+        if !host.screen_waits.get(id).is_some_and(|e| e.waiting()) {
+            return Ok(None);
+        }
     }
     if answered_since(
         seen.waiting(),

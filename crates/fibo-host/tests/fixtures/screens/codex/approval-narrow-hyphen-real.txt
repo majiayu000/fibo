@@ -1,0 +1,29 @@
+  Would you like to run
+  the following
+  command?
+
+  Environment: local
+
+  Reason:
+  当前沙箱只读，是否允
+  许在当前目录执行你指
+  定的 touch
+  phone-walk-unread.txt
+  ？
+
+  $ touch
+  phone-walk-unread.txt
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask
+     again for commands
+     that start with
+     `touch phone-walk-
+     unread.txt` (p)
+  3. No, and tell Codex
+     what to do
+     differently (esc)
+
+  Press enter to confirm
+  or esc to cancel
