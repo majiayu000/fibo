@@ -70,7 +70,7 @@ mock.module('../../src/i18n', () => ({ tr: (s: string) => s, notUi: (s: string) 
 const { default: DiffScreen } = await import('../../src/app/diff');
 
 type Props = {
-  children?: unknown; label?: string; visible?: boolean; disabled?: boolean;
+  children?: unknown; label?: string; visible?: boolean; disabled?: boolean; busy?: boolean;
   onPress: () => void; onClose: () => void; onSend: (text: string) => void;
 };
 function draw() {
@@ -110,8 +110,20 @@ edit.onSend('fix title');
 edit.onSend('fix title');
 edit.onClose();
 const changePending = disabled();
+// SayDialog resets its text when reopened. Keep this instance visible throughout
+// the request so a rejected edit can be retried without retyping it.
+const pending = draw().dialog;
+if (!pending.visible || !pending.busy) throw Error('the pending edit closed its dialog');
+finish(true);
+await flush();
+const rejected = draw().dialog;
+if (!rejected.visible || rejected.busy) throw Error('the rejected edit is no longer editable');
+if (errors.pop() !== 'declined') throw Error('the rejection was not shown');
+writes.pop();
+rejected.onSend('fix title');
 finish(false);
 await flush();
+if (draw().dialog.visible) throw Error('the saved edit did not close');
 const ready = disabled();
 draw()['要求修改'].onPress();
 draw().dialog.onClose();

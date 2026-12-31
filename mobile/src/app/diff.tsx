@@ -97,7 +97,7 @@ const FileCard = memo(function FileCard({
   );
 });
 
-type DiffAction = 'idle' | 'asking' | 'sending';
+type DiffAction = 'idle' | 'asking' | 'sendingEdit' | 'sending';
 
 /** `turn`, `at` and `session`: opened from a stretch of work that changed files, which began at
  * `at` in that conversation. */
@@ -222,17 +222,18 @@ function DiffDetail({ machine, terminal, cwd, turn, at, session, target }: DiffR
     : diffWords(diff);
   const say = async (text: string, from: 'idle' | 'asking') => {
     const started = visit.current;
-    if (!started || !terminal || !diff || !transition(from, 'sending')) return;
+    const sending = from === 'asking' ? 'sendingEdit' : 'sending';
+    if (!started || !terminal || !diff || !transition(from, sending)) return;
     try {
       const kept = await sendToConversation(machine, { id: terminal, session: diff.session }, text);
       if (!kept) setSent(text);
       else if (visit.current === started) oops(kept === 'queued'
         ? tr('前面还有消息待发，这条已存到对话的「未发送」里')
         : tr('没发出去：电脑的输入框里有没发的字。请回到对话的「未发送」里查看这条消息'));
+      transition(sending, 'idle');
     } catch (e) {
+      transition(sending, from);
       if (visit.current === started) oops((e as Error).message);
-    } finally {
-      transition('sending', 'idle');
     }
   };
   const renderFile = useCallback(
@@ -318,7 +319,8 @@ function DiffDetail({ machine, terminal, cwd, turn, at, session, target }: DiffR
         </>
       )}
       <SayDialog
-        visible={action === 'asking'}
+        visible={action === 'asking' || action === 'sendingEdit'}
+        busy={action === 'sendingEdit'}
         title={tr('要求修改')}
         placeholder={tr('比如：偏移量别写死，取标题栏的高度')}
         action={tr('发给它')}

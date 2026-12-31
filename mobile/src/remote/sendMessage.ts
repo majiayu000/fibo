@@ -46,8 +46,11 @@ function currentTarget({ machine, device, terminal, session }: Message) {
 export function sendOrKeep(m: Machine | undefined, msg: Message, how?: 'queue' | 'steer', uploaded?: (images: string[]) => void) {
   const key = chatDraftKey(msg);
   const previous = sending.get(key);
-  // An offline tap promises to save the message, even if the link returns as it waits.
-  const offline = m?.status !== 'online';
+  // An offline message must be saved immediately or stay in the draft. Saving
+  // ahead of an unfinished upload would put it first when the outbox reconnects.
+  if (previous && m?.status !== 'online') {
+    return Promise.reject(new Error(tr('上一条还在发送，这条未排队。请稍后再发。')));
+  }
   async function send() {
     if (previous) {
       // A failed upload returns to its own draft. The next message still gets its turn.
@@ -61,7 +64,7 @@ export function sendOrKeep(m: Machine | undefined, msg: Message, how?: 'queue' |
       // Each CLI shows [Image #1] right before the words.
       msg = { ...msg, text: msg.text ? ` ${msg.text}` : '', images };
     }
-    return sendReady(m, msg, how, offline);
+    return sendReady(m, msg, how);
   }
   const next = send();
   sending.set(key, next);
@@ -70,11 +73,11 @@ export function sendOrKeep(m: Machine | undefined, msg: Message, how?: 'queue' |
   });
 }
 
-async function sendReady(m: Machine | undefined, msg: Message, how: 'queue' | 'steer' | undefined, offline: boolean): Promise<'queued' | 'held' | undefined> {
+async function sendReady(m: Machine | undefined, msg: Message, how?: 'queue' | 'steer'): Promise<'queued' | 'held' | undefined> {
   const { machine, device, terminal, session, text, images } = msg;
   const kept = { machine, device, terminal, session, text, ...(images?.length ? { images } : {}), ...(how === 'steer' ? { steer: true as const } : {}) };
   // The link can be back while the first message is still waiting for a receipt or a retry.
-  if (session && device && (offline || m?.status !== 'online' || unsent().some((u) =>
+  if (session && device && (m?.status !== 'online' || unsent().some((u) =>
     u.machine === machine && u.device === device && u.terminal === terminal && u.session === session))) {
     await enqueue(kept).catch(() => {
       throw new Error(tr('未能保存待发送消息，草稿已保留，请重试'));

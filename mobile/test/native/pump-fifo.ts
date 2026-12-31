@@ -323,16 +323,61 @@ try {
   await d;
   assert.deepEqual(order(), ['[upload]', 'C', ' A', 'B', 'D']);
 
-  // Upload failure releases the next message. If it was written offline, save it
-  // even when the machine reconnects before the first attempt settles.
-  const failed = sendOrKeep(machine as never, photo);
+  // Reopen the chat offline while A is uploading. Before A finishes the second
+  // message must be back in its draft, not hidden in a promise or accepted for replay.
+  const { chatDraft, keepChatDraft, sendDraft } = await import('../../src/store/chatDraft');
+  const { tr } = await import('../../src/i18n');
+  const keep = (edit: Parameters<typeof keepChatDraft>[1]) => keepChatDraft(item, edit);
+  const message = { text: 'offline', pictures: [] };
+  const original = { text: photo.text, pictures: photo.pictures };
+  keep(() => original);
+  const failed = sendDraft(keep, original, async () => {
+    await sendOrKeep(machine as never, photo);
+    return true;
+  });
   machine.status = 'offline';
-  const later = sendOrKeep(machine as never, { ...item, text: 'offline' });
+  keep(() => message);
+  const notice = tr('上一条还在发送，这条未排队。请稍后再发。');
+  let why = '';
+  const blocked = sendDraft(keep, message, async () => {
+    try {
+      await sendOrKeep(machine as never, { ...item, text: message.text });
+      return true;
+    } catch (e) {
+      why = (e as Error).message;
+      return false;
+    }
+  });
+  await Bun.sleep(0);
+  assert.equal(chatDraft(item).text, message.text, 'an offline tap must not disappear behind an upload');
+  assert.equal(why, notice);
+  await blocked;
+  await assert.rejects(sendToConversation(machine.id, same, 'feedback'), { message: notice });
+  await outbox.reloadOutbox();
+  assert.deepEqual(outbox.unsent(), []);
   machine.status = 'online';
+  const afterFailure = sendToConversation(machine.id, same, 'online feedback');
+  await renderPump();
+  assert.equal(calls.at(-1)!.text, '[upload]');
   calls.at(-1)!.reject(new Error('upload failed'));
   await assert.rejects(failed, /upload failed/);
-  assert.equal(await later, 'queued');
+  await Bun.sleep(0);
+  assert.equal(calls.at(-1)!.text, 'online feedback');
+  calls.at(-1)!.resolve();
+  await afterFailure;
+  assert.deepEqual(outbox.unsent(), []);
+  assert.equal(chatDraft({ ...item }).text, message.text);
+  assert.deepEqual(chatDraft(item).saved, [original], 'the upload recovers without replacing the offline draft');
+  assert.equal(chatDraft({ ...item, device: 'replacement' }).text, '');
+
+  // An explicit retry after A fails saves normally and survives reloading the outbox.
+  machine.status = 'offline';
+  await sendDraft(keep, message, async () =>
+    (await sendOrKeep(machine as never, { ...item, text: message.text })) === 'queued');
+  assert.equal(chatDraft(item).text, '');
+  await outbox.reloadOutbox();
   assert.deepEqual(outbox.unsent().map(u => u.text), ['offline']);
+  machine.status = 'online';
 
   // An older outbox head keeps its place, followed by the picture and feedback.
   const queuedPhoto = sendOrKeep(machine as never, photo);
