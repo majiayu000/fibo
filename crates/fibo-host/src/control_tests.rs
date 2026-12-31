@@ -283,6 +283,7 @@ fn list_reads_every_field_from_its_owner() {
             continue;
         };
         let st = status::of(&w, s, at);
+        assert_eq!(row["needs_you"], w.needs_you(s, at), "{t}");
         assert_eq!(row["status"], st.key(), "{t}");
         assert_eq!(row["status_label"], st.label(), "{t}");
         assert_eq!(row["phase"], st.phase().key(), "{t}");
@@ -291,6 +292,14 @@ fn list_reads_every_field_from_its_owner() {
         let term = w.terminals.iter().find(|x| x.id == t).unwrap();
         assert_eq!(row["cwd"], w.terminal_cwd(term), "{t}");
     }
+}
+#[test]
+fn a_bare_shell_has_no_conversation_to_review() {
+    let rows = list_json(&fixture());
+    let shell = rows.iter().find(|row| row["id"] == "aaaa2222").unwrap();
+    assert_eq!(shell["phase"], "-");
+    assert_eq!(shell["needs_you"], false);
+    assert_eq!(shell.get("turn_seen"), Some(&serde_json::Value::Null));
 }
 #[test]
 fn the_text_list_names_a_conversation_by_its_own_title() {

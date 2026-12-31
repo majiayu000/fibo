@@ -30,7 +30,7 @@ Fibo 以前叫 Mooring：旧的 `mooring` 命令还能用。新写的命令一�
 | 命令 | 做什么 |
 |---|---|
 | `fibo spaces [--json]` | 有哪些空间、各自的目录和编号；`--space` 写名字或编号都行 |
-| `fibo list [--json]` | 正在运行的终端：编号、Agent、状态、标签、目录。`--json` 每项有 `id` `cwd` `tab` `agent` `phase` `status` `status_label` `title` `session`：`status` / `status_label` 和窗口上的状态同词（waiting / error / running / background / review…），`title` 是侧栏上的会话名，`cwd` 是会话自己的目录 |
+| `fibo list [--json]` | 正在运行的终端：编号、Agent、状态、标签、目录。`--json` 每项有 `id` `cwd` `tab` `agent` `phase` `status` `status_label` `needs_you` `turn_seen` `title` `session`。筛选要处理的会话用 `needs_you`，隐藏或推迟的会话也可能是 waiting。`turn_seen` 表示窗口是否记过当前轮的展示，缺会话或轮次标识时为 null。展示过仍可能要验收。`status` / `status_label` 和窗口上的状态同词（waiting / error / running / background / review…），`title` 是侧栏上的会话名，`cwd` 是会话自己的目录 |
 | `fibo read <终端> [--lines N]` | 画面最后 N 行，默认 50；画面下方的空行不算 |
 | `fibo send <终端> <文字\|-> [--enter]` | 把文字作为粘贴放进终端；`--enter` 再按回车。`-` 从标准输入读，长文字不用转义；超过 64 KiB 报错、一个字也不发，拆开再发 |
 | `fibo prompt <终端> <文字\|-> [--wait] [--timeout 秒] [--force]` | 给终端里的 Agent 发一条并回车 |

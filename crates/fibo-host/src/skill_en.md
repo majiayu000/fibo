@@ -30,7 +30,7 @@ Every command accepts only its documented flags: a misspelled flag (such as `--t
 | Command | Purpose |
 |---|---|
 | `fibo spaces [--json]` | The spaces, with each one's folder and id; `--space` takes either |
-| `fibo list [--json]` | Running terminals: ID, agent, status, tab, and directory. `--json` items include `id` `cwd` `tab` `agent` `phase` `status` `status_label` `title` `session`: `status` / `status_label` match the window's status words (waiting / error / running / background / review…), `title` is the sidebar session title, and `cwd` is the session's directory |
+| `fibo list [--json]` | Running terminals: ID, agent, status, tab, and directory. `--json` items include `id` `cwd` `tab` `agent` `phase` `status` `status_label` `needs_you` `turn_seen` `title` `session`. Filter on `needs_you` for conversations that need attention. Hidden or deferred conversations can still be waiting. `turn_seen` reports whether a window recorded showing this turn, or null without a session or turn ID. A shown turn can still need review. `status` / `status_label` match the window's status words (waiting / error / running / background / review…), `title` is the sidebar session title, and `cwd` is the session's directory |
 | `fibo read <terminal> [--lines N]` | Last N screen lines (default 50); trailing blank rows below the cursor are omitted |
 | `fibo send <terminal> <text\|-> [--enter]` | Paste text into a terminal; `--enter` presses Return afterward. `-` reads stdin so long text needs no shell escaping; over 64 KiB errors without sending anything — split into smaller chunks |
 | `fibo prompt <terminal> <text\|-> [--wait] [--timeout secs] [--force]` | Send a message to the agent in a terminal and press Return |

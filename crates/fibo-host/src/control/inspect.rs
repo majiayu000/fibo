@@ -40,28 +40,42 @@ pub(super) fn events(a: Args) -> io::Result<()> {
         }
     }
 }
-type Row<'a> = (&'a Terminal, Option<&'a AgentSession>, Phase, String);
+type Row<'a> = (
+    &'a Terminal,
+    Option<&'a AgentSession>,
+    Option<Status>,
+    bool,
+    String,
+);
 fn list_rows(w: &Workspace) -> Vec<Row<'_>> {
+    let at = fibo_core::content::now();
     w.terminals
         .iter()
         .filter(|t| t.state == ProcessState::Running)
         .map(|t| {
             let s = w.current_agent(&t.id);
-            (t, s, phase(w, &t.id), tab_title(w, &t.id))
+            let status = s.map(|s| status::of(w, s, at));
+            let needs_you = s.is_some_and(|s| w.needs_you(s, at));
+            (t, s, status, needs_you, tab_title(w, &t.id))
         })
         .collect()
 }
 /// `fibo list --json`: every field read from its one owner in core.
 pub(super) fn list_json(w: &Workspace) -> Vec<serde_json::Value> {
     list_rows(w)
-        .iter()
-        .map(|(t, s, phase, tab)| {
+        .into_iter()
+        .map(|(t, s, status, needs_you, tab)| {
+            let seen = s
+                .filter(|s| w.current_turn(&s.id).is_some())
+                .map(|s| w.turn_seen(&s.id));
             serde_json::json!({
                 "id": t.id, "cwd": w.terminal_cwd(t), "tab": tab,
                 "agent": s.map(|s| agent_label(s.runtime)),
-                "phase": phase.name(),
-                "status": status(w, &t.id).map(Status::key),
-                "status_label": status(w, &t.id).map(Status::label),
+                "phase": status.map_or("-", |st| st.phase().key()),
+                "status": status.map(Status::key),
+                "status_label": status.map(Status::label),
+                "needs_you": needs_you,
+                "turn_seen": seen,
                 "title": s.map(|s| w.session_title(s)),
                 "session": s.map(|s| &s.cli_session_id),
             })
@@ -70,14 +84,13 @@ pub(super) fn list_json(w: &Workspace) -> Vec<serde_json::Value> {
 }
 /// `fibo list`'s rows for people: a conversation by its own name, a bare shell by its tab's.
 pub(super) fn list_lines(w: &Workspace) -> Vec<super::list_text::Line> {
-    let at = fibo_core::content::now();
     list_rows(w)
         .into_iter()
-        .map(|(t, s, _, tab)| super::list_text::Line {
+        .map(|(t, s, status, needs_you, tab)| super::list_text::Line {
             id: t.id.clone(),
             agent: s.map(|s| agent_label(s.runtime)),
-            status: s.map(|s| status::of(w, s, at)),
-            needs_you: s.is_some_and(|s| w.needs_you(s, at)),
+            status,
+            needs_you,
             // The conversation's own name, as the window, the phone and --json say it; a tab
             // holds several, and its name made two rows read the same (2026-11-17).
             title: s.map_or(tab, |s| w.session_title(s)),
@@ -149,6 +162,12 @@ mod tests {
         };
         let out = list(&w);
         assert!(out.starts_with(&header(1)), "{out}");
+        let rows = list_json(&w);
+        assert_eq!(rows.len(), 3);
+        for row in rows {
+            assert_eq!(row["status"], "waiting");
+            assert_eq!(row["needs_you"], row["id"] == "pty-waiting");
+        }
         assert!(
             out.lines().nth(1).unwrap().ends_with("pty-waiting"),
             "{out}"
@@ -156,5 +175,29 @@ mod tests {
         w.quiet_spaces.insert("space".into());
         let quiet = list(&w);
         assert!(quiet.starts_with(&header(0)), "{quiet}");
+        assert!(list_json(&w).iter().all(|r| r["needs_you"] == false));
+    }
+
+    #[test]
+    fn a_turn_shown_in_a_window_can_still_need_review() {
+        let mut w = fibo_core::sample::every_state();
+        let review = |w: &Workspace| {
+            list_json(w)
+                .into_iter()
+                .find(|row| row["id"] == "pty-review")
+                .unwrap()
+        };
+        let set_turn = |w: &mut Workspace, key: &str| {
+            std::sync::Arc::make_mut(w.content.get_mut("review").unwrap()).turn_key = key.into();
+        };
+        set_turn(&mut w, "");
+        assert_eq!(review(&w).get("turn_seen"), Some(&serde_json::Value::Null));
+        set_turn(&mut w, "one");
+        w.seen_turns.insert("review".into(), "one".into());
+        let row = review(&w);
+        assert_eq!(row["turn_seen"], true);
+        assert_eq!(row["needs_you"], true);
+        set_turn(&mut w, "two");
+        assert_eq!(review(&w)["turn_seen"], false);
     }
 }
