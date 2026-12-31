@@ -38,7 +38,7 @@ const comingBack = (c: Card | undefined, session: string) =>
  * `saved`: the conversation this phone last read in the terminal, for a link to one that has
  * since closed. `writing`: words for the held conversation are still unsent in its box.
  */
-export function chatTarget(m: Machine | undefined, route: Route, before: Held | null, saved: string | null, writing: boolean): Target {
+export function chatTarget(m: Machine | undefined, route: Route, before: Held | null, saved: string | null, writing: boolean, readSession: string | null): Target {
   // The pre-open list may contain a stale conversation in this terminal, or none at all.
   if (!before && route.terminal && m?.opening?.includes(route.terminal)) {
     return { state: 'opening', terminal: route.terminal, session: null, held: null };
@@ -75,7 +75,9 @@ export function chatTarget(m: Machine | undefined, route: Route, before: Held | 
   if (comingBack(at, session)) return live(at, session, held);
   // `/clear` or a new Agent with nothing in between: the page follows the terminal, as the
   // computer's pane does, unless this one had ended here or has words waiting to be sent.
-  if (at?.session && !held.ended && held.card && !writing) return on(at, at.session);
+  // A card alone cannot confirm that the chat picked by name has opened.
+  const openingChosen = route.session === session && readSession !== session;
+  if (at?.session && !held.ended && held.card && !writing && !openingChosen) return on(at, at.session);
   const other = m?.others?.find((o) => o.session === session);
   const home = other?.space ?? held.home;
   const gone = held.ended && held.home === home ? held : { ...held, home, ended: true };

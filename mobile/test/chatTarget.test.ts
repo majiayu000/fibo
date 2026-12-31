@@ -17,12 +17,12 @@ const machine = (cards: Card[], over: Partial<Machine> = {}) => ({ id: 'm', stat
 /** One visit: what each list in turn makes of it. */
 function visit(route: Route, saved: string | null = null) {
   let held: Held | null = null;
-  return (m: Machine | undefined, writing = false): Target => {
-    let at = chatTarget(m, route, held, saved, writing);
+  return (m: Machine | undefined, writing = false, readSession: string | null = null): Target => {
+    let at = chatTarget(m, route, held, saved, writing, readSession);
     for (let i = 0; at.held !== held; i++) {
       if (i > 3) throw new Error('never settles');
       held = at.held;
-      at = chatTarget(m, route, held, saved, writing);
+      at = chatTarget(m, route, held, saved, writing, readSession);
     }
     return at;
   };
@@ -36,12 +36,31 @@ for (const [entry, terminal] of [['running', 't'], ['reopened', 'r']]) {
     }));
     const { params } = routes[entry];
     expect(params).toMatchObject({ machine: 'mac', terminal });
-    expect(visit(params)(machine([card(terminal, 'A')]))).toMatchObject({ state: 'live', terminal, session: 'A' });
+    const see = visit(params);
+    expect(see(machine([card(terminal, 'A')]))).toMatchObject({ state: 'live', terminal, session: 'A' });
     const replacement = card(terminal, 'B');
-    expect(visit(params)(machine([replacement], { others: [ended('A')] }))).toMatchObject({ state: 'ended', session: 'A', taken: replacement });
-    expect(visit(params)(machine([replacement, card('u', 'A')]))).toMatchObject({ state: 'live', terminal: 'u', session: 'A' });
+    const reused = machine([replacement], { others: [ended('A')] });
+    const moved = machine([replacement, card('u', 'A')]);
+    expect(visit(params)(moved)).toMatchObject({ state: 'live', terminal: 'u', session: 'A' });
+    // Both before the first list and after seeing A's card but before receiving A's history.
+    for (const open of [visit(params), see]) {
+      const target = open(reused);
+      expect(target).toMatchObject({ state: 'ended', session: 'A', taken: replacement });
+      expect(target.card).toBeUndefined();
+      expect(open(reused, false, 'A')).toMatchObject({ state: 'ended', session: 'A' });
+      expect(open(moved, false, 'A')).toMatchObject({ state: 'live', terminal: 'u', session: 'A' });
+    }
   });
 }
+
+test('/clear still follows a terminal link or a chosen chat whose history has arrived', () => {
+  for (const route of [T, { ...T, session: 'A' }]) {
+    const see = visit(route);
+    see(machine([card('t', 'A')]));
+    const cleared = machine([card('t', 'B')], { others: [ended('A')] });
+    expect(see(cleared, false, 'session' in route ? 'A' : null)).toMatchObject({ state: 'live', session: 'B' });
+  }
+});
 
 for (const entry of ['message', 'title']) {
   test(`the terminal is reused between tapping a ${entry} and opening its conversation`, () => {
@@ -69,8 +88,8 @@ test('after a move, /clear and unsent words both concern the new terminal', () =
   const see = visit({ ...T, session: 'A' });
   const writing = visit({ ...T, session: 'A' });
   for (const open of [see, writing]) open(machine([old, card('u', 'A')]));
-  expect(see(machine([old, next]))).toMatchObject({ state: 'live', terminal: 'u', session: 'C' });
-  expect(writing(machine([old, next]), true)).toMatchObject({ state: 'ended', terminal: 'u', session: 'A', taken: next });
+  expect(see(machine([old, next]), false, 'A')).toMatchObject({ state: 'live', terminal: 'u', session: 'C' });
+  expect(writing(machine([old, next]), true, 'A')).toMatchObject({ state: 'ended', terminal: 'u', session: 'A', taken: next });
 });
 
 for (const when of ['before', 'during']) {

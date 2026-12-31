@@ -77,10 +77,11 @@ function Visit({ machine, route }: { machine: string; route: Route }) {
   const m = machines.find((x) => x.id === machine);
   const device = m?.link.device;
   const [held, setHeld] = useState<Held | null>(null);
+  const [readSession, setReadSession] = useState<string | null>(null);
   const [saved] = useState(() => (route.terminal ? cachedChat<Message>(machine, route.terminal, device)?.session ?? null : null));
   const t = useTheme();
   const writing = held ? hasWords(chatDraft({ machine, device, terminal: held.terminal, session: held.session })) : false;
-  const target = chatTarget(m, route, held, saved, writing);
+  const target = chatTarget(m, route, held, saved, writing, readSession);
   if (target.held !== held) setHeld(target.held);
   // Do not bind a cached session or mount a composer from the pre-open snapshot.
   if (target.state === 'opening') {
@@ -92,7 +93,7 @@ function Visit({ machine, route }: { machine: string; route: Route }) {
     );
   }
   const { terminal, card, session } = target;
-  return <ChatDetail key={JSON.stringify({ machine, terminal, device, session })} {...{ machine, terminal, device, machines, m, card, target, cardSession: session }} />;
+  return <ChatDetail key={JSON.stringify({ machine, terminal, device, session })} {...{ machine, terminal, device, machines, m, card, target, cardSession: session }} onRead={setReadSession} />;
 }
 
 type ChatDetailProps = {
@@ -104,9 +105,10 @@ type ChatDetailProps = {
   card: Card | undefined;
   target: Target;
   cardSession: string | null | undefined;
+  onRead: (session: string) => void;
 };
 
-function ChatDetail({ machine, terminal, device, machines, m, card, target, cardSession }: ChatDetailProps) {
+function ChatDetail({ machine, terminal, device, machines, m, card, target, cardSession, onRead }: ChatDetailProps) {
   const t = useTheme();
   const online = m?.status === 'online';
   const { pane } = target;
@@ -296,6 +298,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
           saveChat(page.session, page.messages);
         }
         setSession(page.session);
+        onRead(page.session);
         setMore(page.more);
         setPartial(!!page.partial);
         // Another conversation: its messages replace the old one's, not join them.
@@ -318,7 +321,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
     return () => {
       live = false;
     };
-  }, [online, readRemote, terminal, cardSession, tools, saveChat]);
+  }, [online, readRemote, terminal, cardSession, tools, saveChat, onRead]);
 
   // Kept for next time the computer is away; a second after the last change, not on every one.
   useEffect(() => {
