@@ -1,6 +1,106 @@
 use super::*;
 use crate::workbench::tests::fixture;
 
+// The first row is only a default until the pointer actually chooses it.
+#[gpui::test]
+fn local_results_respect_a_pointer_pick_but_page_turns_and_new_queries_reset_it(
+    cx: &mut TestAppContext,
+) {
+    let cx = cx.add_empty_window();
+    let mut workspace = fixture();
+    workspace.content.insert(
+        "history".into(),
+        fibo_core::content::Content {
+            interactive: true,
+            ..Default::default()
+        }
+        .into(),
+    );
+    let local = bench(cx, "here", workspace);
+    let first = bench(cx, "first", Workspace::default());
+    local.update_in(cx, |w, window, cx| {
+        w.hosts.views = vec![("first".into(), first)];
+        let page = |query: &str| MessagePage {
+            query: query.into(),
+            hits: vec![message()],
+            trail: vec![],
+            next: None,
+        };
+        for (query, manual) in [(QUERY, true), ("samplefindtext", false)] {
+            start(w, query, window, cx);
+            // start bypasses the query observer that normally picks the first row.
+            w.search.index = 0;
+            w.receive_remote_messages("first", query.into(), found(vec![message()]), cx);
+            assert!(matches!(
+                w.selected_hit(cx),
+                Some(Hit::RemoteMessage { .. })
+            ));
+            if manual {
+                w.point_at_row(0, cx);
+            }
+            w.receive_message_page(page(query), true, cx);
+            assert_eq!(
+                w.search.index,
+                usize::from(manual),
+                "pointer choice: {manual}"
+            );
+            w.receive_message_page(page(query), false, cx);
+            assert_eq!(w.search.index, 0);
+            assert!(matches!(w.selected_hit(cx), Some(Hit::Message(_))));
+            w.point_at_row(1, cx);
+        }
+        w.search.retire_remote("first");
+        assert!(matches!(w.selected_hit(cx), Some(Hit::Message(_))));
+    });
+}
+
+#[gpui::test]
+fn an_explicit_remote_pick_stays_selected_across_a_late_reply(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    let local = bench(cx, "here", Workspace::default());
+    let first = bench(cx, "first", Workspace::default());
+    let late = bench(cx, "late", Workspace::default());
+    local.update_in(cx, |w, window, cx| {
+        w.hosts.views = vec![
+            ("first".into(), first.clone()),
+            ("alpha".into(), late.clone()),
+        ];
+        start(w, QUERY, window, cx);
+        let hits: Vec<_> = (0..COLLAPSED)
+            .map(|offset| {
+                let mut hit = message();
+                hit.position.offset = offset as i64;
+                hit
+            })
+            .collect();
+        let picked = hits.last().unwrap().clone();
+        w.receive_remote_messages("first", QUERY.into(), found(hits), cx);
+        let down = gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("down").unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        for _ in 1..COLLAPSED {
+            w.search_key(&down, cx);
+        }
+        let before = w.selected_hit(cx);
+        assert!(matches!(&before, Some(Hit::RemoteMessage { host, hit, .. })
+            if host == "first" && hit == &picked));
+        let mut newer = message();
+        newer.position.at += 1;
+        // The second host also returns a byte-for-byte copy at the same position.
+        w.receive_remote_messages("alpha", QUERY.into(), found(vec![newer, picked]), cx);
+        assert_eq!(
+            w.selected_hit(cx),
+            before,
+            "the sixth hit moved past the fold"
+        );
+        w.open_selected_hit(window, cx);
+        assert!(first.read(cx).search.opened_message.is_some());
+        assert!(late.read(cx).search.opened_message.is_none());
+    });
+}
+
 #[gpui::test]
 fn selected_alias_searches_the_newest_online_sessions_before_enter(cx: &mut TestAppContext) {
     let cx = cx.add_empty_window();

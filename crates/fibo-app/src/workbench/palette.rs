@@ -126,6 +126,8 @@ pub(super) struct Search {
     observed_query: String,
     /// The selected row in the palette, counted across all groups.
     index: usize,
+    /// Until a pointer move or a navigation key, follow the first result as pages arrive.
+    picked: bool,
     scroll: gpui::ScrollHandle,
     /// The column count picked above an empty query: only that group is listed.
     group: Option<Column>,
@@ -190,6 +192,7 @@ impl Search {
             sessions: Default::default(),
             observed_query: String::new(),
             index: 0,
+            picked: false,
             scroll: gpui::ScrollHandle::new(),
             group: None,
             shown: HashMap::new(),
@@ -250,6 +253,7 @@ impl Search {
     /// Hides the palette without the refocus that closing it from its own keys does.
     pub(super) fn hide(&mut self) {
         self.open = false;
+        self.picked = false;
         self.sessions.take();
         self.message_search = None;
         self.remote_searches.clear();
@@ -274,6 +278,60 @@ const MORE_STEP: usize = 20;
 const EXCERPT: usize = 90;
 /// The status counts above an empty query, as the top bar and 鸟瞰 name them.
 impl Workbench {
+    // Only the remote group can move when an initial page arrives. Keep the full
+    // hit across that update: two machines can report the same message position.
+    fn picked_remote(&self, cx: &gpui::App) -> Option<Hit> {
+        if !self.search.picked || self.search.remote_searches.is_empty() {
+            return None;
+        }
+        self.selected_hit(cx)
+            .filter(|hit| matches!(hit, Hit::RemoteMessage { .. }))
+    }
+
+    fn keep_remote_pick(&mut self, picked: Option<Hit>, cx: &gpui::App) {
+        let Some(picked) = picked else { return };
+        let query = self.search_query(cx);
+        let title = t!("其他电脑的聊天正文");
+        let mut offset = 0;
+        for section in self.search_sections(&query) {
+            if section.title != Some(title) {
+                offset += section.hits.len();
+                continue;
+            }
+            // Only look through the unfolded list when a late hit pushed this one past More.
+            let find = |hits: &[Hit]| hits.iter().position(|hit| hit == &picked);
+            let Some(row) = find(&section.hits).or_else(|| find(&self.remote_message_hits(&query)))
+            else {
+                return;
+            };
+            if row >= COLLAPSED {
+                let shown = self.search.shown.entry(title).or_default();
+                *shown = (*shown).max(row + 1 - COLLAPSED);
+            }
+            self.search.index = offset + row;
+            self.search.scroll.scroll_to_item(self.search.index);
+            return;
+        }
+    }
+
+    fn receive_message_page(&mut self, page: MessagePage, typing: bool, cx: &gpui::App) {
+        let picked = typing.then(|| self.picked_remote(cx)).flatten();
+        self.search.message_result = Some(page);
+        if typing {
+            self.keep_remote_pick(picked, cx);
+        } else {
+            self.search.picked = false;
+            self.search.shown.remove(t!("聊天正文"));
+            self.search.index = self
+                .search_sections(&self.search_query(cx))
+                .iter()
+                .flat_map(|s| &s.hits)
+                .position(|hit| matches!(hit, Hit::Message(_)))
+                .unwrap_or(0);
+            self.search.scroll.scroll_to_item(self.search.index);
+        }
+    }
+
     // A replacement may have announced itself before its first workspace arrives.
     fn can_launch_from_empty(&self, query: &str) -> bool {
         self.store.workspace_instance().is_some() && self.search.no_message_matches(query)

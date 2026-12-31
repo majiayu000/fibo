@@ -435,22 +435,13 @@ impl Workbench {
                 }
                 match reply {
                     Ok(Reply::MessageMatches { messages, next }) => {
-                        this.search.message_result = Some(MessagePage {
+                        let page = MessagePage {
                             query,
                             hits: messages,
                             trail,
                             next,
-                        });
-                        if !typing {
-                            this.search.shown.remove(t!("聊天正文"));
-                            this.search.index = this
-                                .search_sections(&this.search_query(cx))
-                                .iter()
-                                .flat_map(|s| &s.hits)
-                                .position(|hit| matches!(hit, Hit::Message(_)))
-                                .unwrap_or(0);
-                            this.search.scroll.scroll_to_item(this.search.index);
-                        }
+                        };
+                        this.receive_message_page(page, typing, cx);
                     }
                     _ => this.search.message_failed = true,
                 }
@@ -490,7 +481,7 @@ impl Workbench {
             .collect()
     }
 
-    fn selected_hit(&self, cx: &gpui::App) -> Option<Hit> {
+    pub(super) fn selected_hit(&self, cx: &gpui::App) -> Option<Hit> {
         let sections = self.search_sections(&self.search_query(cx));
         let total = sections.iter().map(|s| s.hits.len()).sum();
         displayed_hit(&sections, self.search.index, total)
@@ -518,6 +509,7 @@ impl Workbench {
             .map(|s| s.hits.len())
             .collect();
         let len = sizes.iter().sum();
+        self.search.picked = len > 0;
         self.search.index = match k.key.as_str() {
             "up" => step(self.search.index, len, -1),
             "down" => step(self.search.index, len, 1),

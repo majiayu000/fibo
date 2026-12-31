@@ -89,6 +89,7 @@ impl Workbench {
     /// Called with the local search on every new query; a new query drops the requests
     /// still out for the last one.
     pub(super) fn search_remote_messages(&mut self, query: &str, cx: &mut Context<Self>) {
+        self.search.picked = false;
         self.search.remote_searches.clear();
         // Only the window's own workbench asks: a machine drawn here has no other machines.
         if query.is_empty()
@@ -183,10 +184,12 @@ impl Workbench {
             }
             _ => State::Failed,
         };
+        let picked = self.picked_remote(cx);
         if let Some(search) = self.search.remote_searches.get_mut(host)
             && search.pending()
         {
             search.state = state;
+            self.keep_remote_pick(picked, cx);
             self.pane_changed(cx);
         }
     }

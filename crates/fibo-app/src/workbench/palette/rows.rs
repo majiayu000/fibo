@@ -25,7 +25,8 @@ impl Workbench {
     /// it: on the real window an enter alone left the selection on the first session while
     /// the pointer went down the list (12-01 recording, after a click outside and ⌘P), and
     /// rows that reorder under a resting pointer need the next move to count.
-    fn point_at_row(&mut self, row: usize, cx: &mut Context<Self>) {
+    pub(super) fn point_at_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.search.picked = true;
         if self.search.index != row {
             self.search.index = row;
             cx.notify();
