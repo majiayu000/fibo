@@ -156,7 +156,8 @@ export function Composer({
   async function go(suggested?: string) {
     const text = suggested ?? draft;
     if ((!text.trim() && !pictures.length && !sendsEmpty) || sending.current) return;
-    if (replyTo && replyTo !== question) {
+    // An ordinary draft has no replyTo. Opening a question cannot turn it into an answer.
+    if (replyTo !== question && text.trim()) {
       onError?.(tr('问题已变化，原答案已保留。请核对并编辑后再发送。'));
       return;
     }
