@@ -77,6 +77,7 @@ pub(super) struct PeekSpot {
 pub(super) enum HostedSpot {
     Terminal(String),
     History(String),
+    EmptySpace(String),
 }
 
 /// 回到刚才 (#515): ⌘J and a notification swap the view for the session that waits, so the

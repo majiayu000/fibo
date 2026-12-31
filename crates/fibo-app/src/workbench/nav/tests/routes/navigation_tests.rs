@@ -1,6 +1,55 @@
 use super::*;
 
 #[gpui::test]
+fn returning_to_an_empty_space_after_a_notice_on_the_same_remote(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    let local = bench(cx, "here", Workspace::default());
+    let mut ws = audit_active();
+    ws.spaces.push(Space {
+        id: "empty".into(),
+        name: "Empty".into(),
+        cwd: String::new(),
+    });
+    let far = bench(cx, "same-instance", ws);
+    far.update(cx, |w, _| {
+        w.store.begin_busy(None);
+    });
+    local.update_in(cx, |w, window, cx| {
+        cx.set_global(crate::ui::peek::PeekChoice(false));
+        let route = alias("far");
+        let owner = far.read(cx);
+        route.view.lock().unwrap().terminals =
+            fibo_core::remote_cards::cards(&owner.workspace, owner.store.recognition(), now());
+        w.machines.push(route);
+        w.hosts.views.push(("far".into(), far.clone()));
+        w.refresh_remote_waiting();
+        for notice in [true, false] {
+            w.click_space_chip(SpaceFilter::new(Some("far"), "empty"), cx);
+            assert_eq!(far.read(cx).nav.space, "empty");
+            assert!(far.read(cx).nav.tab.is_none());
+            if notice {
+                w.open_notice("fibo-host:same-instance:history", window, cx);
+            } else {
+                w.next_waiting(window, cx);
+                far.update(cx, |r, cx| r.settle_hosts(window, cx));
+            }
+            assert_eq!(far.read(cx).nav.focused.as_deref(), Some("t0"));
+            w.go_back(window, cx);
+            assert!(w.shows_host(Some("far")));
+            assert_eq!(far.read(cx).nav.space, "empty");
+            assert!(far.read(cx).nav.tab.is_none() && far.read(cx).nav.focused.is_none());
+            w.go_back(window, cx);
+            far.update(cx, |r, cx| r.settle_hosts(window, cx));
+            assert_eq!(far.read(cx).nav.focused.as_deref(), Some("t0"));
+        }
+        far.update(cx, |r, _| r.workspace.spaces.retain(|s| s.id != "empty"));
+        w.go_back(window, cx);
+        assert_eq!(far.read(cx).nav.space, "space");
+        assert_eq!(far.read(cx).nav.focused.as_deref(), Some("t0"));
+    });
+}
+
+#[gpui::test]
 fn returning_home_reveals_the_local_session_in_a_single_machine_column(cx: &mut TestAppContext) {
     let cx = cx.add_empty_window();
     let local = bench(cx, "here", audit_active());
