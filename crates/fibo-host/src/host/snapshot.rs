@@ -122,6 +122,18 @@ impl Host {
                 ),
                 (None, None) => continue,
             };
+            // A spinner between turns and an idle program are conflicting signals,
+            // not an interrupted turn. Keep the recorded end, but do not close the pane.
+            if ended.is_some()
+                && self
+                    .recognition
+                    .terminal_reports
+                    .get(terminal)
+                    .is_some_and(|r| r.state == "idle")
+            {
+                Arc::make_mut(c).live_pending = true;
+                continue;
+            }
             let working = waiting
                 || c.turn == Turn::Running
                 || c.background.is_some_and(|b| b.keeps_working());
