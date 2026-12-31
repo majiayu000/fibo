@@ -49,18 +49,14 @@ impl Search {
 
 impl Workbench {
     pub(in crate::workbench) fn retire_remote(&mut self, host: &str, cx: &mut Context<Self>) {
-        let picked = self.picked_remote(cx);
+        let picked = self.take_remote_pick(cx);
         // Dropping a pending task cancels its reply. Preserve a failure so an
         // empty result from the remaining machines cannot authorize a launch.
         if let Some(search) = self.search.remote_searches.get_mut(host) {
             search.state = State::Failed;
-            if matches!(&picked, Some(Hit::RemoteMessage { host: owner, .. }) if owner == host) {
-                self.search.picked = false;
-            } else {
-                self.keep_remote_pick(picked, cx);
-            }
             self.pane_changed(cx);
         }
+        self.keep_remote_pick(picked, cx);
     }
 
     pub(super) fn message_search_progress(&self) -> Option<String> {
@@ -191,14 +187,14 @@ impl Workbench {
             }
             _ => State::Failed,
         };
-        let picked = self.picked_remote(cx);
+        let picked = self.take_remote_pick(cx);
         if let Some(search) = self.search.remote_searches.get_mut(host)
             && search.pending()
         {
             search.state = state;
-            self.keep_remote_pick(picked, cx);
             self.pane_changed(cx);
         }
+        self.keep_remote_pick(picked, cx);
     }
 
     /// Every machine's matches for `query`, newest first.

@@ -278,17 +278,17 @@ const MORE_STEP: usize = 20;
 const EXCERPT: usize = 90;
 /// The status counts above an empty query, as the top bar and 鸟瞰 name them.
 impl Workbench {
-    // Only the remote group can move when an initial page arrives. Keep the full
-    // hit across that update: two machines can report the same message position.
-    fn picked_remote(&self, cx: &gpui::App) -> Option<Hit> {
-        if !self.search.picked || self.search.remote_searches.is_empty() {
+    // Keep the hit across the whole update. A nested route removal must not
+    // interpret the old row number against a partially replaced machine list.
+    pub(super) fn take_remote_pick(&mut self, cx: &gpui::App) -> Option<Hit> {
+        if self.search.remote_searches.is_empty() || !std::mem::take(&mut self.search.picked) {
             return None;
         }
         self.selected_hit(cx)
             .filter(|hit| matches!(hit, Hit::RemoteMessage { .. }))
     }
 
-    fn keep_remote_pick(&mut self, picked: Option<Hit>, cx: &gpui::App) {
+    pub(super) fn keep_remote_pick(&mut self, picked: Option<Hit>, cx: &gpui::App) {
         let Some(picked) = picked else { return };
         let query = self.search_query(cx);
         let title = t!("其他电脑的聊天正文");
@@ -308,6 +308,7 @@ impl Workbench {
                 let shown = self.search.shown.entry(title).or_default();
                 *shown = (*shown).max(row + 1 - COLLAPSED);
             }
+            self.search.picked = true;
             self.search.index = offset + row;
             self.search.scroll.scroll_to_item(self.search.index);
             return;
@@ -315,7 +316,7 @@ impl Workbench {
     }
 
     fn receive_message_page(&mut self, page: MessagePage, typing: bool, cx: &gpui::App) {
-        let picked = typing.then(|| self.picked_remote(cx)).flatten();
+        let picked = typing.then(|| self.take_remote_pick(cx)).flatten();
         self.search.message_result = Some(page);
         if typing {
             self.keep_remote_pick(picked, cx);
