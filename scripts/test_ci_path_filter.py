@@ -44,6 +44,7 @@ def select(paths, event, changed=None, cwd=None):
 class PathSelection(unittest.TestCase):
     def test_a_pull_request_runs_a_check_only_when_it_touches_that_checks_paths(self):
         for changed, linux, windows in [
+            (["Cargo.toml"], True, True),
             (["crates/fibo-core/src/lib.rs"], True, True),
             (["crates/fibo-app/src/main.rs"], False, True),
             (["patches/zbus/5.19.0.patch"], True, False),

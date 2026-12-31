@@ -55,6 +55,7 @@ jobs:
             mobile/test/**/*.tsx
             mobile/package.json
             mobile/bun.lock
+            Cargo.toml
             Cargo.lock
             rust-toolchain.toml
             bootstrap.sh
