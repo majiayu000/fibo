@@ -590,6 +590,7 @@ impl Workbench {
                         }
                         if let Some(session) = resuming {
                             this.resuming.resumed.insert(session, terminal.clone());
+                            this.refresh_resumes();
                         }
                         let destination = this.reveal_launch(
                             tab_id,

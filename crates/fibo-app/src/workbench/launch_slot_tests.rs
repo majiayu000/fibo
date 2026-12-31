@@ -193,6 +193,92 @@ fn a_late_launch_keeps_the_tab_chosen_since_dispatch(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
+fn an_exited_resume_gives_the_running_shell_back_to_the_sidebar(cx: &mut gpui::TestAppContext) {
+    for replaced in [false, true] {
+        with_launch(cx, |this, _, _, cx| {
+            let mut w = super::super::tests::fixture();
+            w.revision += 1;
+            this.resuming.resumed.insert("history".into(), "t2".into());
+            this.apply_host_workspace(None, w.clone(), cx);
+            // The launch has not bound yet, or failed before it could bind.
+            assert!(this.session_open(&w.agent_sessions[0]));
+
+            w.agent_sessions[0].terminal = Some("t2".into());
+            w.agent_sessions[0].current = true;
+            w.revision += 1;
+            this.apply_host_workspace(None, w.clone(), cx);
+            assert!(this.session_open(&w.agent_sessions[0]));
+            // If the launch receipt itself already shows the binding, recording the
+            // attempt after applying that snapshot must not revive the note either.
+            this.resuming.resumed.insert("history".into(), "t2".into());
+            this.refresh_resumes();
+            assert!(this.resuming.resumed.is_empty());
+            w.agent_sessions[0].current = false;
+            if replaced {
+                let mut other = w.agent_sessions[0].clone();
+                other.id = "another".into();
+                other.cli_session_id = "other-cli".into();
+                other.current = true;
+                w.agent_sessions.push(other);
+                w.revision += 1;
+                this.apply_host_workspace(None, w.clone(), cx);
+                assert!(!this.session_open(&w.agent_sessions[0]));
+                w.agent_sessions[1].current = false;
+            }
+            w.revision += 1;
+            this.apply_host_workspace(None, w.clone(), cx);
+            assert!(
+                this.session_closed(&w.agent_sessions[0]),
+                "replaced: {replaced}"
+            );
+            assert!(
+                this.unlinked_in(true, |_| true)
+                    .iter()
+                    .any(|r| r.terminal == "t2")
+            );
+        });
+    }
+}
+
+#[gpui::test]
+fn a_codex_resume_can_fail_after_its_argv_bound_the_conversation(cx: &mut gpui::TestAppContext) {
+    for notice_first in [true, false] {
+        with_launch(cx, |this, _, _, cx| {
+            let mut w = super::super::tests::fixture();
+            w.agent_sessions[0].terminal = Some("t2".into());
+            w.agent_sessions[0].current = true;
+            w.revision += 1;
+            this.resuming.resumed.insert("history".into(), "t2".into());
+            this.apply_host_workspace(None, w.clone(), cx);
+            let mut status = this.store.recognition().clone();
+            status.workspace_revision = w.revision;
+            status.terminal_launches.insert(
+                "t2".into(),
+                EndedStart {
+                    start: AgentStart::resuming(Agent::Codex, "cli"),
+                    exit: Some(1),
+                    server_shutting_down: true,
+                    at: now(),
+                },
+            );
+            if notice_first {
+                this.receive_recognition(status.clone(), cx);
+            }
+            w.agent_sessions[0].current = false;
+            w.revision += 1;
+            this.apply_host_workspace(None, w.clone(), cx);
+            if !notice_first {
+                this.receive_recognition(status.clone(), cx);
+            }
+            assert!(this.session_open(&w.agent_sessions[0]));
+            status.terminal_launches.clear();
+            this.receive_recognition(status, cx);
+            assert!(this.session_closed(&w.agent_sessions[0]));
+        });
+    }
+}
+
+#[gpui::test]
 fn a_shell_moves_back_and_forth_then_yields_its_row_to_the_conversation(
     cx: &mut gpui::TestAppContext,
 ) {
