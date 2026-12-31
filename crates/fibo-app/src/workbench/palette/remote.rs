@@ -31,14 +31,6 @@ impl RemoteSearch {
 }
 
 impl Search {
-    pub(in crate::workbench) fn retire_remote(&mut self, host: &str) {
-        // Dropping a pending task cancels its reply. Preserve a failure so an
-        // empty result from the remaining machines cannot authorize a launch.
-        if let Some(search) = self.remote_searches.get_mut(host) {
-            search.state = State::Failed;
-        }
-    }
-
     /// An empty list is conclusive only after every source answered this query.
     pub(super) fn no_message_matches(&self, query: &str) -> bool {
         let empty = |page: &MessagePage| page.query == query && page.hits.is_empty();
@@ -56,6 +48,21 @@ impl Search {
 }
 
 impl Workbench {
+    pub(in crate::workbench) fn retire_remote(&mut self, host: &str, cx: &mut Context<Self>) {
+        let picked = self.picked_remote(cx);
+        // Dropping a pending task cancels its reply. Preserve a failure so an
+        // empty result from the remaining machines cannot authorize a launch.
+        if let Some(search) = self.search.remote_searches.get_mut(host) {
+            search.state = State::Failed;
+            if matches!(&picked, Some(Hit::RemoteMessage { host: owner, .. }) if owner == host) {
+                self.search.picked = false;
+            } else {
+                self.keep_remote_pick(picked, cx);
+            }
+            self.pane_changed(cx);
+        }
+    }
+
     pub(super) fn message_search_progress(&self) -> Option<String> {
         let mut pending = Vec::new();
         let mut failed = Vec::new();
@@ -251,10 +258,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let Some(view) = self.remote_search_view(&host, cx) else {
-            if let Some(search) = self.search.remote_searches.get_mut(&host) {
-                search.state = State::Failed;
-                self.pane_changed(cx);
-            }
+            self.retire_remote(&host, cx);
             return;
         };
         let Some(page) = self

@@ -384,7 +384,7 @@ impl Workbench {
         }
         if disconnected || replaced {
             self.forget_sidebar_controls(host, cx);
-            self.search.retire_remote(host);
+            self.retire_remote(host, cx);
         }
         if replaced {
             self.nav.trail.retire_host(host);

@@ -1,6 +1,45 @@
 use super::*;
 use crate::workbench::tests::fixture;
 
+#[gpui::test]
+fn removing_a_machine_keeps_the_chosen_message_or_falls_back_if_gone(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    let machine = |name: &str| Remote::fixed(Spec::new(name.into()), vec![], vec![]);
+    for keep in ["a", "b"] {
+        let local = bench(cx, "here", Workspace::default());
+        let a = bench(cx, "a", Workspace::default());
+        let b = bench(cx, "b", Workspace::default());
+        local.update_in(cx, |w, window, cx| {
+            w.machines = vec![machine("a"), machine("b")];
+            w.hosts.views = vec![("a".into(), a), ("b".into(), b)];
+            start(w, QUERY, window, cx);
+            let mut a1 = message();
+            a1.position.at += 1;
+            let b1 = message();
+            let mut b2 = message();
+            b2.position.at -= 1;
+            w.receive_remote_messages("a", QUERY.into(), found(vec![a1.clone()]), cx);
+            w.receive_remote_messages("b", QUERY.into(), found(vec![b1.clone(), b2]), cx);
+            let down = gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse("down").unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            w.search_key(&down, cx);
+            let selected = |w: &Workbench, cx: &gpui::App| match w.selected_hit(cx) {
+                Some(Hit::RemoteMessage { host, hit, .. }) => (host, hit),
+                other => panic!("expected a remote hit, got {other:?}"),
+            };
+            assert_eq!(selected(w, cx), ("b".into(), b1.clone()));
+            w.replace_machines(vec![machine(keep)], cx);
+            let expected = if keep == "a" { a1 } else { b1 };
+            assert_eq!(selected(w, cx), (keep.into(), expected));
+            w.open_selected_hit(window, cx);
+            assert_eq!(w.hosts.showing.as_deref(), Some(keep));
+        });
+    }
+}
+
 // The first row is only a default until the pointer actually chooses it.
 #[gpui::test]
 fn local_results_respect_a_pointer_pick_but_page_turns_and_new_queries_reset_it(
@@ -49,7 +88,7 @@ fn local_results_respect_a_pointer_pick_but_page_turns_and_new_queries_reset_it(
             assert!(matches!(w.selected_hit(cx), Some(Hit::Message(_))));
             w.point_at_row(1, cx);
         }
-        w.search.retire_remote("first");
+        w.retire_remote("first", cx);
         assert!(matches!(w.selected_hit(cx), Some(Hit::Message(_))));
     });
 }

@@ -49,7 +49,7 @@ impl Workbench {
             }
             self.forget_sidebar_controls(&host, cx);
             self.nav.trail.retire_host(&host);
-            self.search.retire_remote(&host);
+            self.retire_remote(&host, cx);
             self.overview.forget_host_space(&host);
             if self.hosts.behind_board.as_ref() == Some(&host) {
                 self.hosts.behind_board = None;
