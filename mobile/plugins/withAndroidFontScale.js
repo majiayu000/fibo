@@ -6,12 +6,24 @@ module.exports = function withAndroidFontScale(config) {
     const { $ } = AndroidConfig.Manifest.getMainActivityOrThrow(mod.modResults);
     const changes = new Set($['android:configChanges']?.split('|'));
     changes.add('fontScale');
+    changes.add('density');
     $['android:configChanges'] = [...changes].join('|');
     return mod;
   });
 
   return withMainActivity(config, mod => {
     const activity = mod.modResults;
+    // Android still recreates us for bold text and language. Only the old
+    // in-process launch URL is stale. Leave cold starts and new taps alone.
+    const create = 'super.onCreate(null)';
+    if (!activity.contents.includes('lastNonConfigurationInstance')) {
+      if (!activity.contents.includes(create)) throw new Error('Cannot find MainActivity.onCreate in the Expo template');
+      activity.contents = activity.contents.replace(create, `if (savedInstanceState != null && lastNonConfigurationInstance != null &&
+        intent?.action == android.content.Intent.ACTION_VIEW && intent?.scheme == "mooring") {
+      setIntent(android.content.Intent(intent).setData(null))
+    }
+    ${create}`);
+    }
     if (activity.contents.includes('private var fiboFontScale')) return mod;
     const { addImports, appendContentsInsideDeclarationBlock: append } = AndroidConfig.CodeMod;
     const source = addImports(activity.contents, ['android.content.res.Configuration', 'android.view.View.MeasureSpec', 'android.widget.EditText'], false);
