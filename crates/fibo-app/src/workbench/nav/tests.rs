@@ -3,6 +3,7 @@ use super::*;
 fn spot(space: &str, focused: &str) -> Spot {
     Spot {
         host: None,
+        behind_board: None,
         hosted: None,
         peek: None,
         page: (space.into(), Some(format!("{space}-tab")), false, None),

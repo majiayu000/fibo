@@ -164,6 +164,12 @@ impl Store {
                     .agent_sessions
                     .iter()
                     .find(|s| s.current && s.terminal.as_ref() == Some(&terminal.id))
+                    .or_else(|| {
+                        // The host can stop between accepting a resume and binding its CLI.
+                        let start = workspace.agent_starts.get(&terminal.id)?;
+                        start.resume.as_ref()?;
+                        workspace.agent_sessions.iter().find(|s| start.resumes(s))
+                    })
                     .map(|s| s.id.clone());
                 workspace.lost_agents.insert(terminal.id.clone(), agent);
                 terminal.state = ProcessState::Interrupted;
