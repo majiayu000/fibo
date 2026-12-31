@@ -438,8 +438,8 @@ if sys.argv[1] == 'prepare':
         edit(root, {'CreateTab': {'tab': {'id': id, 'space': 's0', 'title': title, 'default_task': task, 'closed': False, 'layout': layout}}})
     if os.environ.get('MOORING_FIXTURE_UNLINKED'):
         # The placeholder rows from the host's own recognition, not typed in here: a Claude that
-        # believes it is a child session, one yet to say anything, a Codex on the shared daemon
-        # (a title, no log), and a program reporting its own status. The child session is a small
+        # believes it is a child session, one yet to say anything, a Codex Cloud conversation
+        # (a title, no local log), and a program reporting its own status. The child session is a small
         # compiled program: macOS hides the environment of Apple's own /bin/sh from the host, which
         # would then never see the variable. It starts from a script, so the shell before its
         # `exec` does not already read as a Claude.
@@ -451,9 +451,12 @@ if sys.argv[1] == 'prepare':
         report = 'printf "\\033]7501;state=working:app=deploy:progress=30:msg=6YOo572y5Lit\\033\\\\"; ' + hold
         child = root / 'child/start.sh'
         child.write_text(f'export CLAUDE_CODE_CHILD_SESSION=1\nexec {shlex.quote(str(root / "child/claude"))}\n')
+        cloud = ('printf "\\033]0;☁️ 评估项目当前进展 | demo\\007\\033]7501;state=idle:app=codex\\007'
+                 '■ Cloud conversation history is unavailable. Sending is paused and your draft is saved here.'
+                 '\\n\\n› Ask Codex to do anything\\n"; ' + hold)
         terminals = [('punlinked-claude', ['/bin/sh', str(child)]),
                      ('punlinked-first', [str(root / 'claude'), '-c', hold]),
-                     ('punlinked-codex', [str(root / 'codex'), '-c', 'printf "\\033]0;fixture\\007"; ' + hold]),
+                     ('punlinked-codex', [str(root / 'codex'), '-c', cloud]),
                      ('punlinked-program', ['/bin/sh', '-c', report])]
         for id, argv in terminals:
             r = rpc(root, {'Launch': {'id': id, 'space': 's0', 'argv': argv, 'cwd': str(root / 'projects/工作空间'), 'cols': 90, 'rows': 35}}); assert 'Error' not in r, r

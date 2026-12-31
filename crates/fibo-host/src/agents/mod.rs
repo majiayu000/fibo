@@ -291,8 +291,12 @@ pub trait Adapter: Sync {
     ) -> Pending {
         unclaimed(process, processes)
     }
-    /// For a `Pending::Unbound { title_status: true }` process: its state from the title.
-    fn title_status(&self, _title: &str) -> Option<Hint> {
+    /// The title identifies a cloud conversation, not a candidate for a local log match.
+    fn cloud_title<'a>(&self, _title: &'a str) -> Option<&'a str> {
+        None
+    }
+    /// An unbound CLI's state. The screen can explain a cloud turn the title calls idle.
+    fn title_status(&self, _title: &str, _tail: &str) -> Option<Hint> {
         None
     }
     /// Whether the terminal title this CLI sets says a turn is running (`Some(true)`), says
