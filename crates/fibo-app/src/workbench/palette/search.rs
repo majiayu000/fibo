@@ -1,6 +1,9 @@
 //! What the palette finds for a query, and moving through and opening the hits.
 use super::*;
 
+#[cfg(all(test, feature = "visual-test"))]
+mod session_tests;
+
 fn worktree_hit(available: bool, query: Option<&SearchQuery>) -> Option<Hit> {
     (available
         && query.is_none_or(|needle| {
@@ -98,6 +101,17 @@ impl Workbench {
             id: s.id.clone(),
             quote,
         };
+        // A path copied from the preview belongs to this host. Keep the literal
+        // query for titles, IDs and first asks, even when it starts with ~/.
+        let expanded = query.strip_prefix("~/").and_then(|rest| {
+            let home = self.host.home().filter(|home| !home.is_empty())?;
+            Some(SearchQuery::new(&format!("{home}/{rest}")))
+        });
+        let home_match = |s: &AgentSession| {
+            expanded
+                .as_ref()
+                .is_some_and(|q| q.position(&s.cwd) == Some(0))
+        };
         if let Some(parent) = &self.search.branch_parent {
             let needle = SearchQuery::new(query);
             let hits: Vec<_> = visible
@@ -105,6 +119,7 @@ impl Workbench {
                 .filter(|s| &s.id != parent && !self.workspace.review_branches.contains_key(&s.id))
                 .filter(|s| {
                     query.is_empty()
+                        || home_match(s)
                         || needle.matches(&format!(
                             "{} {} {}",
                             self.session_title(s),
@@ -157,12 +172,13 @@ impl Workbench {
                     .get(&s.id)
                     .and_then(|c| c.asks.first().filter(|_| c.first_ask_known))
                     .map_or("", |q| q.text.as_str());
-                needle.matches(&format!(
-                    "{} {first} {} {}",
-                    self.session_title(s),
-                    s.cli_session_id,
-                    s.cwd
-                ))
+                home_match(s)
+                    || needle.matches(&format!(
+                        "{} {first} {} {}",
+                        self.session_title(s),
+                        s.cli_session_id,
+                        s.cwd
+                    ))
             })
             .map(|s| session(s, latest_ask(s)))
             .collect();
