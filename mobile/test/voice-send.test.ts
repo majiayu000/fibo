@@ -5,6 +5,7 @@ import { expect, test } from 'bun:test';
 import {
   type ChatDraftTarget,
   chatDraft,
+  followChatDraft,
   forgetChatDraft,
   keepChatDraft,
   sendDraft,
@@ -106,4 +107,23 @@ test('a failed spoken answer keeps its question when swapped with another draft'
     saved: [{ text: 'blue', pictures: [], replyTo: 'second' }],
   });
   forgetChatDraft('voice-draft-mac');
+});
+
+test('failed speech follows the conversation to an already open terminal without replacing new typing', async () => {
+  const chat = target('spoken-before-resume');
+  const next = { ...chat, terminal: 'resumed' };
+  const failed = sendSpoken(keepChatDraft.bind(null, chat), '先看这里', async () => false, 'first');
+  const stop = followChatDraft(next);
+  try {
+    keepChatDraft(next, () => ({ text: '补充', pictures: [] }));
+    expect(await failed).toBe(false);
+    expect(chatDraft(next)).toEqual({
+      text: '补充', pictures: [],
+      saved: [{ text: '先看这里', pictures: [], replyTo: 'first' }],
+    });
+    expect(chatDraft(chat).text).toBe('');
+  } finally {
+    stop();
+    forgetChatDraft(chat.machine);
+  }
 });
