@@ -1,7 +1,7 @@
 // Pairing: scan the QR code the computer shows, or paste its link. Scanning it with the
 // phone's own camera opens this screen too, since the app owns the `mooring://` scheme.
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
 import { type ComponentRef, useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { tr } from '@/i18n';
@@ -17,6 +17,7 @@ export default function Pair() {
   const t = useTheme();
   const bottom = useBottom();
   const [pasting, setPasting] = useState(Platform.OS === 'web');
+  const navigation = useNavigation();
   const params = useLocalSearchParams<Record<string, string>>();
   const [permission, requestPermission] = useCameraPermissions();
   const [text, setText] = useState('');
@@ -81,6 +82,9 @@ export default function Pair() {
         .map(([k, v]) => `${k}=${escape(String(v))}`)
         .join('&');
       use(`mooring://pair?${query}`);
+      // Consume this tap without replacing the page or losing pasted text.
+      // Another tap on the same link must ask for confirmation again.
+      navigation.replaceParams(undefined);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.code, params.key]);

@@ -6,14 +6,33 @@ module.exports = function withAndroidFontScale(config) {
     const { $ } = AndroidConfig.Manifest.getMainActivityOrThrow(mod.modResults);
     const changes = new Set($['android:configChanges']?.split('|'));
     changes.add('fontScale');
+    changes.add('density');
     $['android:configChanges'] = [...changes].join('|');
     return mod;
   });
 
   return withMainActivity(config, mod => {
     const activity = mod.modResults;
-    if (activity.contents.includes('private var fiboFontScale')) return mod;
     const { addImports, appendContentsInsideDeclarationBlock: append } = AndroidConfig.CodeMod;
+    if (!activity.contents.includes('private fun Intent.isFiboLink()')) {
+      const create = 'super.onCreate(null)';
+      if (!activity.contents.includes(create)) throw new Error('Cannot find MainActivity.onCreate in the Expo template');
+      const source = addImports(activity.contents, ['android.content.Intent'], false);
+      const guarded = source.replace(create, `// Android restores the old launch intent. Clear the shared object in
+    // place before React can read it from either activity.
+    if (savedInstanceState != null && intent?.isFiboLink() == true) intent.data = null
+    ${create}`);
+      activity.contents = append(guarded, 'class MainActivity', `
+  private fun Intent.isFiboLink() = action == Intent.ACTION_VIEW && scheme == "mooring"
+
+  override fun onNewIntent(next: Intent) {
+    // A fresh tap can arrive before the JS link listener is running.
+    if (next.isFiboLink()) setIntent(next)
+    super.onNewIntent(next)
+  }
+`);
+    }
+    if (activity.contents.includes('private var fiboFontScale')) return mod;
     const source = addImports(activity.contents, ['android.content.res.Configuration', 'android.view.View.MeasureSpec', 'android.widget.EditText'], false);
     const initialized = append(source, 'override fun onCreate', '  fiboFontScale = resources.configuration.fontScale\n  ');
     activity.contents = append(initialized, 'class MainActivity', `
