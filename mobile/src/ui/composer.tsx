@@ -115,9 +115,9 @@ export function Composer({
   const shared = useChatDraft(draftTarget);
   const { text: draft, pictures, saved: own, replyTo } = draftTarget ? shared : local;
   const saved = recovered?.length ? [...(own ?? []), ...recovered] : own;
-  const update: UpdateChatDraft = (edit) => {
+  const update: UpdateChatDraft = (edit, reason) => {
     if (draftTarget) {
-      keepChatDraft(draftTarget, edit);
+      keepChatDraft(draftTarget, edit, reason);
     } else {
       const next = edit(latestLocal.current);
       latestLocal.current = next;

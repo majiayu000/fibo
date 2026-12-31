@@ -422,8 +422,9 @@ try {
   for (const text of ['', 'B']) {
     const old = { ...item, session: `moved-${text}` };
     const next = { ...old, terminal: 't2' };
-    const update = (edit: Parameters<typeof keepChatDraft>[1]) => keepChatDraft(old, edit);
+    const update = keepChatDraft.bind(null, old);
     machine.cards = [{ id: old.terminal, session: old.session }];
+    useWordsFollow(old, true); // the earlier screen can still be in the navigation stack
     update(() => original);
     const uploading = sendDraft(update, original, async () => {
       await sendOrKeep(machine as never, { ...old, ...original });
@@ -435,7 +436,10 @@ try {
     const others = [{ ...next, device: 'other' }, { ...next, machine: 'elsewhere' }, { ...next, session: 'another' }];
     for (const other of others) useWordsFollow(other, true);
     useWordsFollow(next, true);
-    if (text) keepChatDraft(next, () => ({ text, pictures: [] }));
+    if (text) {
+      keepChatDraft(next, () => ({ text, pictures: [] }));
+      assert.equal(chatDraft(next).text, text, 'a mounted older screen must not pull ordinary typing back');
+    }
     picture.resolve({ path: '/kept/old.jpg' });
     await assert.rejects(uploading, { message: tr('这段对话已经不在这个终端里了') });
     assert.equal(calls.at(-1), picture, 'no message was sent to either terminal');
