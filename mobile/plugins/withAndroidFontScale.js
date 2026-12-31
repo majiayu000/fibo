@@ -13,19 +13,20 @@ module.exports = function withAndroidFontScale(config) {
 
   return withMainActivity(config, mod => {
     const activity = mod.modResults;
-    // Android still recreates us for bold text and language. Only the old
-    // in-process launch URL is stale. Leave cold starts and new taps alone.
-    const create = 'super.onCreate(null)';
-    if (!activity.contents.includes('lastNonConfigurationInstance')) {
-      if (!activity.contents.includes(create)) throw new Error('Cannot find MainActivity.onCreate in the Expo template');
-      activity.contents = activity.contents.replace(create, `if (savedInstanceState != null && lastNonConfigurationInstance != null &&
-        intent?.action == android.content.Intent.ACTION_VIEW && intent?.scheme == "mooring") {
-      setIntent(android.content.Intent(intent).setData(null))
+    const { addImports, appendContentsInsideDeclarationBlock: append } = AndroidConfig.CodeMod;
+    if (!activity.contents.includes('override fun onDestroy()')) {
+      activity.contents = append(activity.contents, 'class MainActivity', `
+  override fun onDestroy() {
+    // Android passes the same launch intent to the next instance. React
+    // may read either instance during recreation, so clear it in place.
+    if (isChangingConfigurations && intent?.action == android.content.Intent.ACTION_VIEW && intent?.scheme == "mooring") {
+      intent.data = null
     }
-    ${create}`);
+    super.onDestroy()
+  }
+`);
     }
     if (activity.contents.includes('private var fiboFontScale')) return mod;
-    const { addImports, appendContentsInsideDeclarationBlock: append } = AndroidConfig.CodeMod;
     const source = addImports(activity.contents, ['android.content.res.Configuration', 'android.view.View.MeasureSpec', 'android.widget.EditText'], false);
     const initialized = append(source, 'override fun onCreate', '  fiboFontScale = resources.configuration.fontScale\n  ');
     activity.contents = append(initialized, 'class MainActivity', `

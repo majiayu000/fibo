@@ -45,15 +45,16 @@ class MainActivity : ReactActivity() {
   expect(twice.modResults.contents).toBe(generated);
   // Keep bold text under Android's control. A warm recreation must not
   // re-open an old link, even when prebuild already added font scaling.
-  const beforeCreate = generated.slice(0, generated.indexOf('super.onCreate(null)'));
-  expect(beforeCreate).toContain('savedInstanceState != null && lastNonConfigurationInstance != null');
-  expect(beforeCreate).toContain('Intent.ACTION_VIEW');
-  expect(beforeCreate).toContain('intent?.scheme == "mooring"');
-  expect(beforeCreate).toContain('Intent(intent).setData(null)');
+  const destroy = generated.slice(generated.indexOf('override fun onDestroy()'), generated.indexOf('super.onDestroy()'));
+  expect(destroy).toContain('isChangingConfigurations');
+  expect(destroy).toContain('Intent.ACTION_VIEW');
+  expect(destroy).toContain('intent?.scheme == "mooring"');
+  expect(destroy).toContain('intent.data = null');
+  expect(generated).toContain('super.onDestroy()');
   expect(generated).toContain('super.onCreate(null)');
   const prior = activity.replace('class MainActivity : ReactActivity() {', 'class MainActivity : ReactActivity() {\n  private var fiboFontScale = 0f');
   const upgraded = await mainActivity({ modResults: { contents: prior, language: 'kt' }, modRequest: request });
-  expect(upgraded.modResults.contents.match(/setData\(null\)/g)).toHaveLength(1);
+  expect(upgraded.modResults.contents.match(/override fun onDestroy/g)).toHaveLength(1);
   expect(generated).toContain('super.onConfigurationChanged(newConfig)');
   expect(generated).toContain('resources.configuration.fontScale');
   const widthModes = [...generated.matchAll(/root\.width, MeasureSpec\.(\w+)/g)].map(match => match[1]);
