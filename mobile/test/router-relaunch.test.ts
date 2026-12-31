@@ -14,7 +14,7 @@ test('Android prebuild adds fontScale only to MainActivity and keeps the approva
   const local = config.plugins.filter((p: unknown) => typeof p === 'string' && p.startsWith('./plugins/'));
   const projectRoot = new URL('..', import.meta.url).pathname;
   const { withPlugins } = require('expo/config-plugins');
-  const { manifest } = withPlugins({ _internal: { projectRoot } }, local).mods.android;
+  const { manifest, mainActivity } = withPlugins({ _internal: { projectRoot } }, local).mods.android;
   const other = { $: { 'android:name': '.OtherActivity', 'android:configChanges': 'screenSize' } };
   const main = {
     $: { 'android:name': '.MainActivity', 'android:configChanges': 'orientation|uiMode', 'android:launchMode': 'singleTask' },
@@ -28,6 +28,26 @@ test('Android prebuild adds fontScale only to MainActivity and keeps the approva
   expect(result.activity[1].$['android:launchMode']).toBe('singleTask');
   expect(result.activity[0].$['android:configChanges']).toBe('screenSize');
   expect(result.service[0].$['android:name']).toBe('.ApprovalMessagingService');
+
+  // Re-running prebuild must keep the template's callbacks and add one resize handler.
+  const activity = `package dev.mooring.mobile
+
+class MainActivity : ReactActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(null)
+  }
+}
+`;
+  const request = { ...modRequest, modName: 'mainActivity' };
+  const once = await mainActivity({ modResults: { contents: activity, language: 'kt' }, modRequest: request });
+  const generated = once.modResults.contents;
+  const twice = await mainActivity({ modResults: once.modResults, modRequest: request });
+  expect(twice.modResults.contents).toBe(generated);
+  expect(generated).toContain('super.onCreate(null)');
+  expect(generated).toContain('super.onConfigurationChanged(newConfig)');
+  expect(generated).toContain('resources.configuration.fontScale');
+  expect(generated).toContain('MeasureSpec.AT_MOST');
+  expect(generated).toContain('MeasureSpec.EXACTLY');
 });
 
 // Other changes like the display size or language can still rebuild the page.
