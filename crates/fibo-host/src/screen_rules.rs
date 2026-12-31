@@ -358,8 +358,9 @@ pub struct Explained {
     pub rules: Arc<Rules>,
     /// The rule that matched, or why each rule did not, in rule order.
     pub found: Result<Hit, Vec<Miss>>,
-    /// The host may bind a reply to the command, diff or plan above the menu.
-    pub(crate) context: Option<[u8; 32]>,
+    /// The full reply scope, plus the complete one-line approval subject if known.
+    /// Only the latter can distinguish two reminders with the same question.
+    pub(crate) context: Option<([u8; 32], Option<[u8; 32]>)>,
     pub(crate) plan: Option<String>,
 }
 /// A menu's 「don't ask again」 option: the key that takes it and its words as written.

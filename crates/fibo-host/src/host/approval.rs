@@ -55,13 +55,20 @@ pub(super) fn bind_context(
     if crate::screen_plan::is_plan(seen) {
         seen.plan = crate::screen_plan::body(tail);
     }
-    let digest = match ask.as_ref() {
+    let (digest, subject) = match ask.as_ref() {
         Some(ask) if !ask.subject.is_empty() && !ask.truncated => {
-            Sha256::digest(serde_json::to_vec(ask).map_err(io::Error::other)?)
+            // Only compare intact subjects. A wrap can split a word or separate
+            // two arguments. The action still depends on every byte of the ask.
+            let subject = (!folded(seen) && !ask.subject.contains('\n'))
+                .then(|| Sha256::digest(ask.subject.as_bytes()).into());
+            (
+                Sha256::digest(serde_json::to_vec(ask).map_err(io::Error::other)?),
+                subject,
+            )
         }
-        _ => Sha256::digest(tail.as_bytes()),
+        _ => (Sha256::digest(tail.as_bytes()), None),
     };
-    seen.context = Some(digest.into());
+    seen.context = Some((digest.into(), subject));
     Ok(ask)
 }
 
