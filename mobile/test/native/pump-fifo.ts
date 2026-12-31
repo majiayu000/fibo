@@ -10,10 +10,15 @@ import { rn } from '../rn';
 
 const React = await import('react');
 const refs: { current: unknown }[] = [];
+const leaveChat: (() => void)[] = [];
 let refIndex = 0;
 mock.module('react', () => ({
   ...React,
   useEffect: (run: () => void) => run(),
+  useLayoutEffect: (run: () => void | (() => void)) => {
+    const cleanup = run();
+    if (cleanup) leaveChat.push(cleanup);
+  },
   useRef: (initial: unknown) => {
     const slot = refIndex++;
     if (!refs[slot]) refs[slot] = { current: initial };
@@ -409,6 +414,37 @@ try {
     assert.equal(calls.at(-1)!.text, 'first');
     machine.cards = [same];
     machine.link.device = item.device;
+  }
+
+  // The new chat is already mounted when the old upload finishes. It must show
+  // the failed draft without another visit, even with a newer message in its box.
+  const { useWordsFollow } = await import('../../src/ui/useWordsFollow');
+  for (const text of ['', 'B']) {
+    const old = { ...item, session: `moved-${text}` };
+    const next = { ...old, terminal: 't2' };
+    const update = (edit: Parameters<typeof keepChatDraft>[1]) => keepChatDraft(old, edit);
+    machine.cards = [{ id: old.terminal, session: old.session }];
+    update(() => original);
+    const uploading = sendDraft(update, original, async () => {
+      await sendOrKeep(machine as never, { ...old, ...original });
+      return true;
+    });
+    const picture = calls.at(-1)!;
+    assert.equal(picture.text, '[upload]');
+    machine.cards = [{ id: next.terminal, session: next.session }];
+    const others = [{ ...next, device: 'other' }, { ...next, machine: 'elsewhere' }, { ...next, session: 'another' }];
+    for (const other of others) useWordsFollow(other, true);
+    useWordsFollow(next, true);
+    if (text) keepChatDraft(next, () => ({ text, pictures: [] }));
+    picture.resolve({ path: '/kept/old.jpg' });
+    await assert.rejects(uploading, { message: tr('这段对话已经不在这个终端里了') });
+    assert.equal(calls.at(-1), picture, 'no message was sent to either terminal');
+    assert.deepEqual(chatDraft(next), text ? { text, pictures: [], saved: [original] } : original);
+    for (const other of [old, ...others]) assert.deepEqual(chatDraft(other), { text: '', pictures: [] });
+    for (const leave of leaveChat.splice(0)) leave();
+    useWordsFollow(next, false);
+    update(() => original);
+    assert.deepEqual(chatDraft(old), original, 'a closed or inactive chat cannot take another draft');
   }
 
   console.log(JSON.stringify({ ok: true }));
