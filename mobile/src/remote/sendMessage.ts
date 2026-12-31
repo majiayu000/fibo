@@ -31,7 +31,9 @@ export type Message = { machine: string; device: string; terminal: string; sessi
 
 // A chat can reopen or send feedback from Diff before its first picture has uploaded.
 // Only wait for the previous send or save, never for the outbox to drain.
-const sending = new Map<string, Promise<unknown>>();
+// A failed upload hasn't touched the terminal. A missing send receipt can
+// mean the terminal still contains a picture or words. Stop all waiting sends.
+const sending = new Map<string, Promise<boolean>>();
 
 function currentTarget({ machine, device, terminal, session }: Message) {
   const current = getMachine(machine);
@@ -51,14 +53,16 @@ export function sendOrKeep(m: Machine | undefined, msg: Message, how?: 'queue' |
   if (previous && m?.status !== 'online') {
     return Promise.reject(new Error(tr('上一条还在发送，这条未排队。请稍后再发。')));
   }
+  let uploading = false;
   async function send() {
     if (previous) {
-      // A failed upload returns to its own draft. The next message still gets its turn.
-      await previous.catch(() => undefined);
+      if (!(await previous)) throw new Error(tr('上一条发送结果未确认，这条未发送。请先核对电脑上的对话和输入框，再决定是否重发。'));
       m = currentTarget(msg);
     }
     if (msg.pictures?.length) {
+      uploading = true;
       const images = await upload(msg.machine, msg.terminal, msg.pictures, msg.device);
+      uploading = false;
       m = currentTarget(msg);
       uploaded?.(images);
       // Each CLI shows [Image #1] right before the words.
@@ -67,9 +71,10 @@ export function sendOrKeep(m: Machine | undefined, msg: Message, how?: 'queue' |
     return sendReady(m, msg, how);
   }
   const next = send();
-  sending.set(key, next);
+  const canContinue = next.then(() => true, () => uploading);
+  sending.set(key, canContinue);
   return next.finally(() => {
-    if (sending.get(key) === next) sending.delete(key);
+    if (sending.get(key) === canContinue) sending.delete(key);
   });
 }
 

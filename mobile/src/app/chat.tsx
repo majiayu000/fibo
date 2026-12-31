@@ -470,12 +470,13 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
       showActionNotice(tr('电脑没连上，图片要连上后才能发'));
       return false;
     }
+    // A later success must not clear another message's failure notice.
+    showActionNotice('');
     if (!online) {
       // Queued only once it is saved; otherwise the words stay in the box.
       try {
         await sendOrKeep(m, { machine, terminal, session: to, text, device });
         toLatest();
-        showActionNotice('');
         return true;
       } catch (e) {
         showActionNotice((e as Error).message);
@@ -494,7 +495,6 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
         if (copies) setPending((p) => p.map((x) => (x.id === sending ? { ...x, copies } : x)));
       });
       setPending((p) => (kept ? p.filter((x) => x.id !== sending) : p.some((x) => x.id === sending) ? p.map((x) => (x.id === sending ? { ...x, delivered: true } : x)) : p));
-      showActionNotice('');
       return true;
     } catch (e) {
       setPending((p) => p.filter((x) => x.id !== sending));

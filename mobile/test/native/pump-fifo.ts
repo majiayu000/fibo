@@ -328,10 +328,52 @@ try {
   await d;
   assert.deepEqual(order(), ['[upload]', 'C', ' A', 'B', 'D']);
 
-  // Reopen the chat offline while A is uploading. Before A finishes the second
-  // message must be back in its draft, not hidden in a promise or accepted for replay.
   const { chatDraft, keepChatDraft, sendDraft } = await import('../../src/store/chatDraft');
   const { tr } = await import('../../src/i18n');
+
+  // Once the photo has reached the terminal, even a failed send may leave the
+  // attachment there. Neither a waiting chat nor Diff may press Enter or replay.
+  for (const status of ['online', 'offline']) {
+    const first: number = calls.length;
+    const target = { ...item, session: 'recovery-' + status };
+    const update = keepChatDraft.bind(null, target);
+    const attempt = (draft: { text: string; pictures: typeof photo.pictures }) => {
+      update(() => draft);
+      return sendDraft(update, draft, async () => {
+        await sendOrKeep(machine as never, { ...item, ...draft });
+        return true;
+      });
+    };
+    const results = Promise.allSettled([
+      attempt({ text: 'A', pictures: photo.pictures }),
+      attempt({ text: 'B', pictures: [] }),
+      sendToConversation(machine.id, same, 'D'),
+    ]);
+    calls.at(-1)!.resolve({ path: '/kept/a.jpg' });
+    await Bun.sleep(0);
+    assert.equal(calls.at(-1)!.text, ' A');
+    machine.status = status;
+    calls.at(-1)!.reject(new Error('receipt lost'));
+    await Bun.sleep(0);
+    assert.deepEqual(calls.slice(first).map(c => c.text), ['[upload]', ' A']);
+    const answers = await results;
+    const warning = tr('上一条发送结果未确认，这条未发送。请先核对电脑上的对话和输入框，再决定是否重发。');
+    assert.deepEqual(answers.map(r => r.status === 'rejected' && r.reason.message), ['receipt lost', warning, warning]);
+    const draft = chatDraft(target);
+    assert.deepEqual([draft, ...(draft.saved ?? [])].map(d => [d.text, d.pictures.length]), [['A', 1], ['B', 0]]);
+    await outbox.reloadOutbox();
+    assert.deepEqual(outbox.unsent(), []);
+    machine.status = 'online';
+    await renderPump();
+    assert.equal(calls.length, first + 2);
+    const retry = sendToConversation(machine.id, same, 'checked');
+    assert.equal(calls.at(-1)!.text, 'checked');
+    calls.at(-1)!.resolve();
+    await retry;
+  }
+
+  // Reopen the chat offline while A is uploading. Before A finishes the second
+  // message must be back in its draft, not hidden in a promise or accepted for replay.
   const keep = (edit: Parameters<typeof keepChatDraft>[1]) => keepChatDraft(item, edit);
   const message = { text: 'offline', pictures: [] };
   const original = { text: photo.text, pictures: photo.pictures };
