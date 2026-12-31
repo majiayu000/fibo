@@ -14,7 +14,7 @@ module.exports = function withAndroidFontScale(config) {
     const activity = mod.modResults;
     if (activity.contents.includes('private var fiboFontScale')) return mod;
     const { addImports, appendContentsInsideDeclarationBlock: append } = AndroidConfig.CodeMod;
-    const source = addImports(activity.contents, ['android.content.res.Configuration', 'android.view.View.MeasureSpec'], false);
+    const source = addImports(activity.contents, ['android.content.res.Configuration', 'android.view.View.MeasureSpec', 'android.widget.EditText'], false);
     const initialized = append(source, 'override fun onCreate', '  fiboFontScale = resources.configuration.fontScale\n  ');
     activity.contents = append(initialized, 'class MainActivity', `
   private var fiboFontScale = 0f
@@ -28,10 +28,13 @@ module.exports = function withAndroidFontScale(config) {
 
     // Fabric skips an unchanged width. Measure within the same bounds, then
     // restore the exact width before drawing. Keep the navigator and input alive.
+    val editor = currentFocus as? EditText
     val height = MeasureSpec.makeMeasureSpec(root.height, MeasureSpec.EXACTLY)
     root.measure(MeasureSpec.makeMeasureSpec(root.width, MeasureSpec.AT_MOST), height)
     root.measure(MeasureSpec.makeMeasureSpec(root.width, MeasureSpec.EXACTLY), height)
     root.requestLayout()
+    // In keyboard navigation mode a remeasure can focus the first button.
+    if (editor?.isAttachedToWindow == true && !editor.hasFocus()) editor.requestFocus()
   }
 `);
     return mod;

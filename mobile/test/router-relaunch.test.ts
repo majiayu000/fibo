@@ -48,6 +48,12 @@ class MainActivity : ReactActivity() {
   expect(generated).toContain('resources.configuration.fontScale');
   const widthModes = [...generated.matchAll(/root\.width, MeasureSpec\.(\w+)/g)].map(match => match[1]);
   expect(widthModes).toEqual(['AT_MOST', 'EXACTLY']);
+  const capture = generated.indexOf('currentFocus as? EditText');
+  expect(capture).toBeGreaterThan(0);
+  expect(capture).toBeLessThan(generated.indexOf('root.measure('));
+  // System settings can hide the window while the same input is still attached.
+  expect(generated).toContain('editor?.isAttachedToWindow');
+  expect(generated.indexOf('editor.requestFocus()')).toBeGreaterThan(generated.lastIndexOf('root.measure('));
 });
 
 // Other changes like the display size or language can still rebuild the page.
