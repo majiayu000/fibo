@@ -280,34 +280,34 @@ const EXCERPT: usize = 90;
 impl Workbench {
     // Keep the hit across the whole update. A nested route removal must not
     // interpret the old row number against a partially replaced machine list.
-    pub(super) fn take_remote_pick(&mut self, cx: &gpui::App) -> Option<Hit> {
-        if self.search.remote_searches.is_empty() || !std::mem::take(&mut self.search.picked) {
+    pub(super) fn take_message_pick(&mut self, cx: &gpui::App) -> Option<Hit> {
+        if !std::mem::take(&mut self.search.picked) {
             return None;
         }
         self.selected_hit(cx)
-            .filter(|hit| matches!(hit, Hit::RemoteMessage { .. }))
+            .filter(|hit| matches!(hit, Hit::Message(_) | Hit::RemoteMessage { .. }))
     }
 
-    pub(super) fn keep_remote_pick(&mut self, picked: Option<Hit>, cx: &gpui::App) {
+    pub(super) fn keep_message_pick(&mut self, picked: Option<Hit>, cx: &gpui::App) {
         let Some(picked) = picked else { return };
         let query = self.search_query(cx);
         let title = t!("其他电脑的聊天正文");
+        let find = |hits: &[Hit]| hits.iter().position(|hit| hit == &picked);
         let mut offset = 0;
         for section in self.search_sections(&query) {
-            if section.title != Some(title) {
+            let row = if let Some(row) = find(&section.hits) {
+                row
+            } else if section.title == Some(title) && matches!(picked, Hit::RemoteMessage { .. }) {
+                // A late result can push a remote message past More.
+                let Some(row) = find(&self.remote_message_hits(&query)) else {
+                    return;
+                };
+                self.search.shown.insert(title, row + 1 - COLLAPSED);
+                row
+            } else {
                 offset += section.hits.len();
                 continue;
-            }
-            // Only look through the unfolded list when a late hit pushed this one past More.
-            let find = |hits: &[Hit]| hits.iter().position(|hit| hit == &picked);
-            let Some(row) = find(&section.hits).or_else(|| find(&self.remote_message_hits(&query)))
-            else {
-                return;
             };
-            if row >= COLLAPSED {
-                let shown = self.search.shown.entry(title).or_default();
-                *shown = (*shown).max(row + 1 - COLLAPSED);
-            }
             self.search.picked = true;
             self.search.index = offset + row;
             self.search.scroll.scroll_to_item(self.search.index);
@@ -316,10 +316,10 @@ impl Workbench {
     }
 
     fn receive_message_page(&mut self, page: MessagePage, typing: bool, cx: &gpui::App) {
-        let picked = typing.then(|| self.take_remote_pick(cx)).flatten();
+        let picked = typing.then(|| self.take_message_pick(cx)).flatten();
         self.search.message_result = Some(page);
         if typing {
-            self.keep_remote_pick(picked, cx);
+            self.keep_message_pick(picked, cx);
         } else {
             self.search.picked = false;
             self.search.shown.remove(t!("聊天正文"));

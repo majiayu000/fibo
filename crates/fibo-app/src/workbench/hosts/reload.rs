@@ -11,7 +11,7 @@ impl Workbench {
         fresh: Vec<Remote>,
         cx: &mut Context<Self>,
     ) {
-        let picked = self.take_remote_pick(cx);
+        let picked = self.take_message_pick(cx);
         let mut old = std::mem::take(&mut self.machines);
         self.machines = fresh
             .into_iter()
@@ -77,6 +77,6 @@ impl Workbench {
         }
         self.hosts.reach_again = true;
         self.refresh_remote_waiting();
-        self.keep_remote_pick(picked, cx);
+        self.keep_message_pick(picked, cx);
     }
 }

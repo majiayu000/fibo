@@ -298,6 +298,67 @@ impl Workbench {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "visual-test")]
+    #[gpui::test]
+    fn removing_a_matching_machine_keeps_enter_on_the_chosen_local_message(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::machines::{Remote, Spec};
+        use crate::workbench::tests::{bench, fixture};
+        let cx = cx.add_empty_window();
+        let mut workspace = fixture();
+        workspace.content.insert(
+            "history".into(),
+            fibo_core::content::Content {
+                interactive: true,
+                ..Default::default()
+            }
+            .into(),
+        );
+        let local = bench(cx, "here", workspace);
+        local.update_in(cx, |w, window, cx| {
+            let query = "samplefindtext967803test";
+            let message = |offset| MessageMatch {
+                position: MessagePosition {
+                    at: 7,
+                    session: "history".into(),
+                    inode: 1,
+                    offset,
+                    ordinal: 0,
+                },
+                generation: "index".into(),
+                user: false,
+                text: query.into(),
+            };
+            let machine = || Remote::fixed(Spec::new(query.into()), vec![], vec![]);
+            w.machines = vec![machine()];
+            w.open_palette(window, cx);
+            w.search.observed_query = query.into();
+            w.set_query(query, cx);
+            w.search.index = 0;
+            w.search.message_result = Some(MessagePage {
+                query: query.into(),
+                hits: vec![message(2), message(1)],
+                trail: vec![],
+                next: None,
+            });
+            assert_eq!(w.selected_hit(cx), Some(Hit::Machine(0)));
+            let down = gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse("down").unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            w.search_key(&down, cx);
+            assert_eq!(w.selected_hit(cx), Some(Hit::Message(message(2))));
+            w.replace_machines(vec![], cx);
+            w.open_selected_hit(window, cx);
+            assert_eq!(w.search.opened_message.as_ref().unwrap().hit, message(2));
+            assert!(w.back_to_search_results(cx));
+            w.replace_machines(vec![machine()], cx);
+            assert_eq!(w.selected_hit(cx), Some(Hit::Message(message(2))));
+        });
+    }
+
     #[test]
     fn reply_branch_quotes_only_the_original_reply_with_its_locator() {
         let mut hit = MessageMatch {
