@@ -387,7 +387,7 @@ impl Workbench {
             self.retire_remote(host, cx);
         }
         if replaced {
-            self.nav.trail.retire_host(host);
+            self.retire_host_navigation(host);
         }
         if waiting_changed {
             self.refresh_remote_waiting();
@@ -395,6 +395,13 @@ impl Workbench {
         }
         if changed {
             cx.notify();
+        }
+    }
+    // A jump from the board can still copy its current origin into a new return point.
+    fn retire_host_navigation(&mut self, host: &str) {
+        self.nav.trail.retire_host(host);
+        if self.hosts.behind_board.as_deref() == Some(host) {
+            self.hosts.behind_board = None;
         }
     }
     pub(super) fn machine_of(&self, host: &str) -> Option<&crate::machines::Remote> {
@@ -726,5 +733,45 @@ impl Workbench {
             self.hosts.views.push((host.to_owned(), view));
         }
         self.refresh_remote_waiting();
+    }
+}
+
+#[cfg(all(test, feature = "visual-test"))]
+#[gpui::test]
+fn replacing_a_host_on_the_board_cannot_restore_it_through_a_later_notice(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::machines::{Remote, Spec};
+    use crate::workbench::tests::bench;
+    let cx = cx.add_empty_window();
+    for replaced in ["ssh", "relay"] {
+        let local = bench(cx, "here", fibo_core::sample::every_state());
+        let ssh = bench(cx, "fixture:ssh", Workspace::default());
+        let relay = bench(cx, "fixture:relay", Workspace::default());
+        let replacement = bench(cx, "replacement", Workspace::default());
+        local.update_in(cx, |w, window, cx| {
+            w.store.begin_busy(None);
+            for (name, view) in [("ssh", ssh), ("relay", relay)] {
+                w.machines
+                    .push(Remote::fixed(Spec::new(name.into()), vec![], vec![]));
+                w.hosts.views.push((name.into(), view));
+            }
+            w.refresh_remote_waiting();
+            w.open_space_tab("space", cx);
+            w.draw_host("relay".into(), cx);
+            w.show_overview(cx);
+            assert_eq!(w.hosts.behind_board.as_deref(), Some("relay"));
+            w.visual_set_host_view(replaced, Some(replacement.clone()));
+            w.feed_machine(replaced, &replacement, cx);
+            w.open_notice("error", window, cx);
+            assert!(!w.nav.overview() && w.nav.focused.is_some());
+            w.go_back(window, cx);
+            assert!(w.board_in_front());
+            w.leave_overview(cx);
+            assert_eq!(
+                w.hosts.showing.as_deref(),
+                (replaced != "relay").then_some("relay")
+            );
+        });
     }
 }

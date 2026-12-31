@@ -48,12 +48,9 @@ impl Workbench {
                 self.layout.session_menu = None;
             }
             self.forget_sidebar_controls(&host, cx);
-            self.nav.trail.retire_host(&host);
+            self.retire_host_navigation(&host);
             self.retire_remote(&host, cx);
             self.overview.forget_host_space(&host);
-            if self.hosts.behind_board.as_ref() == Some(&host) {
-                self.hosts.behind_board = None;
-            }
             if self.sidebar.machine_scope.as_deref() == Some(&host) {
                 self.sidebar.machine_scope = None;
             }
