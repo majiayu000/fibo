@@ -30,10 +30,12 @@ mock.module('../../src/store/sentPictures', () => ({ rememberSent: () => undefin
 const { UnknownWrite } = await import('../../src/remote/named');
 const machine = { id: 'mac', status: 'online', link: { device: 'pair' }, ops: ['open', 'openimages', 'image'], cards: [], spaceList: [] as { id: string; name: string; cwd: string }[] };
 let answer: () => unknown = () => { throw new UnknownWrite('lost'); };
+let lastTerminal: string | null = 't';
 const opened: { request: string; space?: string }[] = [];
 let uploads = 0;
 mock.module('../../src/remote/hub', () => ({
-  useHub: () => ({ machines: [machine] }), getMachine: () => machine, remote: () => null,
+  useHub: () => ({ machines: [machine] }), getMachine: () => machine,
+  remote: () => ({ request: async () => ({ session: { id: 'A', title: 'Last', updated: 1, terminal: lastTerminal } }) }),
   refresh: (_id: string, terminal: string) => { refreshing = terminal; return new Promise<void>(() => {}); },
   speaksV2: () => true, supports: (_m: unknown, op: string) => machine.ops.includes(op), transcribe: async () => '',
   write: async (_m: string, op: string, f: { request: string }) => {
@@ -88,6 +90,17 @@ machine.ops.push('openmodel');
 const model = { model: 'luna', effort: 'low' };
 const models = [await tap('think'), await tap('think', model), await tap('think', model), await tap('think', { ...model, effort: 'high' })];
 const created = { refreshing, went };
+// Pick the last conversation from the new-task page, first while running, then after it exited.
+machine.ops.push('lastsession');
+const pickLast = () => (find(NewTask(), 'Composer')!.props!.onResume as () => Promise<void>)();
+await pickLast();
+const running = went;
+lastTerminal = null;
+await pickLast();
+answer = () => ({ terminal: 'r' });
+await tap('', {}, []);
+const reopened = went;
+
 const { EndedPanel } = await import('../../src/ui/endedpanel');
 const { keepChatDraft, chatDraft } = await import('../../src/store/chatDraft');
 const draft = { machine: 'mac', device: 'pair', terminal: 'previous', session: 'old' };
@@ -113,4 +126,4 @@ const [resumeOld, seeOther] = panel({ id: other.terminal, session: other.session
 late.resolve({ terminal: 'resumed-elsewhere' });
 await Bun.sleep(0);
 const switched = { refreshing, went, old: chatDraft({ ...draft, terminal: 'resumed-elsewhere' }).text, other: chatDraft(other).text };
-console.log(JSON.stringify({ ids, uploads: after1, resumed, refused, models, created, pickedUp, switched, firstSpace }));
+console.log(JSON.stringify({ ids, uploads: after1, resumed, refused, models, created, running, reopened, pickedUp, switched, firstSpace }));

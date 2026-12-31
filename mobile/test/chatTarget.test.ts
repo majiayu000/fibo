@@ -1,5 +1,6 @@
 // Every state an open conversation can go through under the page, and what the page does.
 import { expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import type { Card, Machine, Match, Other } from '../src/remote/types';
 import { chatOf } from '../src/ui/found';
 import { chatParams } from '../src/ui/others';
@@ -27,6 +28,20 @@ function visit(route: Route, saved: string | null = null) {
   };
 }
 const T = { terminal: 't' };
+
+for (const [entry, terminal] of [['running', 't'], ['reopened', 'r']]) {
+  test(`the last conversation chosen from New Task stays selected when ${entry}`, () => {
+    const routes = JSON.parse(execFileSync(process.execPath, [new URL('./native/lost-receipts.ts', import.meta.url).pathname], {
+      cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8', timeout: 5000,
+    }));
+    const { params } = routes[entry];
+    expect(params).toMatchObject({ machine: 'mac', terminal });
+    expect(visit(params)(machine([card(terminal, 'A')]))).toMatchObject({ state: 'live', terminal, session: 'A' });
+    const replacement = card(terminal, 'B');
+    expect(visit(params)(machine([replacement], { others: [ended('A')] }))).toMatchObject({ state: 'ended', session: 'A', taken: replacement });
+    expect(visit(params)(machine([replacement, card('u', 'A')]))).toMatchObject({ state: 'live', terminal: 'u', session: 'A' });
+  });
+}
 
 for (const entry of ['message', 'title']) {
   test(`the terminal is reused between tapping a ${entry} and opening its conversation`, () => {
