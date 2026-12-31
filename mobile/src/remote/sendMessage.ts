@@ -2,6 +2,7 @@
 // somebody left in the terminal's input box would go out joined to it, so the computer types
 // nothing and says what they are (`senddraft`).
 import { tr } from '../i18n';
+import { chatDraftKey } from '../store/chatDraft';
 import { type HeldDraft, enqueue, unsent } from '../store/outbox';
 import type { Picture } from '../ui/pictures';
 import { type Machine, getMachine, supports, write } from './hub';
@@ -26,14 +27,55 @@ export async function sendMessage(
   if (typeof reply?.draft === 'string') return { held: reply.draft, draftInstance: reply.draft_instance };
 }
 
-export type Message = { machine: string; device: string; terminal: string; session: string; text: string; images?: string[]; steer?: boolean };
+export type Message = { machine: string; device: string; terminal: string; session: string; text: string; images?: string[]; pictures?: Picture[] };
+
+// A chat can reopen or send feedback from Diff before its first picture has uploaded.
+// Only wait for the previous send or save, never for the outbox to drain.
+const sending = new Map<string, Promise<unknown>>();
+
+function currentTarget({ machine, device, terminal, session }: Message) {
+  const current = getMachine(machine);
+  if (!current || current.link.device !== device) throw new Error(tr('这条消息的配对已更换或无法确认。请先检查原对话，再手动发送。'));
+  if (current.status === 'online' && session && current.cards.find((c) => c.id === terminal)?.session !== session) {
+    throw new Error(tr('这段对话已经不在这个终端里了'));
+  }
+  return current;
+}
 
 /** Sends from a page, returning why the message stayed in the outbox, if it did. */
-export async function sendOrKeep(m: Machine | undefined, msg: Message, how?: 'queue' | 'steer'): Promise<'queued' | 'held' | undefined> {
+export function sendOrKeep(m: Machine | undefined, msg: Message, how?: 'queue' | 'steer', uploaded?: (images: string[]) => void) {
+  const key = chatDraftKey(msg);
+  const previous = sending.get(key);
+  // An offline tap promises to save the message, even if the link returns as it waits.
+  const offline = m?.status !== 'online';
+  async function send() {
+    if (previous) {
+      // A failed upload returns to its own draft. The next message still gets its turn.
+      await previous.catch(() => undefined);
+      m = currentTarget(msg);
+    }
+    if (msg.pictures?.length) {
+      const images = await upload(msg.machine, msg.terminal, msg.pictures, msg.device);
+      m = currentTarget(msg);
+      uploaded?.(images);
+      // Each CLI shows [Image #1] right before the words.
+      msg = { ...msg, text: msg.text ? ` ${msg.text}` : '', images };
+    }
+    return sendReady(m, msg, how, offline);
+  }
+  const next = send();
+  sending.set(key, next);
+  return next.finally(() => {
+    if (sending.get(key) === next) sending.delete(key);
+  });
+}
+
+async function sendReady(m: Machine | undefined, msg: Message, how: 'queue' | 'steer' | undefined, offline: boolean): Promise<'queued' | 'held' | undefined> {
   const { machine, device, terminal, session, text, images } = msg;
   const kept = { machine, device, terminal, session, text, ...(images?.length ? { images } : {}), ...(how === 'steer' ? { steer: true as const } : {}) };
   // The link can be back while the first message is still waiting for a receipt or a retry.
-  if (session && unsent().some((u) => u.machine === machine && u.device === device && u.terminal === terminal && u.session === session)) {
+  if (session && device && (offline || m?.status !== 'online' || unsent().some((u) =>
+    u.machine === machine && u.device === device && u.terminal === terminal && u.session === session))) {
     await enqueue(kept).catch(() => {
       throw new Error(tr('未能保存待发送消息，草稿已保留，请重试'));
     });
@@ -59,7 +101,7 @@ export function sendToConversation(machine: string, card: Pick<Card, 'id' | 'ses
 export const heldBack = () => tr('电脑的输入框里有没发的字');
 
 /** Uploads what the message shows first; the computer pastes each path before the words. */
-export async function upload(machine: string, terminal: string, pictures: Picture[], device: string) {
+async function upload(machine: string, terminal: string, pictures: Picture[], device: string) {
   const images: string[] = [];
   for (const p of pictures) images.push((await write<{ path: string }>(machine, 'image', { terminal, data: p.base64 }, { device })).path);
   return images;

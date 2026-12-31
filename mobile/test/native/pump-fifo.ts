@@ -53,11 +53,11 @@ mock.module('../../src/remote/hub', () => ({
   getMachine: () => machine,
   useHub: () => ({ loaded: true, machines: [machine] }),
   supports: (m: typeof machine, op: string) => m.ops.includes(op),
-  write(_machine: string, _op: string, fields: Record<string, unknown>) {
+  write(_machine: string, op: string, fields: Record<string, unknown>) {
     return new Promise<unknown>((resolve, reject) => {
       calls.push({
         terminal: String(fields.terminal),
-        text: String(fields.text),
+        text: op === 'image' ? '[upload]' : String(fields.text),
         session: fields.session,
         hasSession: 'session' in fields,
         request: fields.request,
@@ -209,7 +209,7 @@ try {
   // Words in the computer's input box hold a message back: nothing was typed, so it stays, with
   // those words, and blocks its lane until the person tries again or chooses to send both.
   assert.ok(calls.every((c) => c.draft === undefined), 'a computer that cannot tell is not asked');
-  const { sendOrKeep } = await import('../../src/remote/sendMessage');
+  const { sendOrKeep, sendToConversation } = await import('../../src/remote/sendMessage');
   machine.ops = ['send', 'steer', 'senddraft'];
   machine.cards = [{ id: 't1', phase: 'working', controls }];
   machine.status = 'offline';
@@ -290,6 +290,81 @@ try {
   live.resolve({});
   assert.equal(await otherChat, undefined);
   assert.deepEqual(outbox.unsent().map(u => u.session), ['s1']);
+  await outbox.drop(outbox.unsent()[0].id);
+
+  // Start a picture in chat, reopen that chat and send again, then send feedback from Diff.
+  // A different conversation must not wait for any of them.
+  const same = { id: item.terminal, session: item.session };
+  const otherPane = { id: 't2', session: 's2' };
+  machine.cards = [same, otherPane];
+  const photo = { ...item, text: 'A', pictures: [{ uri: 'a.jpg', base64: 'AA==' }] };
+  const from = calls.length;
+  const a = sendOrKeep(machine as never, photo, 'queue');
+  const b = sendOrKeep(machine as never, { ...item, text: 'B' });
+  const d = sendToConversation(machine.id, same, 'D');
+  const c = sendToConversation(machine.id, otherPane, 'C');
+  const order = () => calls.slice(from).map(call => call.text);
+  assert.deepEqual(order(), ['[upload]', 'C'], 'only the upload and the other chat may start');
+  calls[from + 1].resolve();
+  await c;
+  calls[from].resolve({ path: '/kept/a.jpg' });
+  await Bun.sleep(0);
+  assert.deepEqual(order(), ['[upload]', 'C', ' A']);
+  assert.deepEqual(calls.at(-1)!.images, ['/kept/a.jpg']);
+  calls.at(-1)!.resolve();
+  await a;
+  await Bun.sleep(0);
+  assert.equal(calls.at(-1)!.text, 'B');
+  calls.at(-1)!.resolve();
+  await b;
+  await Bun.sleep(0);
+  assert.equal(calls.at(-1)!.text, 'D');
+  calls.at(-1)!.resolve();
+  await d;
+  assert.deepEqual(order(), ['[upload]', 'C', ' A', 'B', 'D']);
+
+  // Upload failure releases the next message. If it was written offline, save it
+  // even when the machine reconnects before the first attempt settles.
+  const failed = sendOrKeep(machine as never, photo);
+  machine.status = 'offline';
+  const later = sendOrKeep(machine as never, { ...item, text: 'offline' });
+  machine.status = 'online';
+  calls.at(-1)!.reject(new Error('upload failed'));
+  await assert.rejects(failed, /upload failed/);
+  assert.equal(await later, 'queued');
+  assert.deepEqual(outbox.unsent().map(u => u.text), ['offline']);
+
+  // An older outbox head keeps its place, followed by the picture and feedback.
+  const queuedPhoto = sendOrKeep(machine as never, photo);
+  const queuedFeedback = sendToConversation(machine.id, same, 'behind photo');
+  calls.at(-1)!.resolve({ path: '/kept/next.jpg' });
+  assert.deepEqual(await Promise.all([queuedPhoto, queuedFeedback]), ['queued', 'queued']);
+  assert.deepEqual(outbox.unsent().map(u => u.text), ['offline', ' A', 'behind photo']);
+  assert.deepEqual(outbox.unsent()[1].images, ['/kept/next.jpg']);
+  assert.ok(!('pictures' in outbox.unsent()[1]), 'only uploaded paths belong in the outbox');
+  for (const row of outbox.unsent()) await outbox.drop(row.id);
+
+  // A hold discovered after the next tap must still become the outbox head.
+  const holding = sendOrKeep(machine as never, { ...item, text: 'held first' });
+  const behind = sendToConversation(machine.id, same, 'next');
+  calls.at(-1)!.resolve({ draft: 'unfinished', draft_instance: 'new' });
+  assert.deepEqual(await Promise.all([holding, behind]), ['held', 'queued']);
+  assert.deepEqual(outbox.unsent().map(u => u.text), ['held first', 'next']);
+  for (const row of outbox.unsent()) await outbox.drop(row.id);
+
+  // A queued page action still belongs to the pairing and conversation shown when tapped.
+  for (const change of ['session', 'device']) {
+    const first = sendOrKeep(machine as never, { ...item, text: 'first' });
+    const next = sendToConversation(machine.id, same, 'stale');
+    if (change === 'session') machine.cards = [{ ...same, session: 'replacement' }];
+    else machine.link.device = 'new';
+    calls.at(-1)!.resolve();
+    await first;
+    await assert.rejects(next);
+    assert.equal(calls.at(-1)!.text, 'first');
+    machine.cards = [same];
+    machine.link.device = item.device;
+  }
 
   console.log(JSON.stringify({ ok: true }));
 } finally {

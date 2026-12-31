@@ -10,12 +10,12 @@ import { Hole } from '@/remote/gap';
 import { ChatPoll, type HistoryPage, mergeChat as merge, pageLines, readChatPage } from '@/remote/chatHistory';
 import { type Card, type Machine, getMachine, refresh, remote, speaksV2, supports, transcribe, useHub } from '@/remote/hub';
 import { UNSURE } from '@/remote/named';
-import { sendOrKeep, upload } from '@/remote/sendMessage';
+import { sendOrKeep } from '@/remote/sendMessage';
 import { useAsk } from '@/remote/useAsk';
 import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
 import { chatDraft, chatDraftKey, hasWords } from '@/store/chatDraft';
-import { type Unsent, enqueue, useOutbox } from '@/store/outbox';
+import { type Unsent, useOutbox } from '@/store/outbox';
 import { type Pending, addPending, beginQueuedNow, pendingDisplayMatches, queuedForNow, queuedNowReceipt, retainOpenChatPending, retireLogged, schedulePendingExpiry, updatePending, usePending, useQueuedNowInFlight } from '@/store/pending';
 import { pairSent, rememberSent, useSentPictures } from '@/store/sentPictures';
 import { countUse } from '@/store/suggestionCounts';
@@ -470,12 +470,12 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
     if (!online) {
       // Queued only once it is saved; otherwise the words stay in the box.
       try {
-        await enqueue({ machine, terminal, session: to, text, device });
+        await sendOrKeep(m, { machine, terminal, session: to, text, device });
         toLatest();
         showActionNotice('');
         return true;
-      } catch {
-        showActionNotice(tr('未能保存待发送消息，草稿已保留，请重试'));
+      } catch (e) {
+        showActionNotice((e as Error).message);
         return false;
       }
     }
@@ -485,13 +485,11 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
     });
     toLatest();
     try {
-      const images = await upload(machine, terminal, pictures, device);
-      // A line separate from the pictures: each CLI shows them as [Image #1] right before it.
-      const words = images.length && text ? ` ${text}` : text;
-      // Kept before the send, so the log line that retires its bubble finds whose pictures it has.
-      const copies = rememberSent(machine, terminal, to, images, pictures);
-      if (copies) setPending((p) => p.map((x) => (x.id === sending ? { ...x, copies } : x)));
-      const kept = await sendOrKeep(m, { machine, device, terminal, session: to, text: words, images }, how);
+      const kept = await sendOrKeep(m, { machine, device, terminal, session: to, text, pictures }, how, (images) => {
+        // Keep the copies before the send so the log line can find them.
+        const copies = rememberSent(machine, terminal, to, images, pictures);
+        if (copies) setPending((p) => p.map((x) => (x.id === sending ? { ...x, copies } : x)));
+      });
       setPending((p) => (kept ? p.filter((x) => x.id !== sending) : p.some((x) => x.id === sending) ? p.map((x) => (x.id === sending ? { ...x, delivered: true } : x)) : p));
       showActionNotice('');
       return true;
