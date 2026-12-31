@@ -74,7 +74,7 @@ export function EndedPanel({ m, target, draft }: { m?: Machine; target: Target; 
       {can && <Btn primary disabled={busy} label={tr('接着聊')} onPress={() => void run(resume)} />}
       {taken && <Btn label={tr('去看这个终端里的「{title}」', { title: cardTitle(taken) })} onPress={() => {
         visit.current = null;
-        router.replace({ pathname: '/chat', params: { machine: m.id, terminal: taken.id } });
+        router.replace({ pathname: '/chat', params: { machine: m.id, terminal: taken.id, session: taken.session ?? undefined } });
       }} />}
     </Panel>
   );

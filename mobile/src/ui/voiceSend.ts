@@ -17,7 +17,7 @@ export async function sendSpoken(
     return sent;
   } finally {
     if (!sent) {
-      update((current) => restoreDraft(current, { text, pictures: [], replyTo }));
+      update((current) => restoreDraft(current, { text, pictures: [], replyTo }), 'recovery');
     }
   }
 }

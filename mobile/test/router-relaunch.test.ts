@@ -1,8 +1,63 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 
-// Android rebuilds the page when the font size, display size or language changes under an open
-// App. With expo-router before 58.0.33 the next tap on any row then crashed it.
+// A fresh Activity reads its launch URL again, even after the user navigated away.
+test('Android prebuild adds fontScale only to MainActivity and keeps the approval service', async () => {
+  const { expo } = require('../app.json');
+  const config = require('../app.config.js')({
+    config: {
+      ...expo,
+      extra: { eas: { projectId: 'fixture' } },
+      android: { ...expo.android, googleServicesFile: 'fixture.json' },
+    },
+  });
+  const local = config.plugins.filter((p: unknown) => typeof p === 'string' && p.startsWith('./plugins/'));
+  const projectRoot = new URL('..', import.meta.url).pathname;
+  const { withPlugins } = require('expo/config-plugins');
+  const { manifest, mainActivity } = withPlugins({ _internal: { projectRoot } }, local).mods.android;
+  const other = { $: { 'android:name': '.OtherActivity', 'android:configChanges': 'screenSize' } };
+  const main = {
+    $: { 'android:name': '.MainActivity', 'android:configChanges': 'orientation|uiMode', 'android:launchMode': 'singleTask' },
+  };
+  const app = { $: { 'android:name': '.MainApplication' }, activity: [other, main] };
+  const modRequest = { projectRoot, platform: 'android', modName: 'manifest' };
+  const first = await manifest({ modResults: { manifest: { application: [app] } }, modRequest });
+  const second = await manifest({ modResults: first.modResults, modRequest });
+  const result = second.modResults.manifest.application[0];
+  expect(result.activity[1].$['android:configChanges']).toBe('orientation|uiMode|fontScale');
+  expect(result.activity[1].$['android:launchMode']).toBe('singleTask');
+  expect(result.activity[0].$['android:configChanges']).toBe('screenSize');
+  expect(result.service[0].$['android:name']).toBe('.ApprovalMessagingService');
+
+  // Re-running prebuild must keep the template's callbacks and add one resize handler.
+  const activity = `package dev.mooring.mobile
+
+class MainActivity : ReactActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(null)
+  }
+}
+`;
+  const request = { ...modRequest, modName: 'mainActivity' };
+  const once = await mainActivity({ modResults: { contents: activity, language: 'kt' }, modRequest: request });
+  const generated = once.modResults.contents;
+  const twice = await mainActivity({ modResults: once.modResults, modRequest: request });
+  expect(twice.modResults.contents).toBe(generated);
+  expect(generated).toContain('super.onCreate(null)');
+  expect(generated).toContain('super.onConfigurationChanged(newConfig)');
+  expect(generated).toContain('resources.configuration.fontScale');
+  const widthModes = [...generated.matchAll(/root\.width, MeasureSpec\.(\w+)/g)].map(match => match[1]);
+  expect(widthModes).toEqual(['AT_MOST', 'EXACTLY']);
+  const capture = generated.indexOf('currentFocus as? EditText');
+  expect(capture).toBeGreaterThan(0);
+  expect(capture).toBeLessThan(generated.indexOf('root.measure('));
+  // System settings can hide the window while the same input is still attached.
+  expect(generated).toContain('editor?.isAttachedToWindow');
+  expect(generated.indexOf('editor.requestFocus()')).toBeGreaterThan(generated.lastIndexOf('root.measure('));
+});
+
+// Other changes like the display size or language can still rebuild the page.
+// With expo-router before 58.0.33 the next tap on any row then crashed it.
 test('a tap still opens a page after Android rebuilt it under the open App', () => {
   const output = execFileSync(process.execPath, [new URL('./native/router-relaunch.ts', import.meta.url).pathname], {
     cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8', timeout: 10_000,

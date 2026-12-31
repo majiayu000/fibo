@@ -1,5 +1,6 @@
 // Every state an open conversation can go through under the page, and what the page does.
 import { expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import type { Card, Machine, Match, Other } from '../src/remote/types';
 import { chatOf } from '../src/ui/found';
 import { chatParams } from '../src/ui/others';
@@ -16,17 +17,50 @@ const machine = (cards: Card[], over: Partial<Machine> = {}) => ({ id: 'm', stat
 /** One visit: what each list in turn makes of it. */
 function visit(route: Route, saved: string | null = null) {
   let held: Held | null = null;
-  return (m: Machine | undefined, writing = false): Target => {
-    let at = chatTarget(m, route, held, saved, writing);
+  return (m: Machine | undefined, writing = false, readSession: string | null = null): Target => {
+    let at = chatTarget(m, route, held, saved, writing, readSession);
     for (let i = 0; at.held !== held; i++) {
       if (i > 3) throw new Error('never settles');
       held = at.held;
-      at = chatTarget(m, route, held, saved, writing);
+      at = chatTarget(m, route, held, saved, writing, readSession);
     }
     return at;
   };
 }
 const T = { terminal: 't' };
+
+for (const [entry, terminal] of [['running', 't'], ['reopened', 'r']]) {
+  test(`the last conversation chosen from New Task stays selected when ${entry}`, () => {
+    const routes = JSON.parse(execFileSync(process.execPath, [new URL('./native/lost-receipts.ts', import.meta.url).pathname], {
+      cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8', timeout: 5000,
+    }));
+    const { params } = routes[entry];
+    expect(params).toMatchObject({ machine: 'mac', terminal });
+    const see = visit(params);
+    expect(see(machine([card(terminal, 'A')]))).toMatchObject({ state: 'live', terminal, session: 'A' });
+    const replacement = card(terminal, 'B');
+    const reused = machine([replacement], { others: [ended('A')] });
+    const moved = machine([replacement, card('u', 'A')]);
+    expect(visit(params)(moved)).toMatchObject({ state: 'live', terminal: 'u', session: 'A' });
+    // Both before the first list and after seeing A's card but before receiving A's history.
+    for (const open of [visit(params), see]) {
+      const target = open(reused);
+      expect(target).toMatchObject({ state: 'ended', session: 'A', taken: replacement });
+      expect(target.card).toBeUndefined();
+      expect(open(reused, false, 'A')).toMatchObject({ state: 'ended', session: 'A' });
+      expect(open(moved, false, 'A')).toMatchObject({ state: 'live', terminal: 'u', session: 'A' });
+    }
+  });
+}
+
+test('/clear still follows a terminal link or a chosen chat whose history has arrived', () => {
+  for (const route of [T, { ...T, session: 'A' }]) {
+    const see = visit(route);
+    see(machine([card('t', 'A')]));
+    const cleared = machine([card('t', 'B')], { others: [ended('A')] });
+    expect(see(cleared, false, 'session' in route ? 'A' : null)).toMatchObject({ state: 'live', session: 'B' });
+  }
+});
 
 for (const entry of ['message', 'title']) {
   test(`the terminal is reused between tapping a ${entry} and opening its conversation`, () => {
@@ -54,8 +88,8 @@ test('after a move, /clear and unsent words both concern the new terminal', () =
   const see = visit({ ...T, session: 'A' });
   const writing = visit({ ...T, session: 'A' });
   for (const open of [see, writing]) open(machine([old, card('u', 'A')]));
-  expect(see(machine([old, next]))).toMatchObject({ state: 'live', terminal: 'u', session: 'C' });
-  expect(writing(machine([old, next]), true)).toMatchObject({ state: 'ended', terminal: 'u', session: 'A', taken: next });
+  expect(see(machine([old, next]), false, 'A')).toMatchObject({ state: 'live', terminal: 'u', session: 'C' });
+  expect(writing(machine([old, next]), true, 'A')).toMatchObject({ state: 'ended', terminal: 'u', session: 'A', taken: next });
 });
 
 for (const when of ['before', 'during']) {

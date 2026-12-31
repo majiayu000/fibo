@@ -1,16 +1,19 @@
 // Words said or written while something else goes on are kept: the real Composer and new-task
-// page, drawn once, with only what they reach outside themselves replaced.
+// page, with only what they reach outside themselves replaced.
 import { mock } from 'bun:test';
+import assert from 'node:assert/strict';
 import { rn } from '../rn';
 
 const React = await import('react');
+const refs: { current: unknown }[] = [];
+let refIndex = 0;
 const cleanups: (() => void)[] = [];
 mock.module('react', () => ({
   ...React,
   useEffect: () => undefined,
   useLayoutEffect: () => undefined,
   useState: (initial: unknown) => [typeof initial === 'function' ? initial() : initial, () => undefined],
-  useRef: (value: unknown) => ({ current: value }),
+  useRef: (value: unknown) => refs[refIndex++] ??= { current: value },
   useMemo: (make: () => unknown) => make(),
   useCallback: (f: unknown) => f,
   useSyncExternalStore: (_subscribe: unknown, get: () => unknown) => get(),
@@ -81,6 +84,71 @@ await Bun.sleep(0);
 arrive(true);
 await Bun.sleep(0);
 const spoken = { sent, kept: kept.at(-1), notices: notices.splice(0).length };
+
+// Expanding a question changes the Send button, but the words still belong to
+// the box they were written in. Opening a saved draft must preserve that too.
+const { chatDraft, keepChatDraft, takeSavedDraft } = await import('../../src/store/chatDraft');
+const draftTarget = { machine: 'mac', device: 'pair', terminal: 'pane', session: 'chat' };
+const delivered: string[] = [];
+const draw = (question?: string) => Composer({
+  agent: 'Codex', draftTarget, question, running: false, canStop: false, offline: false,
+  onStop: () => undefined, voiceOwner: () => null, onError: (why) => notices.push(why),
+  onSend: async (text) => { delivered.push(text); return true; },
+});
+const submit = (question?: string) =>
+  (find(draw(question), 'Pressable', question ? '提交答案' : '发送')!.props!.onPress as () => Promise<void>)();
+const edit = (text: string, question?: string) =>
+  (find(draw(question), 'TextInput')!.props!.onChangeText as (s: string) => void)(text);
+edit('extra context');
+await submit('one');
+assert.deepEqual(delivered, [], 'ordinary chat must not become an answer');
+assert.equal(chatDraft(draftTarget).text, 'extra context');
+edit('my answer', 'one');
+await submit('two');
+await submit();
+assert.equal(chatDraft(draftTarget).replyTo, 'one');
+await submit('one');
+keepChatDraft(draftTarget, (d) => takeSavedDraft({ ...d, saved: [{ text: 'old note', pictures: [] }] }));
+await submit('two');
+assert.equal(chatDraft(draftTarget).text, 'old note');
+await submit();
+assert.equal(notices.splice(0).length, 4);
+assert.deepEqual(delivered, ['my answer', 'old note']);
+
+// Re-render the same mounted box while its first photo is still uploading.
+// A second tap of an old button is not a new draft. A newly typed line is.
+const chatSlot = refIndex;
+const photo = Promise.withResolvers<boolean>();
+const tapped: string[] = [];
+const button = () => {
+  refIndex = chatSlot;
+  const box = Composer({
+    agent: 'Claude', draftTarget, running: true, canStop: true, offline: false,
+    onStop: () => assert.fail('double tap stopped the turn'), voiceOwner: () => null,
+    onSend: async (text) => {
+      tapped.push(text);
+      return text === 'photo' ? photo.promise : true;
+    },
+  });
+  return find(box, 'Pressable', '发送')!.props!.onPress as () => Promise<void>;
+};
+keepChatDraft(draftTarget, () => ({ text: 'photo', pictures: [{ uri: '1.jpg', base64: 'AA' }] }));
+const first = button();
+const uploading = first();
+void first();
+keepChatDraft(draftTarget, () => ({ text: 'next', pictures: [] }));
+void first();
+const second = button();
+const secondSend = second();
+void second();
+assert.deepEqual(tapped, ['photo', 'next']);
+assert.equal(chatDraft(draftTarget).text, '');
+await secondSend;
+keepChatDraft(draftTarget, () => ({ text: 'still editing', pictures: [] }));
+photo.resolve(false);
+await uploading;
+assert.equal(chatDraft(draftTarget).text, 'still editing');
+assert.equal(chatDraft(draftTarget).saved?.[0].text, 'photo');
 
 // Press the actual suggestion twice before the first send settles, without pressing Send.
 const attempts: string[] = [];

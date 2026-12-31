@@ -146,7 +146,7 @@ export default function NewTask() {
       const { session: found } = await r.request<{ session?: { id: string; title: string; updated: number; terminal?: string | null } | null }>('lastsession', { cwd, agent: agent.id });
       if (!current()) return;
       if (!found) setNote(tr('这个目录里没有 {agent} 的旧对话', { agent: agentName }));
-      else if (found.terminal) router.replace({ pathname: '/chat', params: { machine: m.id, terminal: found.terminal } });
+      else if (found.terminal) router.replace({ pathname: '/chat', params: { machine: m.id, terminal: found.terminal, session: found.id } });
       else setDraft({ resume: { id: found.id, title: found.title, updated: found.updated } });
     } catch (e) {
       if (current()) setNote((e as Error).message);
@@ -198,7 +198,7 @@ export default function NewTask() {
       if (ignored) oops(ignored);
       if (ok?.terminal) router.replace({
         pathname: '/chat',
-        params: { machine: m.id, terminal: ok.terminal, ...(draft.resume ? {} : { newConversation: '1' }) },
+        params: { machine: m.id, terminal: ok.terminal, ...(draft.resume ? { session: draft.resume.id } : { newConversation: '1' }) },
       });
       else router.back();
       return true;

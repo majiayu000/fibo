@@ -10,7 +10,7 @@ import { ActivityIndicator, FlatList, type ListRenderItemInfo, Pressable, Scroll
 import { oops } from '@/actions';
 import { type ChangesTab, type Diff, type DiffFile, fromEarlier, openChanges } from '@/remote/changes';
 import { sendToConversation } from '@/remote/sendMessage';
-import { type HubState, NOT_YET, type Phase, remote, supports } from '@/remote/hub';
+import { type HubState, NOT_YET, type Phase, getMachine, remote, supports } from '@/remote/hub';
 import { shallowEqual, useHubSelector } from '@/remote/selectors';
 import { useReviewed } from '@/store/reviewed';
 import { Icon } from '@/ui/icons';
@@ -97,13 +97,14 @@ const FileCard = memo(function FileCard({
   );
 });
 
-type DiffAction = 'idle' | 'asking' | 'sending';
+type DiffAction = 'idle' | 'asking' | 'sendingEdit' | 'sending';
 
 /** `turn`, `at` and `session`: opened from a stretch of work that changed files, which began at
  * `at` in that conversation. */
 type DiffRoute = { machine: string; terminal?: string; cwd?: string; turn?: string; at?: string; session?: string };
 
 type DiffTarget = {
+  device?: string;
   online: boolean;
   offlineError?: string;
   canDiff: boolean;
@@ -122,6 +123,7 @@ export default function DiffScreen() {
       const m = state.machines.find((x) => x.id === machine);
       const card = terminal ? m?.cards.find((c) => c.id === terminal) : undefined;
       return {
+        device: m?.link.device,
         online: m?.status === 'online',
         offlineError: m?.status === 'online' ? undefined : m?.error,
         canDiff: supports(m, 'diff'),
@@ -136,7 +138,7 @@ export default function DiffScreen() {
   const target = useHubSelector(selectTarget, shallowEqual);
   return (
     <DiffDetail
-      key={JSON.stringify([machine, terminal, cwd, target.session])}
+      key={JSON.stringify([machine, target.device, terminal, cwd, target.session])}
       machine={machine}
       terminal={terminal}
       cwd={cwd}
@@ -222,17 +224,22 @@ function DiffDetail({ machine, terminal, cwd, turn, at, session, target }: DiffR
     : diffWords(diff);
   const say = async (text: string, from: 'idle' | 'asking') => {
     const started = visit.current;
-    if (!started || !terminal || !diff || !transition(from, 'sending')) return;
+    const sending = from === 'asking' ? 'sendingEdit' : 'sending';
+    if (!started || !terminal || !diff || !transition(from, sending)) return;
     try {
+      // A tap from the old editor can arrive before the new pairing remounts this page.
+      if (!target.device || getMachine(machine)?.link.device !== target.device) {
+        throw new Error(tr('这条消息的配对已更换或无法确认。请先检查原对话，再手动发送。'));
+      }
       const kept = await sendToConversation(machine, { id: terminal, session: diff.session }, text);
       if (!kept) setSent(text);
       else if (visit.current === started) oops(kept === 'queued'
         ? tr('前面还有消息待发，这条已存到对话的「未发送」里')
         : tr('没发出去：电脑的输入框里有没发的字。请回到对话的「未发送」里查看这条消息'));
+      transition(sending, 'idle');
     } catch (e) {
+      transition(sending, from);
       if (visit.current === started) oops((e as Error).message);
-    } finally {
-      transition('sending', 'idle');
     }
   };
   const renderFile = useCallback(
@@ -318,7 +325,8 @@ function DiffDetail({ machine, terminal, cwd, turn, at, session, target }: DiffR
         </>
       )}
       <SayDialog
-        visible={action === 'asking'}
+        visible={action === 'asking' || action === 'sendingEdit'}
+        busy={action === 'sendingEdit'}
         title={tr('要求修改')}
         placeholder={tr('比如：偏移量别写死，取标题栏的高度')}
         action={tr('发给它')}

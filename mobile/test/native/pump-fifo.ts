@@ -10,10 +10,15 @@ import { rn } from '../rn';
 
 const React = await import('react');
 const refs: { current: unknown }[] = [];
+const leaveChat: (() => void)[] = [];
 let refIndex = 0;
 mock.module('react', () => ({
   ...React,
   useEffect: (run: () => void) => run(),
+  useLayoutEffect: (run: () => void | (() => void)) => {
+    const cleanup = run();
+    if (cleanup) leaveChat.push(cleanup);
+  },
   useRef: (initial: unknown) => {
     const slot = refIndex++;
     if (!refs[slot]) refs[slot] = { current: initial };
@@ -53,11 +58,11 @@ mock.module('../../src/remote/hub', () => ({
   getMachine: () => machine,
   useHub: () => ({ loaded: true, machines: [machine] }),
   supports: (m: typeof machine, op: string) => m.ops.includes(op),
-  write(_machine: string, _op: string, fields: Record<string, unknown>) {
+  write(_machine: string, op: string, fields: Record<string, unknown>) {
     return new Promise<unknown>((resolve, reject) => {
       calls.push({
         terminal: String(fields.terminal),
-        text: String(fields.text),
+        text: op === 'image' ? '[upload]' : String(fields.text),
         session: fields.session,
         hasSession: 'session' in fields,
         request: fields.request,
@@ -209,7 +214,7 @@ try {
   // Words in the computer's input box hold a message back: nothing was typed, so it stays, with
   // those words, and blocks its lane until the person tries again or chooses to send both.
   assert.ok(calls.every((c) => c.draft === undefined), 'a computer that cannot tell is not asked');
-  const { sendOrKeep } = await import('../../src/remote/sendMessage');
+  const { sendOrKeep, sendToConversation } = await import('../../src/remote/sendMessage');
   machine.ops = ['send', 'steer', 'senddraft'];
   machine.cards = [{ id: 't1', phase: 'working', controls }];
   machine.status = 'offline';
@@ -290,6 +295,242 @@ try {
   live.resolve({});
   assert.equal(await otherChat, undefined);
   assert.deepEqual(outbox.unsent().map(u => u.session), ['s1']);
+  await outbox.drop(outbox.unsent()[0].id);
+
+  // Start a picture in chat, reopen that chat and send again, then send feedback from Diff.
+  // A different conversation must not wait for any of them.
+  const same = { id: item.terminal, session: item.session };
+  const otherPane = { id: 't2', session: 's2' };
+  machine.cards = [same, otherPane];
+  const photo = { ...item, text: 'A', pictures: [{ uri: 'a.jpg', base64: 'AA==' }] };
+  const from = calls.length;
+  const a = sendOrKeep(machine as never, photo, 'queue');
+  const b = sendOrKeep(machine as never, { ...item, text: 'B' });
+  const d = sendToConversation(machine.id, same, 'D');
+  const c = sendToConversation(machine.id, otherPane, 'C');
+  const order = () => calls.slice(from).map(call => call.text);
+  assert.deepEqual(order(), ['[upload]', 'C'], 'only the upload and the other chat may start');
+  calls[from + 1].resolve();
+  await c;
+  calls[from].resolve({ path: '/kept/a.jpg' });
+  await Bun.sleep(0);
+  assert.deepEqual(order(), ['[upload]', 'C', ' A']);
+  assert.deepEqual(calls.at(-1)!.images, ['/kept/a.jpg']);
+  calls.at(-1)!.resolve();
+  await a;
+  await Bun.sleep(0);
+  assert.equal(calls.at(-1)!.text, 'B');
+  calls.at(-1)!.resolve();
+  await b;
+  await Bun.sleep(0);
+  assert.equal(calls.at(-1)!.text, 'D');
+  calls.at(-1)!.resolve();
+  await d;
+  assert.deepEqual(order(), ['[upload]', 'C', ' A', 'B', 'D']);
+
+  const { chatDraft, keepChatDraft, sendDraft } = await import('../../src/store/chatDraft');
+  const { tr } = await import('../../src/i18n');
+
+  // Once the photo has reached the terminal, even a failed send may leave the
+  // attachment there. Neither a waiting chat nor Diff may press Enter or replay.
+  for (const status of ['online', 'offline']) {
+    const first: number = calls.length;
+    const update = keepChatDraft.bind(null, item);
+    const attempt = (draft: { text: string; pictures: typeof photo.pictures }) => {
+      update(() => draft);
+      return sendDraft(update, draft, async () => {
+        await sendOrKeep(machine as never, { ...item, ...draft });
+        return true;
+      });
+    };
+    const results = Promise.allSettled([
+      attempt({ text: 'A', pictures: photo.pictures }),
+      attempt({ text: 'B', pictures: [] }),
+      sendToConversation(machine.id, same, 'D'),
+    ]);
+    calls.at(-1)!.resolve({ path: '/kept/a.jpg' });
+    await Bun.sleep(0);
+    assert.equal(calls.at(-1)!.text, ' A');
+    machine.status = status;
+    calls.at(-1)!.reject(new Error('receipt lost'));
+    await Bun.sleep(0);
+    assert.deepEqual(calls.slice(first).map(c => c.text), ['[upload]', ' A']);
+    const answers = await results;
+    const warning = tr('前一条可能已发出，后续消息未发送。重发前请先核对电脑上的对话和输入框。');
+    assert.deepEqual(answers.map(r => r.status === 'rejected' && r.reason.message), ['receipt lost', warning, warning]);
+    const draft = chatDraft(item);
+    assert.deepEqual([draft, ...(draft.saved ?? [])].map(d => [d.text, d.pictures.length]), [['A', 1], ['B', 0]]);
+    await outbox.reloadOutbox();
+    assert.deepEqual(outbox.unsent(), []);
+    machine.status = 'online';
+    await renderPump();
+    assert.equal(calls.length, first + 2);
+    const retry = sendToConversation(machine.id, same, 'checked');
+    assert.equal(calls.at(-1)!.text, 'checked');
+    calls.at(-1)!.resolve();
+    await retry;
+    update(() => ({ text: '', pictures: [] }));
+  }
+
+  // Reopen the chat offline while A is uploading. Before A finishes the second
+  // message must be back in its draft, not hidden in a promise or accepted for replay.
+  const keep = (edit: Parameters<typeof keepChatDraft>[1]) => keepChatDraft(item, edit);
+  const message = { text: 'offline', pictures: [] };
+  const original = { text: photo.text, pictures: photo.pictures };
+  keep(() => original);
+  const failed = sendDraft(keep, original, async () => {
+    await sendOrKeep(machine as never, photo);
+    return true;
+  });
+  machine.status = 'offline';
+  keep(() => message);
+  const notice = tr('上一条还在发送，这条未排队。请稍后再发。');
+  let why = '';
+  const blocked = sendDraft(keep, message, async () => {
+    try {
+      await sendOrKeep(machine as never, { ...item, text: message.text });
+      return true;
+    } catch (e) {
+      why = (e as Error).message;
+      return false;
+    }
+  });
+  await Bun.sleep(0);
+  assert.equal(chatDraft(item).text, message.text, 'an offline tap must not disappear behind an upload');
+  assert.equal(why, notice);
+  await blocked;
+  await assert.rejects(sendToConversation(machine.id, same, 'feedback'), { message: notice });
+  await outbox.reloadOutbox();
+  assert.deepEqual(outbox.unsent(), []);
+  machine.status = 'online';
+  const afterFailure = sendToConversation(machine.id, same, 'online feedback');
+  await renderPump();
+  assert.equal(calls.at(-1)!.text, '[upload]');
+  calls.at(-1)!.reject(new Error('upload failed'));
+  await assert.rejects(failed, /upload failed/);
+  await Bun.sleep(0);
+  assert.equal(calls.at(-1)!.text, 'online feedback');
+  calls.at(-1)!.resolve();
+  await afterFailure;
+  assert.deepEqual(outbox.unsent(), []);
+  assert.equal(chatDraft({ ...item }).text, message.text);
+  assert.deepEqual(chatDraft(item).saved, [original], 'the upload recovers without replacing the offline draft');
+  assert.equal(chatDraft({ ...item, device: 'replacement' }).text, '');
+
+  // An explicit retry after A fails saves normally and survives reloading the outbox.
+  machine.status = 'offline';
+  await sendDraft(keep, message, async () =>
+    (await sendOrKeep(machine as never, { ...item, text: message.text })) === 'queued');
+  assert.equal(chatDraft(item).text, '');
+  await outbox.reloadOutbox();
+  assert.deepEqual(outbox.unsent().map(u => u.text), ['offline']);
+  machine.status = 'online';
+
+  // An older outbox head keeps its place, followed by the picture and feedback.
+  const queuedPhoto = sendOrKeep(machine as never, photo);
+  const queuedFeedback = sendToConversation(machine.id, same, 'behind photo');
+  calls.at(-1)!.resolve({ path: '/kept/next.jpg' });
+  assert.deepEqual(await Promise.all([queuedPhoto, queuedFeedback]), ['queued', 'queued']);
+  assert.deepEqual(outbox.unsent().map(u => u.text), ['offline', ' A', 'behind photo']);
+  assert.deepEqual(outbox.unsent()[1].images, ['/kept/next.jpg']);
+  assert.ok(!('pictures' in outbox.unsent()[1]), 'only uploaded paths belong in the outbox');
+  for (const row of outbox.unsent()) await outbox.drop(row.id);
+
+  // A hold discovered after the next tap must still become the outbox head.
+  const holding = sendOrKeep(machine as never, { ...item, text: 'held first' });
+  const behind = sendToConversation(machine.id, same, 'next');
+  calls.at(-1)!.resolve({ draft: 'unfinished', draft_instance: 'new' });
+  assert.deepEqual(await Promise.all([holding, behind]), ['held', 'queued']);
+  assert.deepEqual(outbox.unsent().map(u => u.text), ['held first', 'next']);
+  for (const row of outbox.unsent()) await outbox.drop(row.id);
+
+  // A queued page action still belongs to the pairing and conversation shown when tapped.
+  for (const change of ['session', 'device']) {
+    const first = sendOrKeep(machine as never, { ...item, text: 'first' });
+    const next = sendToConversation(machine.id, same, 'stale');
+    if (change === 'session') machine.cards = [{ ...same, session: 'replacement' }];
+    else machine.link.device = 'new';
+    calls.at(-1)!.resolve();
+    await first;
+    await assert.rejects(next);
+    assert.equal(calls.at(-1)!.text, 'first');
+    machine.cards = [same];
+    machine.link.device = item.device;
+  }
+
+  // The new chat is already mounted when the old upload finishes. It must show
+  // the failed draft without another visit, even with a newer message in its box.
+  const { useWordsFollow } = await import('../../src/ui/useWordsFollow');
+  for (const text of ['', 'B']) {
+    const old = { ...item, session: `moved-${text}` };
+    const next = { ...old, terminal: 't2' };
+    const update = keepChatDraft.bind(null, old);
+    machine.cards = [{ id: old.terminal, session: old.session }];
+    useWordsFollow(old, true, false); // the earlier screen can still be in the navigation stack
+    update(() => original);
+    const uploading = sendDraft(update, original, async () => {
+      await sendOrKeep(machine as never, { ...old, ...original });
+      return true;
+    });
+    const picture = calls.at(-1)!;
+    assert.equal(picture.text, '[upload]');
+    machine.cards = [{ id: next.terminal, session: next.session }];
+    const others = [{ ...next, device: 'other' }, { ...next, machine: 'elsewhere' }, { ...next, session: 'another' }];
+    for (const other of others) useWordsFollow(other, true, true);
+    useWordsFollow(next, true, true);
+    if (text) {
+      keepChatDraft(next, () => ({ text, pictures: [] }));
+      assert.equal(chatDraft(next).text, text, 'a mounted older screen must not pull ordinary typing back');
+    }
+    picture.resolve({ path: '/kept/old.jpg' });
+    await assert.rejects(uploading, { message: tr('这段对话已经不在这个终端里了') });
+    assert.equal(calls.at(-1), picture, 'no message was sent to either terminal');
+    assert.deepEqual(chatDraft(next), text ? { text, pictures: [], saved: [original] } : original);
+    for (const other of [old, ...others]) assert.deepEqual(chatDraft(other), { text: '', pictures: [] });
+    for (const leave of leaveChat.splice(0)) leave();
+    useWordsFollow(next, false, true);
+    update(() => original);
+    assert.deepEqual(chatDraft(old), original, 'a closed or inactive chat cannot take another draft');
+  }
+
+  // T1 blurs but stays mounted. A failure in the focused T2 must leave both its
+  // recovered message and the newer typing there, not hand either back to T1.
+  const background = { ...item, session: 'two-visits' };
+  const foreground = { ...background, terminal: 't2' };
+  machine.cards = [background, foreground].map(({ terminal: id, session }) => ({ id, session }));
+  useWordsFollow(background, true, true);
+  for (const leave of leaveChat.splice(0)) leave();
+  useWordsFollow(background, true, false);
+  useWordsFollow(foreground, true, true);
+  const activeEdit = keepChatDraft.bind(null, foreground);
+  const bText = { text: 'B', pictures: [] };
+  const cText = { text: 'C', pictures: [] };
+  activeEdit(() => bText);
+  const sendingB = sendDraft(activeEdit, bText, async () => {
+    await sendOrKeep(machine as never, { ...foreground, ...bText });
+    return true;
+  });
+  activeEdit(() => cText);
+  calls.at(-1)!.reject(new Error('send failed'));
+  await assert.rejects(sendingB, /send failed/);
+  assert.deepEqual(chatDraft(foreground), { ...cText, saved: [bText] });
+  assert.equal(chatDraft(background).text, '');
+  for (const leave of leaveChat.splice(0)) leave();
+
+  // A live move updates the durable outbox even off screen. The draft waits
+  // for focus and is collected then, without another change to the live target.
+  const offscreen = { ...item, session: 'refocus' };
+  const resumed = { ...offscreen, terminal: 'resumed' };
+  await outbox.enqueue({ ...offscreen, text: 'queued' });
+  keepChatDraft(offscreen, () => cText);
+  useWordsFollow(resumed, true, false);
+  await outbox.reloadOutbox();
+  assert.equal(outbox.unsent()[0].terminal, resumed.terminal);
+  assert.equal(chatDraft(resumed).text, '');
+  useWordsFollow(resumed, true, true);
+  assert.deepEqual(chatDraft(resumed), cText);
+  assert.equal(chatDraft(offscreen).text, '');
+  for (const leave of leaveChat.splice(0)) leave();
 
   console.log(JSON.stringify({ ok: true }));
 } finally {

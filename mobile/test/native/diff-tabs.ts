@@ -36,7 +36,7 @@ mock.module('react-native', () => rn({
 let route: Record<string, string> = {};
 mock.module('expo-router', () => ({ useIsFocused: () => true, useLocalSearchParams: () => route }));
 let ops: string[] = [];
-const machine = { id: 'm', status: 'online', cards: [{ id: 't', session: 's', phase: 'idle' }] };
+const machine = { id: 'm', link: { device: 'D1' }, status: 'online', cards: [{ id: 't', session: 's', phase: 'idle' }] };
 mock.module('../../src/remote/selectors', () => ({
   useHubSelector: (select: (state: unknown) => unknown) => select({ machines: [machine] }),
   shallowEqual: () => false,
@@ -47,6 +47,7 @@ let turn: Answer = {};
 let asked: unknown[] = [];
 mock.module('../../src/remote/hub', () => ({
   supports: (_: unknown, op: string) => ops.includes(op),
+  getMachine: () => machine,
   NOT_YET: '',
   remote: () => ({
     request: async (_: string, fields: { turn?: boolean }) => {

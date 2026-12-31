@@ -40,7 +40,7 @@ test('an open whose answer was lost keeps its request until something in the for
 test('a late resume moves the original draft without replacing the newly selected conversation', () => {
   expect(run('lost-receipts.ts').switched).toEqual({
     refreshing: 'resumed-elsewhere', old: 'old words', other: 'other words',
-    went: { pathname: '/chat', params: { machine: 'mac', terminal: 'previous' } },
+    went: { pathname: '/chat', params: { machine: 'mac', terminal: 'previous', session: 'other' } },
   });
 });
 

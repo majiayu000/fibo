@@ -10,12 +10,12 @@ import { Hole } from '@/remote/gap';
 import { ChatPoll, type HistoryPage, mergeChat as merge, pageLines, readChatPage } from '@/remote/chatHistory';
 import { type Card, type Machine, getMachine, refresh, remote, speaksV2, supports, transcribe, useHub } from '@/remote/hub';
 import { UNSURE } from '@/remote/named';
-import { sendOrKeep, upload } from '@/remote/sendMessage';
+import { CHECK_PREVIOUS, sendOrKeep } from '@/remote/sendMessage';
 import { useAsk } from '@/remote/useAsk';
 import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
 import { chatDraft, chatDraftKey, hasWords } from '@/store/chatDraft';
-import { type Unsent, enqueue, useOutbox } from '@/store/outbox';
+import { type Unsent, useOutbox } from '@/store/outbox';
 import { type Pending, addPending, beginQueuedNow, pendingDisplayMatches, queuedForNow, queuedNowReceipt, retainOpenChatPending, retireLogged, schedulePendingExpiry, updatePending, usePending, useQueuedNowInFlight } from '@/store/pending';
 import { pairSent, rememberSent, useSentPictures } from '@/store/sentPictures';
 import { countUse } from '@/store/suggestionCounts';
@@ -77,10 +77,11 @@ function Visit({ machine, route }: { machine: string; route: Route }) {
   const m = machines.find((x) => x.id === machine);
   const device = m?.link.device;
   const [held, setHeld] = useState<Held | null>(null);
+  const [readSession, setReadSession] = useState<string | null>(null);
   const [saved] = useState(() => (route.terminal ? cachedChat<Message>(machine, route.terminal, device)?.session ?? null : null));
   const t = useTheme();
   const writing = held ? hasWords(chatDraft({ machine, device, terminal: held.terminal, session: held.session })) : false;
-  const target = chatTarget(m, route, held, saved, writing);
+  const target = chatTarget(m, route, held, saved, writing, readSession);
   if (target.held !== held) setHeld(target.held);
   // Do not bind a cached session or mount a composer from the pre-open snapshot.
   if (target.state === 'opening') {
@@ -92,7 +93,7 @@ function Visit({ machine, route }: { machine: string; route: Route }) {
     );
   }
   const { terminal, card, session } = target;
-  return <ChatDetail key={JSON.stringify({ machine, terminal, device, session })} {...{ machine, terminal, device, machines, m, card, target, cardSession: session }} />;
+  return <ChatDetail key={JSON.stringify({ machine, terminal, device, session })} {...{ machine, terminal, device, machines, m, card, target, cardSession: session }} onRead={setReadSession} />;
 }
 
 type ChatDetailProps = {
@@ -104,9 +105,10 @@ type ChatDetailProps = {
   card: Card | undefined;
   target: Target;
   cardSession: string | null | undefined;
+  onRead: (session: string) => void;
 };
 
-function ChatDetail({ machine, terminal, device, machines, m, card, target, cardSession }: ChatDetailProps) {
+function ChatDetail({ machine, terminal, device, machines, m, card, target, cardSession, onRead }: ChatDetailProps) {
   const t = useTheme();
   const online = m?.status === 'online';
   const { pane } = target;
@@ -144,6 +146,8 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
   const [readAll, setReadAll] = useState(false);
   const paging = useRef(false);
   const [loading, setLoading] = useState(true);
+  // Reading history on reconnect cannot settle an unconfirmed send.
+  const [historyError, setHistoryError] = useState('');
   const [error, setError] = useState('');
   const clearError = useCallback(() => setError(''), []);
   const { draftSession, sendSession } = messageTargets(session, online, target);
@@ -152,9 +156,9 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
     () => unsentItems.filter((u) => u.machine === machine && u.terminal === terminal && u.session === draftSession),
     [unsentItems, machine, terminal, draftSession],
   );
-  useWordsFollow(draftTarget, target.state === 'live' && !!card?.session && card.session === draftSession);
-  const pending = usePending(draftTarget);
   const focused = useIsFocused();
+  useWordsFollow(draftTarget, target.state === 'live' && !!card?.session && card.session === draftSession, focused);
+  const pending = usePending(draftTarget);
   useLayoutEffect(() => {
     if (focused) return retainOpenChatPending(draftTarget);
   }, [draftTarget, focused]);
@@ -296,11 +300,12 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
           saveChat(page.session, page.messages);
         }
         setSession(page.session);
+        onRead(page.session);
         setMore(page.more);
         setPartial(!!page.partial);
         // Another conversation: its messages replace the old one's, not join them.
         setMessages((have) => (same ? merge(have, page.messages, page.reset) : page.messages));
-        setError('');
+        setHistoryError('');
         setLoading(false); // Newer messages can arrive while the older gap is filling.
         // Back after a while: what came between the last one seen and this page.
         const gap = await hole.current.fill<Message>(`${page.session} ${page.generation}`,
@@ -313,12 +318,12 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
         );
         if (gap.length) setMessages((have) => merge(have, gap));
       })
-      .catch((e) => stillCurrent() && setError(e.message))
+      .catch((e) => stillCurrent() && setHistoryError(e.message))
       .finally(() => live && setLoading(false));
     return () => {
       live = false;
     };
-  }, [online, readRemote, terminal, cardSession, tools, saveChat]);
+  }, [online, readRemote, terminal, cardSession, tools, saveChat, onRead]);
 
   // Kept for next time the computer is away; a second after the last change, not on every one.
   useEffect(() => {
@@ -467,15 +472,16 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
       showActionNotice(tr('电脑没连上，图片要连上后才能发'));
       return false;
     }
+    // A later success must not clear another message's failure notice.
+    showActionNotice('');
     if (!online) {
       // Queued only once it is saved; otherwise the words stay in the box.
       try {
-        await enqueue({ machine, terminal, session: to, text, device });
+        await sendOrKeep(m, { machine, terminal, session: to, text, device });
         toLatest();
-        showActionNotice('');
         return true;
-      } catch {
-        showActionNotice(tr('未能保存待发送消息，草稿已保留，请重试'));
+      } catch (e) {
+        showActionNotice((e as Error).message);
         return false;
       }
     }
@@ -485,20 +491,17 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
     });
     toLatest();
     try {
-      const images = await upload(machine, terminal, pictures, device);
-      // A line separate from the pictures: each CLI shows them as [Image #1] right before it.
-      const words = images.length && text ? ` ${text}` : text;
-      // Kept before the send, so the log line that retires its bubble finds whose pictures it has.
-      const copies = rememberSent(machine, terminal, to, images, pictures);
-      if (copies) setPending((p) => p.map((x) => (x.id === sending ? { ...x, copies } : x)));
-      const kept = await sendOrKeep(m, { machine, device, terminal, session: to, text: words, images }, how);
+      const kept = await sendOrKeep(m, { machine, device, terminal, session: to, text, pictures }, how, (images) => {
+        // Keep the copies before the send so the log line can find them.
+        const copies = rememberSent(machine, terminal, to, images, pictures);
+        if (copies) setPending((p) => p.map((x) => (x.id === sending ? { ...x, copies } : x)));
+      });
       setPending((p) => (kept ? p.filter((x) => x.id !== sending) : p.some((x) => x.id === sending) ? p.map((x) => (x.id === sending ? { ...x, delivered: true } : x)) : p));
-      showActionNotice('');
       return true;
     } catch (e) {
       setPending((p) => p.filter((x) => x.id !== sending));
       const why = (e as Error).message;
-      showActionNotice(why === tr(UNSURE) ? why : tr('没发出去：{why}', { why }));
+      showActionNotice(why === tr(UNSURE) || why === tr(CHECK_PREVIOUS) ? why : tr('没发出去：{why}', { why }));
       return false;
     }
   }
@@ -656,6 +659,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
       />
       <ElsewhereLine line={elsewhere} />
       {!!offlineNotice && <Notice text={offlineNotice} />}
+      {online && !!historyError && <Notice tone="danger" text={historyError} />}
       {loading && online && !messages.length ? (
         <ActivityIndicator style={{ marginTop: 40 }} />
       ) : (

@@ -22,7 +22,7 @@ import { useTheme } from './theme';
 import { tr } from '../i18n';
 import { remembered } from '../store/kv';
 import type { AgentControls } from '../remote/hub';
-import { type ChatDraft, type ChatDraftTarget, type DraftBody, type UpdateChatDraft, EMPTY_DRAFT, editDraftText, keepChatDraft, sendDraft, takeSavedDraft, useChatDraft } from '../store/chatDraft';
+import { type ChatDraft, type ChatDraftTarget, type DraftBody, type UpdateChatDraft, EMPTY_DRAFT, chatDraft, editDraftText, keepChatDraft, sendDraft, takeSavedDraft, useChatDraft } from '../store/chatDraft';
 
 /** Talking or typing, the same in every box: the one picked last. */
 const mode = remembered('composer.mode', { talk: false });
@@ -115,9 +115,9 @@ export function Composer({
   const shared = useChatDraft(draftTarget);
   const { text: draft, pictures, saved: own, replyTo } = draftTarget ? shared : local;
   const saved = recovered?.length ? [...(own ?? []), ...recovered] : own;
-  const update: UpdateChatDraft = (edit) => {
+  const update: UpdateChatDraft = (edit, reason) => {
     if (draftTarget) {
-      keepChatDraft(draftTarget, edit);
+      keepChatDraft(draftTarget, edit, reason);
     } else {
       const next = edit(latestLocal.current);
       latestLocal.current = next;
@@ -136,8 +136,7 @@ export function Composer({
   const empty = !draft.trim() && !pictures.length && !sendsEmpty;
   const stop = running && canStop && empty;
   const how = running && canSteer ? 'queue' : undefined;
-  // A second tap before the box redraws empty would send the same words twice.
-  const sending = useRef(false);
+  const sending = useRef(0);
   // Just after a send, 停下 in the send key's place waits (STOP_AFTER_SEND_MS): a double tap must not stop the turn.
   const sentAt = useRef(0);
   const [justSent, setJustSent] = useState(false);
@@ -155,12 +154,18 @@ export function Composer({
   };
   async function go(suggested?: string) {
     const text = suggested ?? draft;
-    if ((!text.trim() && !pictures.length && !sendsEmpty) || sending.current) return;
-    if (replyTo && replyTo !== question) {
+    if (!text.trim() && !pictures.length && !sendsEmpty) return;
+    if (draftTarget?.session && !question && !suggested) {
+      // sendDraft clears this exact draft synchronously. Ignore a second tap
+      // on the old button, but let sendOrKeep order the next draft behind it.
+      if (chatDraft(draftTarget) !== shared) return;
+    } else if (sending.current) return;
+    // An ordinary draft has no replyTo. Opening a question cannot turn it into an answer.
+    if (replyTo !== question && text.trim()) {
       onError?.(tr('问题已变化，原答案已保留。请核对并编辑后再发送。'));
       return;
     }
-    sending.current = true;
+    sending.current++;
     dictation.cancel();
     sentAt.current = Date.now();
     setJustSent(true);
@@ -172,7 +177,7 @@ export function Composer({
     } catch (error) {
       onError?.((error as Error).message);
     } finally {
-      sending.current = false;
+      sending.current--;
     }
   }
   // Hold-to-talk sends only the spoken words, keeping any unsent draft in the box intact.
@@ -184,7 +189,7 @@ export function Composer({
       onError?.(tr('上一条还在发送，刚说的话已放进输入框'));
       return;
     }
-    sending.current = true;
+    sending.current++;
     dictation.cancel();
     sentAt.current = Date.now();
     setJustSent(true);
@@ -195,7 +200,7 @@ export function Composer({
     } catch (error) {
       onError?.((error as Error).message);
     } finally {
-      sending.current = false;
+      sending.current--;
     }
   }
   const hold = useHold(dictation, {

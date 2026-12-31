@@ -7,7 +7,7 @@ export type DraftBody = { text: string; pictures: Picture[]; replyTo?: string };
 export type ChatDraft = DraftBody & { saved?: DraftBody[] };
 export type ChatDraftTarget = { machine: string; device: string | undefined; terminal: string; session: string | null };
 type Edit = (draft: ChatDraft) => ChatDraft;
-export type UpdateChatDraft = (edit: Edit) => void;
+export type UpdateChatDraft = (edit: Edit, reason?: 'recovery') => void;
 
 /** Maximum distinct conversation drafts kept in memory. */
 export const MAX_CHAT_DRAFTS = 50;
@@ -18,12 +18,13 @@ export const MAX_DRAFT_PICTURE_BYTES = 16 * 1024 * 1024;
 
 export const EMPTY_DRAFT: ChatDraft = { text: '', pictures: [] };
 const all = new Map<string, ChatDraft>();
-const listeners = new Set<() => void>();
-const subscribe = (listener: () => void) => {
+type DraftListener = (source?: ChatDraftTarget) => void;
+const listeners = new Set<DraftListener>();
+const subscribe = (listener: DraftListener) => {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  return () => { listeners.delete(listener); };
 };
-const changed = () => listeners.forEach((listener) => listener());
+const changed = (source?: ChatDraftTarget) => listeners.forEach((listener) => listener(source));
 
 export const chatDraftKey = ({ machine, device, terminal, session }: ChatDraftTarget) =>
   JSON.stringify([machine, device, terminal, session]);
@@ -99,7 +100,7 @@ function setRecent(key: string, draft: ChatDraft) {
 }
 
 /** Apply an edit to the current draft for the exact conversation, even after a remount. */
-export function keepChatDraft(target: ChatDraftTarget, edit: Edit) {
+export function keepChatDraft(target: ChatDraftTarget, edit: Edit, reason?: 'recovery') {
   if (!target.device) return;
   const key = chatDraftKey(target);
   const before = all.get(key) ?? EMPTY_DRAFT;
@@ -107,7 +108,8 @@ export function keepChatDraft(target: ChatDraftTarget, edit: Edit) {
   if (draft === before) return;
   if (hasContent(draft) || draft.saved?.length) setRecent(key, draft);
   else if (!all.delete(key)) return;
-  changed();
+  // Another page in the navigation stack must never collect an ordinary keystroke.
+  changed(reason === 'recovery' ? target : undefined);
 }
 
 /** The composer that first recognizes a conversation takes the loose draft with it. */
@@ -134,15 +136,27 @@ export function moveChatDraft(from: ChatDraftTarget, to: ChatDraftTarget) {
   changed();
 }
 
+function gatherFrom(from: ChatDraftTarget, to: ChatDraftTarget) {
+  if (from.machine === to.machine && from.device === to.device && from.session === to.session && from.terminal !== to.terminal) {
+    moveChatDraft(from, to);
+  }
+}
+
 /** Everything written for this conversation while it was in other terminals. */
 export function gatherChatDraft(to: ChatDraftTarget) {
   if (!to.device || to.session === null) return;
   for (const key of [...all.keys()]) {
     const [machine, device, terminal, session] = JSON.parse(key) as [string, string, string, string | null];
-    if (machine === to.machine && device === to.device && session === to.session && terminal !== to.terminal) {
-      moveChatDraft({ machine, device, terminal, session }, to);
-    }
+    gatherFrom({ machine, device, terminal, session }, to);
   }
+}
+
+/** A send can fail back into its old box after the new terminal is already open. */
+export function followChatDraft(to: ChatDraftTarget) {
+  gatherChatDraft(to);
+  return subscribe((from) => {
+    if (from) gatherFrom(from, to);
+  });
 }
 
 /** Drops every in-memory draft belonging to a forgotten computer. */
@@ -195,7 +209,7 @@ export async function sendDraft(update: UpdateChatDraft, attempt: DraftBody, sen
     sent = await send();
   } finally {
     if (!sent && hasContent(attempt)) {
-      update((current) => restoreDraft(current, attempt));
+      update((current) => restoreDraft(current, attempt), 'recovery');
     }
   }
 }

@@ -35,29 +35,34 @@ mock.module('expo-router', () => ({
   useIsFocused: () => true,
   useLocalSearchParams: () => ({ machine: 'm', terminal: 't' }),
 }));
-const machine = { id: 'm', status: 'online', cards: [{ id: 't', session: 's', phase: 'idle' }] };
+const machine = { id: 'm', link: { device: 'D1' }, status: 'online', cards: [{ id: 't', session: 's', phase: 'idle' }] };
+const writes: unknown[][] = [];
+const saved: unknown[] = [];
+const errors: string[] = [];
+let finish!: (fail: boolean, held?: 'held') => void;
 mock.module('../../src/remote/selectors', () => ({
   useHubSelector: (select: (state: unknown) => unknown) => select({ machines: [machine] }),
   shallowEqual: () => false,
 }));
 mock.module('../../src/remote/hub', () => ({
   supports: () => true, NOT_YET: '',
+  getMachine: () => machine,
   remote: () => ({ request: async () => ({ cwd: '/dir', files: [{ path: 'a.ts' }] }) }),
+  write: (host: string, op: string, fields: Record<string, unknown>) => {
+    if (op !== 'send') throw Error('unexpected write');
+    writes.push([host, { id: fields.terminal, session: fields.session }, fields.text]);
+    return new Promise((resolve, reject) => {
+      finish = (fail, held) => fail ? reject(Error('declined')) : resolve(held ? { draft: 'unfinished' } : {});
+    });
+  },
 }));
 mock.module('../../src/store/reviewed', () => ({ useReviewed: () => ({ has: () => false, toggle: () => {} }) }));
-const writes: unknown[][] = [];
-const errors: string[] = [];
-let finish!: (fail: boolean, kept?: 'queued' | 'held') => void;
 mock.module('../../src/actions', () => ({
   oops: (message: string) => errors.push(message),
 }));
-mock.module('../../src/remote/sendMessage', () => ({
-  sendToConversation: (...args: unknown[]) => {
-    writes.push(args);
-    return new Promise((resolve, reject) => {
-      finish = (fail, kept) => fail ? reject(Error('declined')) : resolve(kept);
-    });
-  },
+mock.module('../../src/store/outbox', () => ({
+  unsent: () => saved,
+  enqueue: async (row: unknown) => { saved.push(row); },
 }));
 mock.module('../../src/ui/kit', () => ({
   Btn: 'btn', Nav: 'nav', Notice: 'notice', useBottom: () => 0, TITLE_WEIGHT: '600', mono: 'mono',
@@ -70,7 +75,7 @@ mock.module('../../src/i18n', () => ({ tr: (s: string) => s, notUi: (s: string) 
 const { default: DiffScreen } = await import('../../src/app/diff');
 
 type Props = {
-  children?: unknown; label?: string; visible?: boolean; disabled?: boolean;
+  children?: unknown; label?: string; visible?: boolean; disabled?: boolean; busy?: boolean;
   onPress: () => void; onClose: () => void; onSend: (text: string) => void;
 };
 function draw() {
@@ -110,8 +115,20 @@ edit.onSend('fix title');
 edit.onSend('fix title');
 edit.onClose();
 const changePending = disabled();
+// SayDialog resets its text when reopened. Keep this instance visible throughout
+// the request so a rejected edit can be retried without retyping it.
+const pending = draw().dialog;
+if (!pending.visible || !pending.busy) throw Error('the pending edit closed its dialog');
+finish(true);
+await flush();
+const rejected = draw().dialog;
+if (!rejected.visible || rejected.busy) throw Error('the rejected edit is no longer editable');
+if (errors.pop() !== 'declined') throw Error('the rejection was not shown');
+writes.pop();
+rejected.onSend('fix title');
 finish(false);
 await flush();
+if (draw().dialog.visible) throw Error('the saved edit did not close');
 const ready = disabled();
 draw()['要求修改'].onPress();
 draw().dialog.onClose();
@@ -125,8 +142,28 @@ await flush();
 const held = errors.splice(before);
 writes.pop();
 draw()['让它提交'].onPress();
-finish(false, 'queued');
 await flush();
 const queued = errors.splice(before);
-writes.pop();
+if (saved.length !== 2) throw Error('the held and queued feedback should both be saved');
+
+// The original editor may still receive a tap before React commits the new pairing.
+// Neither a live send nor an outbox save may see this text under the new device.
+const oldKey = DiffScreen().key;
+const count = writes.length;
+const oldCommit = draw()['让它提交'];
+draw()['要求修改'].onPress();
+const oldDialog = draw().dialog;
+machine.link = { device: 'D2' };
+oldDialog.onSend('feedback from D1');
+await flush();
+if (writes.length !== count || saved.length !== 2) throw Error('old feedback reached delivery after a pairing change');
+if (!errors.pop()?.includes('配对')) throw Error('the pairing change was not explained');
+oldDialog.onClose();
+machine.status = 'offline';
+oldCommit.onPress();
+await flush();
+if (writes.length !== count || saved.length !== 2) throw Error('old commit request reached delivery after a pairing change');
+if (!errors.pop()?.includes('配对')) throw Error('the pairing change was not explained');
+machine.status = 'online';
+if (DiffScreen().key === oldKey) throw Error('the replacement pairing reused the previous editor');
 console.log(JSON.stringify({ held, queued, writes, errors, commitPending, retry, changePending, ready, end: disabled() }));
