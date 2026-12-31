@@ -42,15 +42,28 @@ pub fn left_on(vt: &Vt) -> Vec<u8> {
     off
 }
 
-/// Feeds one read to the screen, settling the modes at each command end in it (`ends`,
-/// offsets just past each end mark, in order). Returns what viewers must get: the read
-/// itself, or the read with the same resets placed where the screen got them.
-pub fn feed<'a>(vt: &mut Vt, bytes: &'a [u8], ends: &[usize]) -> Cow<'a, [u8]> {
+/// Settle modes at each command end. A shell prompt can share the read with a failed
+/// launch, so read its diagnostic at the mark too, before the shell draws anything.
+/// Viewers get the same bytes with the same resets as the screen.
+pub fn feed<'a>(
+    vt: &mut Vt,
+    bytes: &'a [u8],
+    handoff: Option<usize>,
+    finished: &mut [crate::command_marks::Finished],
+    read_shutdown: Option<fn(&Vt) -> bool>,
+) -> Cow<'a, [u8]> {
     let mut out: Option<Vec<u8>> = None;
     let mut from = 0;
-    for &end in ends {
+    let ends = handoff
+        .into_iter()
+        .map(|end| (end, None))
+        .chain(finished.iter_mut().map(|f| (f.end, Some(f))));
+    for (end, mark) in ends {
         let end = end.clamp(from, bytes.len());
         vt.feed(&bytes[from..end]);
+        if let Some(f) = mark.filter(|f| f.launch && matches!(f.exit, Some(1..=126))) {
+            f.server_shutting_down = read_shutdown.is_some_and(|read| read(vt));
+        }
         let off = left_on(vt);
         if !off.is_empty() {
             vt.feed(&off);
@@ -97,7 +110,9 @@ mod tests {
         let out = feed(
             &mut vt,
             read,
-            &[marks.take_handoff_prompt(|| true).unwrap()],
+            marks.take_handoff_prompt(|| true),
+            &mut [],
+            None,
         );
         let mut viewer = Vt::new(80, 24).unwrap();
         viewer.feed(&out);
@@ -135,7 +150,7 @@ mod tests {
         let prompt = b"\x1b[>5u$ ";
         let read = [&died[..], mark, prompt].concat();
         let end = died.len() + mark.len();
-        let out = feed(&mut vt, &read, &[end]);
+        let out = feed(&mut vt, &read, Some(end), &mut [], None);
         assert_eq!(flags(&vt), 5, "the prompt's own level is kept");
         assert!(!vt.terminal().is_mouse_tracking().unwrap());
         // A viewer reading the same bytes ends where the host's screen did.
@@ -146,7 +161,13 @@ mod tests {
         // Nothing left on: viewers get the read as it was.
         let quiet = b"ok\r\n\x1b]133;D;0\x07$ ";
         assert!(matches!(
-            feed(&mut Vt::new(80, 24).unwrap(), quiet, &[quiet.len() - 2]),
+            feed(
+                &mut Vt::new(80, 24).unwrap(),
+                quiet,
+                Some(quiet.len() - 2),
+                &mut [],
+                None
+            ),
             Cow::Borrowed(_)
         ));
     }

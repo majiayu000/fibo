@@ -187,6 +187,7 @@
 
 [program state and protocol]
 "程序说在等你" = "Program says it is waiting for you"
+"提问框已消失，终端显示任务正在继续" = "The prompt is gone and the terminal shows the task is running again"
 "{said}（程序上报）" = "{said} (reported by program)"
 "程序上报出错" = "Program reported an error"
 "终端里的程序报告 {state}（OSC 7501）" = "The program in the terminal reported {state} (OSC 7501)"

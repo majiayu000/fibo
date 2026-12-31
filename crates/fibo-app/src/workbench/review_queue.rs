@@ -195,11 +195,13 @@ impl Workbench {
             return;
         };
         let (left, right) = self.workspace.tabs.split_at(at);
-        self.nav.tab = right[1..]
+        let tab = right[1..]
             .iter()
             .chain(left.iter().rev())
             .find(|tab| tab.space == self.nav.space && survives(&tab.id))
             .map(|tab| tab.id.clone());
+        self.resuming.held = tab.clone().filter(|id| holds_lost(next, id));
+        self.nav.tab = tab;
         self.nav.zoomed = None;
         self.nav.focused = None;
         self.nav.pending_focus = true;

@@ -2,6 +2,7 @@
 //! machine that holds the data, before the text leaves. It works from what
 //! a secret looks like, so it can miss one and can hide what only looks like one; the
 //! numbers on real logs are in docs/phone-app/v2-plan.md.
+use crate::reason::width;
 use regex::{Captures, Regex};
 use std::borrow::Cow;
 use std::sync::LazyLock;
@@ -199,6 +200,42 @@ pub fn redact_with<'a>(text: &'a str, hit: &mut dyn FnMut(&str, &str, &str)) -> 
     out
 }
 
+/// As [`redact`], for rows read off a screen: a secret longer than what was left of its row is
+/// cut there, and no rule knows a half. Rows stay as they stand; only the secrets go.
+pub fn redact_rows(text: &str) -> String {
+    let rows: Vec<&str> = text.lines().collect();
+    let room = rows.iter().map(|r| width(r)).max().unwrap_or(0);
+    // The next row's first word would not have fitted: the two may be one word.
+    let cut = |i: usize| {
+        let next = rows[i + 1].split_whitespace().next().unwrap_or("");
+        !next.is_empty() && width(rows[i]) + width(next) > room
+    };
+    let mut found: Vec<String> = vec![];
+    // From every row: joined to a word that ended the row above, a secret has no start.
+    for first in 0..rows.len() {
+        let mut one = String::new();
+        for (i, row) in rows.iter().enumerate().skip(first) {
+            one.push_str(row);
+            if i + 1 < rows.len() && !cut(i) {
+                one.push('\n');
+            }
+        }
+        redact_with(&one, &mut |_, _, value| found.push(value.to_owned()));
+    }
+    // The longest first: a piece of it may have been found from a later row.
+    found.sort_by_key(|value| std::cmp::Reverse(value.len()));
+    let mut out = text.to_owned();
+    for value in found {
+        let across: Vec<_> = (value.chars().filter(|c| *c != '\n'))
+            .map(|c| regex::escape(c.encode_utf8(&mut [0; 4])))
+            .collect();
+        if let Ok(re) = Regex::new(&across.join("\n?")) {
+            out = re.replace_all(&out, HIDDEN).into_owned();
+        }
+    }
+    redact(&out).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,6 +348,48 @@ mod tests {
             "--api-key $KEY",
         ] {
             keeps(text);
+        }
+    }
+
+    /// 12-29 phone walk, `chat.heldsend`: a draft in a 26-column Codex pane showed its whole key.
+    #[test]
+    fn a_secret_cut_by_the_edge_of_the_screen_goes_whole() {
+        let key = "A1b2C3d4".repeat(10);
+        for (rows, seen) in [
+            // Codex, after a hyphen and at the edge.
+            (
+                "1. walk first line\n\nsecond paragraph sk-\nant-api03-\nA1b2C3d4A1b2C3d4A1b2C3\nd4A1b2C3d4A1b2C3d4A1b2\nC3d4 end",
+                "1. walk first line\n\nsecond paragraph [已隐藏] end",
+            ),
+            // Claude Code, at the edge; the word above fills its row.
+            (
+                "密钥是 ghp_0123456789\nabcdefghijklmnopqrstuv\nwxyz\n再看看这个文件",
+                "密钥是 [已隐藏]\n再看看这个文件",
+            ),
+            (
+                "now use this one as is\nsk-ant-api03-AAAAAAAAA\nAAAAAAAAAAAA for it",
+                "now use this one as is\n[已隐藏] for it",
+            ),
+            (
+                "export API_KEY=Abc123X\nYZ789abc\nthen run it",
+                "export API_KEY=[已隐藏]\nthen run it",
+            ),
+        ] {
+            assert_eq!(redact_rows(rows), seen);
+        }
+        let whole = format!("one row sk-ant-api03-{key} end");
+        assert_eq!(redact_rows(&whole), redact(&whole));
+    }
+
+    #[test]
+    fn rows_without_a_secret_stay_as_they_are() {
+        for text in [
+            "",
+            "one",
+            "fix the token parser in\nsrc/lexer.rs and run\n\n  the tests again",
+            "max_tokens: 4096\ninput_tokens = 12",
+        ] {
+            assert_eq!(redact_rows(text), text);
         }
     }
 

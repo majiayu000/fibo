@@ -160,6 +160,8 @@ impl Workbench {
                 .get(at + 1)
                 .or_else(|| at.checked_sub(1).and_then(|i| row.get(i)))
                 .cloned();
+            let front = self.nav.tab.clone();
+            self.resuming.held = front.filter(|id| holds_lost(&self.workspace, id));
             self.nav.focused = None;
             self.nav.pending_focus = true;
             self.sync_panes(cx);

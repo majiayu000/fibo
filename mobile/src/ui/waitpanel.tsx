@@ -3,20 +3,23 @@
 import { useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { Btn } from './kit';
-import { useSettled } from './useHold';
+import { useLate, useSettled } from './useHold';
 import { useTheme } from './theme';
-import { longWait, type WaitView } from './waits';
+import { longWait, MENU_READ_MS, noKeysLine, type WaitView } from './waits';
 import { tr } from '../i18n';
 
 export function WaitPanel({
   view,
   canKey,
+  reading = false,
   onKey,
   onTerminal,
 }: {
   view: WaitView;
   /** The computer takes keys from this phone. */
   canKey: boolean;
+  /** The computer knows it waits but has not read the menu off the screen yet. */
+  reading?: boolean;
   onKey: (key: string) => void;
   onTerminal: () => void;
 }) {
@@ -28,6 +31,7 @@ export function WaitPanel({
   const long = longWait(view.text);
   const [whole, setWhole] = useState(false);
   useEffect(() => setWhole(false), [view.text]);
+  const late = useLate(reading ? view.text : null, MENU_READ_MS);
   return (
     <ScrollView
       style={{ flexGrow: 0, flexShrink: 1, minHeight: 0 }}
@@ -39,7 +43,9 @@ export function WaitPanel({
         {view.text}
       </Text>
       {!!view.computer && <Text style={{ color: t.dim, fontSize: 13, lineHeight: 19 }}>{view.computer}</Text>}
-      {!canKey && !view.computer && <Text style={{ color: t.dim, fontSize: 13 }}>{tr('手机无法确认这次按键，请在电脑上处理')}</Text>}
+      {!canKey && !view.computer && (
+        <Text style={{ color: t.dim, fontSize: 13 }}>{noKeysLine(reading, late)}</Text>
+      )}
       {canKey && (view.queued || view.question) && (
         <Text style={{ color: t.dim, fontSize: 13, lineHeight: 18 }}>
           {view.queued ? tr('回答请点「展开问题」。直接发消息可能会结束这次提问。')

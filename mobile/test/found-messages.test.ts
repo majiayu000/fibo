@@ -16,7 +16,7 @@ test('each computer says whether it is searching, found nothing, is away or is t
     // The space filter narrows them as it does the conversations above; older ones may hold more.
     narrowed: ['消息', '[更早的消息]'],
     hits: ['one', 'two'],
-    opened: [{ machine: 'mac', terminal: 't1' }, { machine: 'mac', session: 's2' }],
+    opened: [{ machine: 'mac', terminal: 't1', session: 'one' }, { machine: 'mac', session: 's2' }],
   });
 });
 

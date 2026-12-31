@@ -66,7 +66,8 @@ export function Row({
     </Text>
   );
   const detail = children ?? (
-    <Text numberOfLines={1} style={[s.l3, { color: t.dim }, stale && { opacity: 0.6 }]}>
+    // A long directory would push off what follows it, such as 「终端已关闭」.
+    <Text numberOfLines={1} ellipsizeMode={c.branch ? 'tail' : 'middle'} style={[s.l3, { color: t.dim }, stale && { opacity: 0.6 }]}>
       {[rowSaysFull(c, m.cards) ? c.permission : '', c.branch || tilde(c.cwd), rowDetail(c)].filter(Boolean).join(' · ')}
     </Text>
   );

@@ -176,6 +176,10 @@ impl Store {
             }
         }
         workspace.settle_interrupted_schedule(fibo_core::time::now());
+        let closed = workspace.close_dead_tabs(fibo_core::time::now());
+        if closed > 0 {
+            log::info!("closed {closed} tabs a restart left with nothing to pick up");
+        }
         workspace.revision += 1;
         Self::write_workspace(&self.0, &before, &workspace, None)?;
         Ok(workspace)

@@ -4,7 +4,7 @@
 // phone could not read left 「等你回答」 and Esc, and the conversation stuck).
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { cardWait, sendBlocked, stillBlocks, waitView, longWait, starting } from '../src/ui/waits';
+import { cardWait, noKeysLine, sendBlocked, stillBlocks, waitView, longWait, starting } from '../src/ui/waits';
 
 test('a numbered question offers only the choices that were actually reported', () => {
   const asked = waitView('【Color】Pick one color?\n1. red\n2. green\n3. blue');
@@ -230,4 +230,15 @@ test('each option carries what the Agent wrote under it, and an own answer only 
   expect(old).toEqual(waitView(asked, 'choices')!);
   expect(sendBlocked(old, asked, false, 'choices')).not.toBe('');
   expect(cardWait({ choice_notes: ['x'], own_answer: true }, 'Proceed?', 'plan')!.own).toBeUndefined();
+});
+
+test('a menu the computer is still reading is not one the phone cannot answer', () => {
+  // The log says it asks seconds before the screen is still enough to read its options.
+  expect(noKeysLine(true, false)).toBe('正在读取电脑上的选项…');
+  expect(noKeysLine(true, true)).toContain('请在电脑上处理');
+  // An older computer, or no conversation tied: nothing is coming.
+  expect(noKeysLine(false, false)).toContain('请在电脑上处理');
+  const chat = readFileSync(new URL('../src/app/chat.tsx', import.meta.url), 'utf8');
+  const panel = chat.slice(chat.indexOf('<WaitPanel'));
+  expect(panel.slice(0, panel.indexOf('/>'))).toContain('!!card?.session && !instance}');
 });

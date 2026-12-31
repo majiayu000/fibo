@@ -1,0 +1,10 @@
+{
+  "trust-cut-real.txt": {
+    "state": "idle",
+    "note": "同一版本，60 列：目录居中画，超宽就从右边截断，不留省略号；左上角那行仍有完整的末级目录名。trust_screen 不认它，信任要到电脑上答"
+  },
+  "trust-real.txt": {
+    "state": "idle",
+    "note": "真实 Grok Build 1.0.116，100 列（12-29 OPPO 走查）：没有光标，y 信任，n 和 Esc 退出，screen_ask::trust_screen 认它。路径换成假的"
+  }
+}

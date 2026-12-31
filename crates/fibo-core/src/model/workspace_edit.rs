@@ -700,7 +700,7 @@ impl Workspace {
 
 /// Whether `name` is a title a side tab was opened with: 「<CLI 或 终端> 的旁屏」 with an
 /// optional number, in either language.
-fn side_tab_default(name: &str) -> bool {
+pub(super) fn side_tab_default(name: &str) -> bool {
     let name = name.trim();
     let base = match name.rsplit_once(' ') {
         Some((head, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => head,

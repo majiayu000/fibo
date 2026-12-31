@@ -762,4 +762,6 @@ mod incremental_tests;
 mod tests;
 
 #[cfg(test)]
+mod dead_tabs_tests;
+#[cfg(test)]
 mod review_branches_tests;
