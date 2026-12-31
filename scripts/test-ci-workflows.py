@@ -26,6 +26,28 @@ def inline_python(workflow, step):
     return textwrap.dedent("\n".join(lines))
 
 
+def gpui_fixture(root, bootstrap):
+    """Two patches replace the same line. Only their final result is correct."""
+    zed = root / ".deps/zed"
+    source = zed / "crates/gpui/src/window.rs"
+    source.parent.mkdir(parents=True)
+    source.write_text("base\n")
+    subprocess.run(["git", "init", "-q", zed], check=True)
+    subprocess.run(["git", "-C", zed, "add", "."], check=True)
+    subprocess.run(["git", "-C", zed, "-c", "user.name=test", "-c", "user.email=test@example.org",
+                    "commit", "-qm", "base"], check=True)
+    rev = subprocess.check_output(["git", "-C", zed, "rev-parse", "HEAD"], text=True).strip()
+    (root / "patches/gpui").mkdir(parents=True)
+    shutil.copyfile(ROOT / "patches/gpui/prepare.py", root / "patches/gpui/prepare.py")
+    for name, before, after in [("first", "base", "middle"), ("last", "middle", "final")]:
+        (root / f"patches/gpui-{name}.patch").write_text(
+            "--- a/crates/gpui/src/window.rs\n+++ b/crates/gpui/src/window.rs\n"
+            f"@@ -1 +1 @@\n-{before}\n+{after}\n")
+    bootstrap = re.sub(r"zed_rev=\w+", f"zed_rev={rev}", bootstrap)
+    bootstrap = re.sub(r"^for name in .*; do$", "for name in first last; do", bootstrap, count=1, flags=re.M)
+    return bootstrap, source
+
+
 class WorkflowPrograms(unittest.TestCase):
     def run_python(self, source, cwd, **env):
         return subprocess.run(
@@ -53,7 +75,8 @@ class WorkflowPrograms(unittest.TestCase):
             git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "base")
             source.write_text("fixed\n")
             (root / "patches/libghostty-rerun-if-changed.patch").write_text(git("diff") + "\n")
-            bootstrap = (ROOT / "bootstrap.sh").read_text()
+            bootstrap, window = gpui_fixture(root, (ROOT / "bootstrap.sh").read_text())
+            window.write_text("final\n")
             pin = re.search(r"checkout libghostty-rs \S+ (\w+)", bootstrap).group(1)
             (root / "bootstrap.sh").write_text(bootstrap.replace(pin, git("rev-parse", "HEAD")))
 
@@ -61,10 +84,10 @@ class WorkflowPrograms(unittest.TestCase):
             cargo = root / "cargo"
             cargo.write_text("#!/bin/sh\nexit 42\n")
             cargo.chmod(0o755)
-            def run(script):
+            def run(script, **env):
                 return subprocess.run(
                     ["sh", script], cwd=root, capture_output=True, text=True,
-                    env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}"},
+                    env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}", **env},
                 ).returncode
 
             self.assertEqual(run("run.sh"), 1, "an older checkout needs the zbus patch")
@@ -82,10 +105,62 @@ class WorkflowPrograms(unittest.TestCase):
                 self.assertNotIn(run(script), (0, 42))
                 self.assertEqual(source.read_text(), "local change\n")
 
+            source.write_text("fixed\n")
+            window.write_text("middle\n")
+            self.assertEqual(run("scripts/guards.sh"), 42)
+            self.assertNotIn(run("run.sh"), (0, 42))
+            self.assertEqual(window.read_text(), "middle\n")
+            # Explicit setup can extend a known prefix. Stub unrelated downloads.
+            (root / "patches/zbus").mkdir()
+            (root / "patches/zbus/prepare.py").touch()
+            self.assertEqual(run("bootstrap.sh", ZIG="true", GHOSTTY_ZIG_SYSTEM_DIR="unused"), 0)
+            self.assertEqual(window.read_text(), "final\n")
+
             source.write_text("old\n")
             (root / "bootstrap.sh").write_text(bootstrap)
             self.assertNotIn(run("run.sh"), (0, 42))
             self.assertEqual(source.read_text(), "old\n")
+
+    def test_gpui_check_uses_final_patch_contents_without_repairing_them(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            script = root / "bootstrap.sh"
+            script.write_text((ROOT / "bootstrap.sh").read_text())
+
+            def check():
+                # A parent hook's Git variables must not redirect the dependency check.
+                env = {**os.environ, "GIT_DIR": str(root / "outer.git"), "GIT_ALLOW_PROTOCOL": "file"}
+                return subprocess.run(["sh", script, "--check-gpui"], cwd=root,
+                                      capture_output=True, text=True, env=env)
+
+            missing = check()
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("./bootstrap.sh", missing.stderr)
+            self.assertFalse((root / ".deps").exists())
+            bootstrap, window = gpui_fixture(root, script.read_text())
+            script.write_text(bootstrap)
+            window.write_text("final\n")
+            for _ in range(2):
+                result = check()
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+            # Neither another revision nor a local edit can use the cached success.
+            wrong_pin = "0" * 40
+            script.write_text(re.sub(r"zed_rev=\w+", f"zed_rev={wrong_pin}", bootstrap))
+            self.assertIn(wrong_pin, check().stderr)
+            script.write_text(bootstrap)
+            window.write_text("local\n")
+            result = check()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("crates/gpui/src/window.rs", result.stderr)
+            self.assertIn("fresh worktree", result.stderr)
+            self.assertEqual(window.read_text(), "local\n")
+
+            window.write_text("final\n")
+            patch = root / "patches/gpui-last.patch"
+            patch.write_text(patch.read_text().replace("+final", "+new"))
+            self.assertIn("crates/gpui/src/window.rs", check().stderr)
+            self.assertEqual(window.read_text(), "final\n")
 
     def test_cached_retries_are_removed_even_when_first_run_passes(self):
         with tempfile.TemporaryDirectory() as temp:
