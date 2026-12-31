@@ -1,7 +1,7 @@
 //! 回到刚才 (#515): ⌘J and a notification note where they left from; the shortcut goes
 //! back there, and pressed again returns to where it was pressed.
 use super::super::*;
-use super::{HostedSpot, PeekSpot, Spot};
+use super::{HostedSpot, Page, PeekSpot, Spot, Surface};
 
 impl Workbench {
     /// Where the user is now, to come back to.
@@ -13,16 +13,20 @@ impl Workbench {
         });
         Spot {
             host: self.hosts.showing.clone(),
+            behind_board: self.hosts.behind_board.clone(),
             hosted: self
                 .front_remote_history(cx)
                 .map(|(_, id)| HostedSpot::History(id))
                 .or_else(|| {
-                    self.hosted_view()?
-                        .read(cx)
-                        .nav
-                        .focused
-                        .clone()
-                        .map(HostedSpot::Terminal)
+                    let owner = self.hosted_view()?.read(cx);
+                    if let Some(id) = &owner.nav.focused {
+                        return Some(HostedSpot::Terminal(id.clone()));
+                    }
+                    // A new space shows its launcher before its first tab exists.
+                    (owner.nav.tab.is_none()
+                        && !owner.nav.space.is_empty()
+                        && owner.current_page() == Page::Main(Surface::Tab))
+                    .then(|| HostedSpot::EmptySpace(owner.nav.space.clone()))
                 }),
             peek,
             page: self.nav.page(),
@@ -163,6 +167,7 @@ impl Workbench {
                     .iter()
                     .find(|s| s.id == *id)
                     .and_then(|s| workspace.session_space(s)),
+                Some(HostedSpot::EmptySpace(id)) => Some(id.as_str()),
                 None => None,
             };
             self.reveal_machine(Some(route), space);
@@ -170,6 +175,13 @@ impl Workbench {
                 Some(HostedSpot::Terminal(id)) => Some(id),
                 Some(HostedSpot::History(id)) => {
                     if self.open_remote_board_session(route, &id, window, cx) {
+                        return;
+                    }
+                    None
+                }
+                Some(HostedSpot::EmptySpace(id)) => {
+                    if workspace.shown_spaces().any(|space| space.id == id) {
+                        self.show_space(&SpaceFilter::new(Some(&host), &id), cx);
                         return;
                     }
                     None
@@ -183,6 +195,7 @@ impl Workbench {
         self.reveal_machine(None, Some(&space));
         if overview {
             self.leave_host(cx);
+            self.hosts.behind_board = to.behind_board;
             self.nav.space = space;
             // The tab under the board, too: leaving it shows the panes of nav.tab.
             if let Some(tab) = tab.filter(|t| self.workspace.tabs.iter().any(|w| w.id == *t)) {

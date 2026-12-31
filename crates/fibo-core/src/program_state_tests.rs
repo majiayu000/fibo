@@ -79,6 +79,35 @@ fn idle_keeps_a_background_in_flight() {
     assert_eq!(bound(c, "idle"), Status::Background);
 }
 
+/// Claude Code 2.1.358 with a server or a one-shot cron left: 等你验收 with no word of either
+/// (12-29 phone walk).
+#[test]
+fn done_keeps_what_the_turn_left() {
+    let left = |b: Background| {
+        let mut c = content(Turn::Running);
+        c.background = Some(b);
+        c
+    };
+    let server = left(Background {
+        shells: 1,
+        ..Default::default()
+    });
+    let mut said = server.clone();
+    apply(&mut said, &report("done"));
+    assert_eq!(said.left_behind().as_deref(), Some("后台留着 1 个进程"));
+    assert_eq!(bound(server, "done"), Status::Review);
+    let cron = || {
+        left(Background {
+            crons: 1,
+            ..Default::default()
+        })
+    };
+    assert_eq!(bound(cron(), "done"), Status::Background);
+    // Asking or failed is about the turn itself.
+    assert_eq!(bound(cron(), "blocked"), Status::Waiting);
+    assert_eq!(bound(cron(), "error"), Status::Error);
+}
+
 #[test]
 fn only_a_visible_failure_can_be_acknowledged() {
     let mut c = content(Turn::Error);

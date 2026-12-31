@@ -10,6 +10,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.nav.tab = Some(id.to_owned());
+        self.resuming.held = None;
         self.go(Navigate::ChooseTab, cx);
         if let Some(p) = self
             .nav

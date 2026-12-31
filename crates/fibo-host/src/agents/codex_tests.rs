@@ -28,13 +28,44 @@ fn a_spinner_in_the_title_is_a_running_turn() {
     assert_eq!(Codex.title_busy(""), None);
 }
 #[test]
+fn only_the_current_cloud_composers_banner_pauses_sending() {
+    let title = "☁️ 评估项目当前进展 | demo";
+    let banner = "■ Cloud conversation history is unav\n  ailable. Sending is paused and your\n  draft is saved here.";
+    let screen = format!("{banner}\n\n» draft");
+    let hint = Codex.title_status(title, &screen).unwrap();
+    assert_eq!(hint.note.note, "☁️ 评估项目当前进展 · 发送已暂停");
+    assert!(hint.note.why.contains("草稿"));
+    for old in [
+        format!("{screen}\n• Done\n› "),
+        format!("{banner}\n• Done\n› "),
+        banner.into(),
+    ] {
+        assert_eq!(
+            Codex.title_status(title, &old),
+            Codex.title_status(title, "")
+        );
+    }
+    for local in ["本地 ☁️ 同步", "☁天气", "⠋ 服务 | ☁️", ""] {
+        assert!(Codex.cloud_title(local).is_none());
+        assert_eq!(
+            Codex.title_status(local, &screen),
+            Codex.title_status(local, "")
+        );
+    }
+    assert_eq!(
+        Codex.title_status("☁ ⠋ 检查 | 目录", "").unwrap().note.note,
+        "☁️ 检查 · 工作中"
+    );
+}
+
+#[test]
 fn an_unbound_codex_says_its_state_plainly() {
-    let note = |title: &str| Codex.title_status(title).unwrap().note.note;
+    let note = |title: &str| Codex.title_status(title, "").unwrap().note.note;
     assert_eq!(note("⠋ fixing"), "codex · 工作中 · 未关联对话");
     assert_eq!(note("Action Required"), "codex · 需要你处理 · 未关联对话");
     assert_eq!(note(""), "codex · 未关联对话");
     assert_eq!(
-        Codex.title_status("⠋").unwrap().text,
+        Codex.title_status("⠋", "").unwrap().text,
         "仅显示状态：工作中；发下一句后自动关联对话"
     );
 }
@@ -198,4 +229,25 @@ fn only_the_final_resume_error_can_report_a_shutdown_even_when_wrapped() {
     assert!(!checks(&error.replace("thread/resume", "thread/read")));
     assert!(!checks(&error.replace("reason", "detail")));
     assert!(!checks(&error.replace("Error: ", "Review this: ")));
+}
+
+#[test]
+fn the_shell_prompt_in_the_same_read_cannot_hide_or_supply_a_resume_error() {
+    use crate::command_marks::Marks;
+    use fibo_core::terminal::Vt;
+    let error = r#"Error: thread/resume failed: Server is draining (code -32600), data: {"reason":"serverShuttingDown"}"#;
+    for (before, after, expected) in [(error, "$ ", true), ("unrelated", error, false)] {
+        let mut vt = Vt::new(19, 8).unwrap();
+        let read = format!("{before}\r\n\x1b]133;D;1;fibo=launch\x07{after}");
+        let mut finished = Marks::default().scan(read.as_bytes(), std::time::Instant::now());
+        let out = crate::prompt_modes::feed(
+            &mut vt,
+            read.as_bytes(),
+            None,
+            &mut finished,
+            Codex.resume_shutdown_reader(),
+        );
+        assert_eq!(finished[0].server_shutting_down, expected);
+        assert_eq!(out.as_ref(), read.as_bytes());
+    }
 }

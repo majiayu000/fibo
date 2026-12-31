@@ -10,8 +10,6 @@ use fibo_core::terminal::{
 };
 use std::io;
 
-const PROMPTS: [&str; 2] = ["❯", "›"];
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Composer {
     Empty,
@@ -31,9 +29,11 @@ pub(crate) fn composer(vt: &Vt) -> io::Result<Composer> {
         let Some((x, mark)) = opening(t, y, cols)? else {
             continue;
         };
-        if !PROMPTS.contains(&mark.as_str()) {
-            continue;
-        }
+        let agent = match mark.as_str() {
+            "❯" => Agent::Claude,
+            "›" => Agent::Codex,
+            _ => continue,
+        };
         let mut typed = String::new();
         for x in x + 1..cols {
             let Some(c) = cell(t, x, y)? else { continue };
@@ -52,14 +52,15 @@ pub(crate) fn composer(vt: &Vt) -> io::Result<Composer> {
                 Composer::Draft
             });
         }
-        // A draft whose first line is empty: its words are on the next rows of the box.
+        // A visible continuation rules out an empty box even without a known layout.
         let below = if y + 1 < rows {
             opening(t, y + 1, cols)?
         } else {
             None
         };
         let ends = below.is_none_or(|(_, first)| matches!(first.as_str(), "─" | "╰" | "━"));
-        return Ok(if ends {
+        // A blank row can also separate paragraphs. Check the rest of a recognized box.
+        return Ok(if ends && draft(vt, agent)?.is_none() {
             Composer::Empty
         } else {
             Composer::Draft
@@ -164,8 +165,9 @@ fn codex_bottom(t: &Terminal<'static, 'static>, y: u16, rows: u16) -> io::Result
     Ok(Some(end))
 }
 
-/// With NO_COLOR Codex still leaves the cursor in its box. Only a blank row
-/// below that cursor can separate a draft from the footer.
+/// With NO_COLOR the cursor may be anywhere in a multiline draft. The footer
+/// is the last block of text after a blank row below that cursor. A shaded
+/// box or a Claude rule already gives the exact end (`through` is past it).
 fn typed(
     t: &Terminal<'static, 'static>,
     box_rows: std::ops::Range<u16>,
@@ -173,6 +175,8 @@ fn typed(
     through: u16,
 ) -> io::Result<String> {
     let mut lines: Vec<String> = Vec::new();
+    let mut gap = false;
+    let mut footer = None;
     for y in box_rows {
         let (mut line, mut hint, mut cursor) = (String::new(), false, 0);
         // Past the mark and the column after it; the rows under it are indented as far.
@@ -191,10 +195,16 @@ fn typed(
             line.clear();
         }
         let line = line.trim_end();
-        if y > through && line.is_empty() {
-            break;
+        // A faint footer still occupies a row. Empty space below it does not.
+        let empty = line.is_empty() && !hint;
+        if gap && !empty {
+            footer = Some(lines.len());
         }
+        gap = y > through && empty;
         lines.push(line.to_owned());
+    }
+    if let Some(at) = footer {
+        lines.truncate(at);
     }
     Ok(lines.join("\n").trim().to_owned())
 }
@@ -249,6 +259,7 @@ mod tests {
             "半句话",
             "run\x1b[2m the tests\x1b[22m",
             "\r\n  second line",
+            "\r\n\r\n  third line",
         ] {
             assert_eq!(
                 composer(&claude(input)).unwrap(),
@@ -319,6 +330,45 @@ mod tests {
             draft(&vt, Agent::Codex).unwrap().as_deref(),
             Some("1. first draft\n\nrest")
         );
+    }
+
+    #[test]
+    fn codex_without_color_keeps_paragraphs_below_the_cursor_but_not_the_footer() {
+        let idle = include_str!("../../tests/fixtures/mode-screens/codex-idle.txt");
+        let ultra = include_str!("../../tests/fixtures/mode-screens/codex-ultra-idle.txt");
+        for (mark, footer) in [
+            ("›", idle.trim_end().rsplit_once("\n\n").unwrap().1),
+            ("»", ultra.trim_end().rsplit_once("\n\n").unwrap().1),
+            ("›", "  GPT-6 · /work"),
+            ("›", "  \x1b[2mGPT-6 · /work\x1b[22m"),
+        ] {
+            for (input, expected) in [
+                ("", None),
+                ("\n\n  third line", Some("third line")),
+                ("one\n\n  two\n\n  three", Some("one\n\ntwo\n\nthree")),
+            ] {
+                let mut vt = Vt::new(120, 12).unwrap();
+                let screen = format!("{mark} \x1b7{input}\n\n{footer}\x1b8");
+                vt.feed(screen.replace('\n', "\r\n").as_bytes());
+                if mark == "›" {
+                    let state = if expected.is_some() {
+                        Composer::Draft
+                    } else {
+                        Composer::Empty
+                    };
+                    assert_eq!(composer(&vt).unwrap(), state, "{screen:?}");
+                }
+                assert_eq!(
+                    draft(&vt, Agent::Codex).unwrap().as_deref(),
+                    expected,
+                    "{screen:?}"
+                );
+                assert_eq!(
+                    review_draft(&vt, Agent::Codex, true).unwrap(),
+                    expected.is_some()
+                );
+            }
+        }
     }
 
     #[test]

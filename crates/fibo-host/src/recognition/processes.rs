@@ -40,7 +40,7 @@ pub(super) fn hinted_roots(
 ) -> HashMap<u32, Agent> {
     let parent: HashMap<u32, u32> = raw.iter().map(|r| (r.0, r.1)).collect();
     let hinted: HashMap<u32, Agent> = raw.iter().filter_map(|r| Some((r.0, r.3?))).collect();
-    let named: Vec<u32> = raw.iter().filter(|r| r.2.is_some()).map(|r| r.0).collect();
+    let named: HashMap<u32, Agent> = raw.iter().filter_map(|r| Some((r.0, r.2?))).collect();
     let below = |root: u32, pid: u32| {
         let mut seen = HashSet::new();
         let mut at = pid;
@@ -55,8 +55,13 @@ pub(super) fn hinted_roots(
     };
     hinted
         .iter()
-        .filter(|(pid, _)| !parent.get(*pid).is_some_and(|p| hinted.contains_key(p)))
-        .filter(|(pid, _)| !named.iter().any(|n| below(**pid, *n)))
+        // A visible CLI has no hint in `raw`, but its commands still inherit the wrapper's hint.
+        .filter(|(pid, agent)| {
+            !parent
+                .get(*pid)
+                .is_some_and(|p| hinted.contains_key(p) || named.get(p) == Some(*agent))
+        })
+        .filter(|(pid, _)| !named.keys().any(|n| below(**pid, *n)))
         .map(|(pid, agent)| (*pid, *agent))
         .collect()
 }
@@ -83,11 +88,28 @@ pub fn processes(workspace: &Workspace) -> io::Result<Vec<Process>> {
     let mut selected: Vec<_> = selected.into_iter().collect();
     selected.sort_unstable();
     PS_SPAWNS.fetch_add(1, Ordering::Relaxed);
+    let selected = (selected.into_iter())
+        .map(|pid| (pid, parents.get(&pid).copied().unwrap_or(0)))
+        .collect();
+    Ok(described(selected, |pid| {
+        inspect::argv(pid).unwrap_or_default()
+    }))
+}
+/// What each (pid, parent) is, from one look at each command line. A command an Agent has just
+/// started shows the Agent's own line until it runs its program: not another Agent. Taken for
+/// one, it held the conversation beside the Agent for as long as it ran.
+pub(super) fn described(
+    selected: Vec<(u32, u32)>,
+    argv: impl Fn(u32) -> Vec<String>,
+) -> Vec<Process> {
+    let mut lines: HashMap<u32, Vec<String>> =
+        selected.iter().map(|(pid, _)| (*pid, argv(*pid))).collect();
     // pid, parent, the Agent its name shows, the Agent a MOORING_AGENT hint names.
     let mut raw = vec![];
-    for pid in selected {
-        let parent = parents.get(&pid).copied().unwrap_or(0);
-        let runtime = crate::agents::from_argv(&inspect::argv(pid).unwrap_or_default());
+    for (pid, parent) in selected {
+        let args = &lines[&pid];
+        let started = !args.is_empty() && lines.get(&parent) == Some(args);
+        let runtime = crate::agents::from_argv(args).filter(|_| !started);
         let hint = if runtime.is_none() {
             agent_hint(pid)
         } else {
@@ -99,11 +121,7 @@ pub fn processes(workspace: &Workspace) -> io::Result<Vec<Process>> {
     let mut processes = vec![];
     for (pid, parent, runtime, _) in raw {
         let runtime = runtime.or_else(|| hinted.get(&pid).copied());
-        let args = if runtime.is_some() {
-            inspect::argv(pid).unwrap_or_default()
-        } else {
-            vec![]
-        };
+        let args = lines.remove(&pid).unwrap_or_default();
         let (cli_session_id, no_daemon) = runtime
             .map(|a| crate::agents::adapter(a).process_session(pid, &args))
             .unwrap_or_default();
@@ -119,5 +137,5 @@ pub fn processes(workspace: &Workspace) -> io::Result<Vec<Process>> {
             launch,
         });
     }
-    Ok(processes)
+    processes
 }

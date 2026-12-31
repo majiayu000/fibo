@@ -222,6 +222,62 @@ fn exhausted_threads(h: &Host, items: &[(&str, &str)]) -> Vec<PathBuf> {
 }
 
 #[test]
+fn cloud_codex_shows_its_title_and_pause_without_taking_a_local_thread() {
+    let mut h = Host::start_with_submit_window_ms(0);
+    h.setup();
+    let [local] = ids();
+    let prompt = "检查同一个项目最近的提交和未完成的任务";
+    daemon_codex(&h, "cloud", "☁️ 评估项目当前进展 | demo", &[], "");
+    wait_unbound(&h, "cloud");
+    let wait_note = |h: &Host, expected: &str| {
+        wait_for(h, expected, |_| {
+            recognition(h)
+                .terminal_notes
+                .get("cloud")
+                .is_some_and(|n| n.note == expected)
+        });
+    };
+    // The process probe can finish before the TUI writes its first title.
+    wait_note(&h, "☁️ 评估项目当前进展 · 空闲");
+    let seen = recognition(&h);
+    assert_eq!(seen.terminal_titles["cloud"], "☁️ 评估项目当前进展 | demo");
+    assert!(!seen.terminal_hints["cloud"].contains("发下一句"));
+    // This local prompt would otherwise be a unique screen match.
+    h.wait_past_submit_window();
+    exhausted_thread(&h, &local, prompt);
+    type_in(&h, "cloud", &format!("say:› {prompt}\n"));
+    type_in(&h, "cloud", "say:■ Cloud conversation history is unavailable. Sending is paused and your draft is saved here.\nsay:› Ask Codex to do anything\n");
+    let paused = "☁️ 评估项目当前进展 · 发送已暂停";
+    wait_note(&h, paused);
+    assert_eq!(associate(&h, "cloud"), None);
+    let _new_host = super::restart_binding::take_over(&mut h);
+    wait_note(&h, paused);
+    let seen = recognition(&h);
+    assert_eq!(seen.terminal_titles["cloud"], "☁️ 评估项目当前进展 | demo");
+    let workspace = h.workspace();
+    assert!(workspace.current_agent("cloud").is_none());
+    let cards = fibo_core::remote_cards::cards(&workspace, &seen, fibo_core::content::now());
+    assert_eq!(cards[0].title.as_deref(), Some(paused));
+    assert!(cards[0].session.is_none());
+
+    type_in(&h, "cloud", "title:⠋ ☁️ 检查构建 | demo\n");
+    wait_note(&h, "☁️ 检查构建 · 工作中");
+    type_in(&h, "cloud", "title:☁️ 评估项目当前进展 | demo\n");
+    wait_note(&h, paused);
+    type_in(&h, "cloud", "clear\n");
+    wait_note(&h, "☁️ 评估项目当前进展 · 空闲");
+    type_in(&h, "cloud", "title:demo\n");
+    wait_note(&h, "codex · 空闲 · 未关联对话");
+    type_in(&h, "cloud", &format!("say:› {prompt}\n"));
+    wait_for(
+        &h,
+        "the same TUI can still bind a local conversation",
+        |_| associate(&h, "cloud").is_some(),
+    );
+    assert!(current_is(&h.workspace(), "cloud", &local));
+}
+
+#[test]
 fn asking_ties_an_unbound_pane_to_the_conversation_on_its_screen() {
     let h = Host::start_with_submit_window_ms(0);
     h.setup();

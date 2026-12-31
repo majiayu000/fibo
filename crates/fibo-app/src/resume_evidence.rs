@@ -2,9 +2,13 @@
 //! real. Each step saves a picture and is checked against the host's workspace:
 //! 1. clicking a conversation whose pane was lost reopens it in that tab, no new tab;
 //! 2. Continue without a working CLI returns to the pane and preserves its outcome;
-//! 3. showing a lost pane whose conversation already runs elsewhere removes the pane and
-//!    moves to where it runs, starting nothing;
-//! 4. showing a lost pane whose conversation you marked done removes it, starting nothing.
+//! 3. a lost pane whose conversation already runs elsewhere is a shell (ebf2bcbb): showing it
+//!    never runs that conversation a second time;
+//! 4. showing a lost pane whose conversation you marked done removes it, starting nothing;
+//! 5. closing a tab beside a lost one shows that one and starts nothing until it is picked.
+//!
+//! The restart itself closes the tabs with nothing to pick up, and the rest keep the names
+//! of their conversations.
 //!
 //! `MOORING_RESUME_EVIDENCE=space` exercises search opening a live Agent without a tab.
 //!
@@ -123,7 +127,7 @@ pub(super) fn start(
             })
             .unwrap();
         };
-        let (one, two, three, four) = (session(1), session(2), session(3), session(4));
+        let (one, two, three, four, six) = (session(1), session(2), session(3), session(4), session(6));
         launch("shell", None, &space, true);
         if mode == "space" {
             wait(750).await;
@@ -190,6 +194,13 @@ pub(super) fn start(
         launch("show", Some(&two), &space, true);
         launch("asked", Some(&four), &space, true);
         launch("done", Some(&three), &space, true);
+        launch("land", Some(&six), &space, true);
+        // A bare shell nobody named: what 41 tabs were after one real restart.
+        launch("bare", None, &space, true);
+        call(Request::Edit {
+            request: None,
+            edit: Edit::RenameTab { id: "tab-bare".into(), title: String::new() },
+        });
         wait(500).await;
         handle.update(cx, |v, _, a| v.visual_peek_show_tab("shell", a)).unwrap();
         for _ in 0..120 {
@@ -197,6 +208,7 @@ pub(super) fn start(
                 && bound(&two, "show")
                 && bound(&three, "done")
                 && bound(&four, "asked")
+                && bound(&six, "land")
             {
                 break;
             }
@@ -204,10 +216,10 @@ pub(super) fn start(
         }
         assert!(bound(&three, "done") && bound(&four, "asked"), "stand-ins never bound");
         assert!(bound(&one, "click") && bound(&two, "show"), "stand-ins never bound");
-        // Marked done while they ran, as the 标记完成 of a pane that then stays behind is.
-        for cli in [&three, &four] {
+        assert!(bound(&six, "land"), "stand-ins never bound");
+        let mark_done = |cli: &str| {
             let w = workspace();
-            let s = w.agent_sessions.iter().find(|s| &s.cli_session_id == cli).unwrap();
+            let s = w.agent_sessions.iter().find(|s| s.cli_session_id == cli).unwrap();
             call(Request::Edit {
                 request: None,
                 edit: Edit::SetOutcome {
@@ -216,7 +228,9 @@ pub(super) fn start(
                     outcome: Outcome::Completed,
                 },
             });
-        }
+        };
+        // Marked done while it ran, as the 标记完成 of a pane that then stays behind is.
+        mark_done(&four);
         call(Request::Edit {
             request: None,
             edit: Edit::PinTerminal { id: "asked".into(), pinned: true },
@@ -291,7 +305,19 @@ pub(super) fn start(
         assert!(back, "the panes never came back as lost");
         wait(800).await;
         shot("1-before.png", cx);
-        let before = workspace().tabs.len();
+        let w = workspace();
+        let mut left: Vec<_> = w.tabs.iter().map(|t| t.id.as_str()).collect();
+        left.sort_unstable();
+        assert_eq!(
+            left,
+            ["tab-click", "tab-done", "tab-land", "tab-shell", "tab-show"],
+            "the restart keeps the named shell and every open conversation, nothing else"
+        );
+        for name in ["click", "show", "done", "land"] {
+            assert_eq!(w.terminal_tab_title(name), name, "a lost tab lost its name");
+        }
+        eprintln!("resume native: a restart closes the dead tabs and the rest keep their names PASS");
+        let before = w.tabs.len();
 
         // 1. The click: back into the lost pane's own tab.
         handle.update(cx, |v, w, a| v.visual_open_cli_session(&one, w, a)).unwrap();
@@ -319,7 +345,8 @@ pub(super) fn start(
         shot("2-clicked-resumed-in-place.png", cx);
         eprintln!("resume native: click reopens in the lost pane's tab PASS");
 
-        // 2. Continue tries to reopen in place, but reports no CLI in this fixture's PATH.
+        // 2. Its tab went with the restart. Continue opens one, but reports no CLI in this
+        // fixture's PATH.
         let before = workspace().tabs.len();
         handle.update(cx, |v, w, a| v.visual_continue_cli_session(&four, w, a)).unwrap();
         for _ in 0..40 {
@@ -333,14 +360,14 @@ pub(super) fn start(
         let w = workspace();
         let started = resumes(&w, &four);
         assert_eq!(started.len(), 1, "expected one resume of the clicked done session: {started:?}");
-        assert_eq!(w.tabs.len(), before, "the click opened another tab");
-        assert_eq!(w.tab_terminals("tab-asked"), started, "resumed outside its own tab");
+        assert_eq!(w.tabs.len(), before + 1, "one tab for it");
+        let tab = w.terminal_tab(&started[0]).expect("a tab shows it").id.clone();
         assert_eq!(
             w.agent_sessions.iter().find(|s| s.cli_session_id == four).unwrap().outcome,
             Outcome::Completed,
             "the failed CLI erased the completion mark",
         );
-        assert_eq!(handle.update(cx, |v, _, _| v.visual_shown_tab()).unwrap().as_deref(), Some("tab-asked"));
+        assert_eq!(handle.update(cx, |v, _, _| v.visual_shown_tab()).unwrap().as_deref(), Some(tab.as_str()));
         shot("5-failed-resume-keeps-outcome.png", cx);
         eprintln!("resume native: a failed CLI leaves the previous completion mark PASS");
 
@@ -355,22 +382,27 @@ pub(super) fn start(
         assert!(bound(&two, "again"), "the second stand-in never bound");
         wait(500).await;
         handle.update(cx, |v, _, a| v.visual_peek_show_tab("show", a)).unwrap();
-        for _ in 0..40 {
-            wait(250).await;
-            if !workspace().tabs.iter().any(|t| t.id == "tab-show") {
-                break;
-            }
-        }
         wait(1500).await;
         let w = workspace();
         assert!(resumes(&w, &two).is_empty(), "started the running conversation a second time");
-        assert!(!w.tabs.iter().any(|t| t.id == "tab-show"), "the dead tab stayed behind");
-        assert_eq!(handle.update(cx, |v, _, _| v.visual_shown_tab()).unwrap().as_deref(), Some("tab-again"));
+        let shell = w.tab_terminals("tab-show");
+        assert!(
+            w.terminals.iter().any(|t| t.id == shell[0] && t.state == ProcessState::Running),
+            "the lost pane did not come back as a shell"
+        );
         assert!(bound(&two, "again"), "the running conversation lost its terminal");
-        shot("3-dead-tab-gone.png", cx);
-        eprintln!("resume native: lost pane of a running session goes away PASS");
+        shot("3-shell-of-a-running-conversation.png", cx);
+        eprintln!("resume native: a conversation running elsewhere is not started again PASS");
 
-        // 4. Marked done: showing its lost pane must not bring it back.
+        // 4. Marked done since the restart: showing its lost pane must not bring it back.
+        mark_done(&three);
+        let marked = workspace().revision;
+        for _ in 0..40 {
+            if handle.update(cx, |v, _, _| v.visual_revision()).unwrap() >= marked {
+                break;
+            }
+            wait(250).await;
+        }
         handle.update(cx, |v, _, a| v.visual_peek_show_tab("done", a)).unwrap();
         for _ in 0..40 {
             wait(250).await;
@@ -382,9 +414,32 @@ pub(super) fn start(
         let w = workspace();
         assert!(resumes(&w, &three).is_empty(), "started a conversation marked done");
         assert!(!w.tabs.iter().any(|t| t.id == "tab-done"), "the dead tab stayed behind");
-        assert_eq!(handle.update(cx, |v, _, _| v.visual_shown_tab()).unwrap().as_deref(), Some("tab-again"));
+        // The tab that takes over is lost as well. Nobody asked for it, so it stays as it is.
+        assert_eq!(handle.update(cx, |v, _, _| v.visual_shown_tab()).unwrap().as_deref(), Some("tab-land"));
+        assert!(resumes(&w, &six).is_empty(), "a tab going away started its neighbour");
         shot("4-done-tab-gone.png", cx);
         eprintln!("resume native: lost pane of a done session goes away PASS");
+
+        // 5. The same by hand: × on the tab beside it, then a click on it.
+        handle.update(cx, |v, _, a| v.visual_show_tab("tab-show", a)).unwrap();
+        wait(500).await;
+        let next = handle.update(cx, |v, _, a| v.visual_close_tab(a)).unwrap();
+        assert_eq!(next.as_deref(), Some("tab-land"));
+        wait(1500).await;
+        let w = workspace();
+        assert!(!w.tabs.iter().any(|t| t.id == "tab-show"), "the close never landed");
+        assert!(resumes(&w, &six).is_empty(), "closing a tab started its neighbour");
+        shot("7-closed-onto-a-lost-tab.png", cx);
+        handle.update(cx, |v, w, a| v.visual_pick_tab("tab-land", w, a)).unwrap();
+        for _ in 0..40 {
+            wait(250).await;
+            if !resumes(&workspace(), &six).is_empty() {
+                break;
+            }
+        }
+        let w = workspace();
+        assert_eq!(resumes(&w, &six), w.tab_terminals("tab-land"), "picking it did not resume it");
+        eprintln!("resume native: a close starts nothing, picking the tab does PASS");
 
         cx.update(|cx| cx.quit());
     })

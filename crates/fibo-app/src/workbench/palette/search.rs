@@ -1,6 +1,9 @@
 //! What the palette finds for a query, and moving through and opening the hits.
 use super::*;
 
+#[cfg(all(test, feature = "visual-test"))]
+mod session_tests;
+
 fn worktree_hit(available: bool, query: Option<&SearchQuery>) -> Option<Hit> {
     (available
         && query.is_none_or(|needle| {
@@ -98,6 +101,17 @@ impl Workbench {
             id: s.id.clone(),
             quote,
         };
+        // A path copied from the preview belongs to this host. Keep the literal
+        // query for titles, IDs and first asks, even when it starts with ~/.
+        let expanded = query.strip_prefix("~/").and_then(|rest| {
+            let home = self.host.home().filter(|home| !home.is_empty())?;
+            Some(SearchQuery::new(&format!("{home}/{rest}")))
+        });
+        let home_match = |s: &AgentSession| {
+            expanded
+                .as_ref()
+                .is_some_and(|q| q.position(&s.cwd) == Some(0))
+        };
         if let Some(parent) = &self.search.branch_parent {
             let needle = SearchQuery::new(query);
             let hits: Vec<_> = visible
@@ -105,6 +119,7 @@ impl Workbench {
                 .filter(|s| &s.id != parent && !self.workspace.review_branches.contains_key(&s.id))
                 .filter(|s| {
                     query.is_empty()
+                        || home_match(s)
                         || needle.matches(&format!(
                             "{} {} {}",
                             self.session_title(s),
@@ -157,12 +172,13 @@ impl Workbench {
                     .get(&s.id)
                     .and_then(|c| c.asks.first().filter(|_| c.first_ask_known))
                     .map_or("", |q| q.text.as_str());
-                needle.matches(&format!(
-                    "{} {first} {} {}",
-                    self.session_title(s),
-                    s.cli_session_id,
-                    s.cwd
-                ))
+                home_match(s)
+                    || needle.matches(&format!(
+                        "{} {first} {} {}",
+                        self.session_title(s),
+                        s.cli_session_id,
+                        s.cwd
+                    ))
             })
             .map(|s| session(s, latest_ask(s)))
             .collect();
@@ -419,22 +435,13 @@ impl Workbench {
                 }
                 match reply {
                     Ok(Reply::MessageMatches { messages, next }) => {
-                        this.search.message_result = Some(MessagePage {
+                        let page = MessagePage {
                             query,
                             hits: messages,
                             trail,
                             next,
-                        });
-                        if !typing {
-                            this.search.shown.remove(t!("聊天正文"));
-                            this.search.index = this
-                                .search_sections(&this.search_query(cx))
-                                .iter()
-                                .flat_map(|s| &s.hits)
-                                .position(|hit| matches!(hit, Hit::Message(_)))
-                                .unwrap_or(0);
-                            this.search.scroll.scroll_to_item(this.search.index);
-                        }
+                        };
+                        this.receive_message_page(page, typing, cx);
                     }
                     _ => this.search.message_failed = true,
                 }
@@ -474,7 +481,7 @@ impl Workbench {
             .collect()
     }
 
-    fn selected_hit(&self, cx: &gpui::App) -> Option<Hit> {
+    pub(super) fn selected_hit(&self, cx: &gpui::App) -> Option<Hit> {
         let sections = self.search_sections(&self.search_query(cx));
         let total = sections.iter().map(|s| s.hits.len()).sum();
         displayed_hit(&sections, self.search.index, total)
@@ -502,6 +509,7 @@ impl Workbench {
             .map(|s| s.hits.len())
             .collect();
         let len = sizes.iter().sum();
+        self.search.picked = len > 0;
         self.search.index = match k.key.as_str() {
             "up" => step(self.search.index, len, -1),
             "down" => step(self.search.index, len, 1),

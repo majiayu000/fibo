@@ -105,8 +105,12 @@ impl Host {
             // a new turn. Repeated observations of an old spinner keep its original time.
             use fibo_core::content::Turn;
             let ended = c.ended_turn();
+            let waiting = c.turn == Turn::Waiting;
+            // A title that kept spinning through the prompt cannot overrule a working
+            // line that came back after it. Check each cue before preferring the title.
             let since = |cue: Option<&BusyCue>| {
                 cue.filter(|cue| cue.session == s.id && cue.after(ended))
+                    .filter(|cue| !waiting || cue.since >= c.signal_at)
                     .map(|cue| cue.since)
             };
             let (since, cue, detail) = match (since(title), since(screen)) {
@@ -118,19 +122,31 @@ impl Host {
                 ),
                 (None, None) => continue,
             };
-            let working = matches!(c.turn, Turn::Running | Turn::Waiting)
+            // A spinner between turns and an idle program are conflicting signals,
+            // not an interrupted turn. Keep the recorded end, but do not close the pane.
+            if ended.is_some()
+                && self
+                    .recognition
+                    .terminal_reports
+                    .get(terminal)
+                    .is_some_and(|r| r.state == "idle")
+            {
+                Arc::make_mut(c).live_pending = true;
+                continue;
+            }
+            let working = waiting
+                || c.turn == Turn::Running
                 || c.background.is_some_and(|b| b.keeps_working());
-            // A dialog answered on the screen: the prompt is gone and the turn is ticking
-            // again, started after the dialog was reported. No hook says so until the
-            // approved tool finishes, which can be minutes.
+            // An answer or a timeout can dismiss the prompt before the next hook arrives.
             let asking = s
                 .terminal
                 .as_ref()
                 .and_then(|t| self.screen_waits.get(t))
                 .is_some_and(|e| e.question().is_some());
-            let answered = c.turn == Turn::Waiting && !asking && since >= c.signal_at;
+            // A parent's timer or title cannot answer its child's question.
+            let resumed = waiting && !asking && c.signal != crate::content::CHILD_SIGNAL;
             // A turn already running is left as the host holds it, not copied.
-            if working && !answered {
+            if working && !resumed {
                 continue;
             }
             let c = std::sync::Arc::make_mut(c);
@@ -143,14 +159,14 @@ impl Host {
                 c.signal_at = since;
                 c.signal_detail = detail.into();
             }
-            if answered {
+            if resumed {
                 c.turn = Turn::Running;
                 c.end_wait(Turn::Waiting, since);
                 c.waiting.clear();
                 c.choices.clear();
                 c.signal = cue.into();
                 c.signal_at = since;
-                c.signal_detail = "确认框已答，画面上的计时行又出现了".into();
+                c.signal_detail = t!("提问框已消失，终端显示任务正在继续").into();
             }
         }
         for wait in self.waits.values() {
@@ -228,10 +244,10 @@ impl Host {
             let Some(r) = self.recognition.terminal_reports.get(id) else {
                 continue;
             };
-            if self.report_keeps_prompt(id, &r.state) {
-                continue;
-            }
             if let Some(c) = w.content.get_mut(&s.id) {
+                if self.keeps_prompt(id, &r.state, Some(c)) {
+                    continue;
+                }
                 fibo_core::program_state::apply(Arc::make_mut(c), r);
             }
         }
@@ -242,9 +258,28 @@ impl Host {
         self.keep_ended_turns(w);
     }
 
-    /// Codex reports the model turn: a follow-up can interrupt work, and
-    /// finishing the plan still leaves its implementation menu to answer.
+    /// Keep the same wait event when the program reports a change.
     pub(super) fn report_keeps_prompt(&self, id: &str, state: &str) -> bool {
+        let log = self.waits.get(id).and_then(|wait| {
+            self.workspace
+                .content
+                .get(&wait.session)
+                .filter(|c| c.active_wait() == wait.logged)
+        });
+        self.keeps_prompt(id, state, log.map(AsRef::as_ref))
+    }
+
+    fn keeps_prompt(&self, id: &str, state: &str, card: Option<&Content>) -> bool {
+        // The parent can keep working or finish while the child still waits.
+        if matches!(state, "working" | "idle" | "done")
+            && card.is_some_and(|c| {
+                c.signal == crate::content::CHILD_SIGNAL && c.active_wait().is_some()
+            })
+        {
+            return true;
+        }
+        // Codex reports the model turn: a follow-up can interrupt work, and
+        // finishing the plan still leaves its implementation menu to answer.
         self.screen_waits.get(id).is_some_and(|seen| match state {
             "working" => wait::async_prompt(seen),
             "done" => {
@@ -329,6 +364,98 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::{Agent, Arc};
+    use crate::content::{ChildDialog, Children, Parser};
+    use fibo_core::content::Turn;
+
+    fn asking(child: &str) -> Children {
+        Children {
+            running: 1,
+            waiting: Some(ChildDialog {
+                id: (child.into(), 1),
+                text: format!("子 Agent {child}：Continue?"),
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_child_wait_outlasts_the_parent_programs_reports() {
+        let (mut host, root) = crate::host::tests::fixture();
+        host.workspace = fibo_core::sample::every_state();
+        let id = "pty-split-two";
+        let mut parser = Parser::default();
+        parser.card.interactive = true;
+        parser.card.turn = Turn::Completed;
+        parser.children(&asking("alpha"), 10, Default::default());
+        *host.workspace.content.get_mut("split-two").unwrap() = Arc::new(parser.card);
+        host.observe_wait(id, false);
+        let first = host.snapshot().content["split-two"].clone();
+        assert!(first.waiting_event.is_some());
+        let mut scanner = crate::program_status::Scanner::default();
+        let mut report = |state: &str| {
+            scanner
+                .scan(format!("\x1b]7501;state={state}:app=codex\x07").as_bytes())
+                .change
+                .unwrap()
+        };
+        for state in ["working", "idle", "done"] {
+            host.program_said(id, report(state)).unwrap();
+            let snapshot = host.snapshot();
+            let live = &snapshot.content["split-two"];
+            assert_eq!(live.turn, Turn::Waiting, "{state}");
+            assert_eq!(live.waiting_event, first.waiting_event, "{state}");
+            assert!(live.same_unanswered_wait(&first), "{state}");
+            let phone = fibo_core::remote_cards::cards(&snapshot, &host.recognition, 11)
+                .into_iter()
+                .find(|c| c.id == id)
+                .unwrap();
+            assert_eq!(phone.status.as_deref(), Some("waiting"));
+            assert_eq!(phone.waiting.as_deref(), Some(first.waiting.as_str()));
+            assert!(phone.needs_you && phone.wait_instance.is_none());
+        }
+        // A host can inherit the program report before it has observed any wait.
+        host.waits.clear();
+        assert_eq!(host.snapshot().content["split-two"].turn, Turn::Waiting);
+        host.program_said(id, report("error")).unwrap();
+        let failed = &host.snapshot().content["split-two"];
+        assert_eq!(failed.turn, Turn::Error);
+        assert!(
+            failed.live_pending,
+            "the child still vetoes closing the pane"
+        );
+        host.program_said(id, None).unwrap();
+        assert_eq!(host.snapshot().content["split-two"].turn, Turn::Waiting);
+        drop(host);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_child_wait_outlasts_the_parent_timer_until_the_child_replies() {
+        let (mut host, root) = crate::host::tests::fixture();
+        host.workspace = fibo_core::sample::every_state();
+        let id = "pty-split-two";
+        let mut parser = Parser::default();
+        parser.card.turn = Turn::Running;
+        parser.children(&asking("alpha"), 10, Default::default());
+        *host.workspace.content.get_mut("split-two").unwrap() = Arc::new(parser.card.clone());
+        host.screen_busy(id, "• Working (1s • esc to interrupt)")
+            .unwrap();
+        let first = host.snapshot().content["split-two"].clone();
+        assert_eq!(first.turn, Turn::Waiting);
+        assert!(first.waiting.contains("alpha"));
+        host.title_changed(id, "⠋ working").unwrap();
+        parser.children(&asking("beta"), 11, Default::default());
+        *host.workspace.content.get_mut("split-two").unwrap() = Arc::new(parser.card.clone());
+        let next = host.snapshot().content["split-two"].clone();
+        assert_eq!(next.turn, Turn::Waiting);
+        assert!(next.waiting.contains("beta"));
+        assert_ne!(first.active_wait(), next.active_wait());
+        parser.children(&Children::default(), 12, Default::default());
+        *host.workspace.content.get_mut("split-two").unwrap() = Arc::new(parser.card);
+        assert_eq!(host.snapshot().content["split-two"].turn, Turn::Running);
+        drop(host);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn codex_numbered_question_keeps_only_its_own_notes_on_the_phone_card() {

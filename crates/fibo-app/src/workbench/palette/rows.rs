@@ -1,12 +1,32 @@
 //! One result row in the palette list, and the 「再显示」 row under a group.
 use super::*;
 
+// Sessions started together can share the time prefix of their CLI IDs.
+fn branch_key(id: &str) -> &str {
+    let start = id.char_indices().rev().nth(7).map_or(0, |(at, _)| at);
+    &id[start..]
+}
+
+#[test]
+fn branch_key_distinguishes_sessions_started_together() {
+    assert_eq!(
+        branch_key("01abcdef-1234-5678-1234-000011112222"),
+        "11112222"
+    );
+    assert_eq!(
+        branch_key("01abcdef-1234-5678-1234-000033334444"),
+        "33334444"
+    );
+    assert_eq!(branch_key("short"), "short");
+}
+
 impl Workbench {
     /// The pointer moved over `row`: it is the selected one. Every move, not only entering
     /// it: on the real window an enter alone left the selection on the first session while
     /// the pointer went down the list (12-01 recording, after a click outside and ⌘P), and
     /// rows that reorder under a resting pointer need the next move to count.
-    fn point_at_row(&mut self, row: usize, cx: &mut Context<Self>) {
+    pub(super) fn point_at_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.search.picked = true;
         if self.search.index != row {
             self.search.index = row;
             cx.notify();
@@ -191,9 +211,9 @@ impl Workbench {
                                 .and_then(|space| self.space_name(space))
                                 .unwrap_or_else(|| home_relative(&self.host, &s.cwd));
                             let sub = if self.search.branch_parent.is_some() {
-                                let key: String = s.cli_session_id.chars().take(8).collect();
+                                let key = branch_key(&s.cli_session_id);
                                 format!(
-                                    "{place} · {} · {key}",
+                                    "{key} · {place} · {}",
                                     self.host.agent_executable(s.runtime)
                                 )
                             } else {

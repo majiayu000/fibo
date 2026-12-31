@@ -5,6 +5,7 @@
 // used to leave 「等你回答」 and Esc alone, and the conversation stuck (2026-11-08).
 import { type Choice, choices, questionText } from './parse';
 import type { Card, WaitKind } from '../remote/hub';
+import { HEARTBEAT_MS } from '../remote/client';
 import { tk, tr } from '../i18n';
 
 export type WaitView = {
@@ -156,4 +157,16 @@ export function starting(card: Card): WaitView | null {
     text: card.phase === 'waiting' ? tr('尚未识别对话，暂时不能发送') : tr('Agent 还没开始对话'),
     options: [], keys: false, computer: tr('可以先看终端，有问题请在电脑上处理'),
   };
+}
+
+/**
+ * What stands where the buttons would be while there are none. The question comes from the
+ * Agent's log or hook, its buttons from the screen once that has been still for a second. The
+ * computer says when they are ready (`answerable`); one from before 0.1.12 does not, and the
+ * phone finds them at its next heartbeat. Until then it is still reading, and saying it could
+ * not sent people to the computer for nothing (2026-12-23 and 2026-12-29 walks).
+ */
+export const MENU_READ_MS = HEARTBEAT_MS + 2_000;
+export function noKeysLine(reading: boolean, late: boolean): string {
+  return reading && !late ? tr('正在读取电脑上的选项…') : tr('手机无法确认这次按键，请在电脑上处理');
 }

@@ -5,17 +5,30 @@
 use super::*;
 use rustc_hash::FxHashMap;
 
-/// Each terminal's current sessions, in workspace order.
+/// Each terminal's current sessions, or the one it was running when the host lost it, in
+/// workspace order.
 struct Current<'a>(FxHashMap<&'a str, Vec<(usize, &'a AgentSession)>>);
 
 impl<'a> Current<'a> {
     fn of(w: &'a Workspace) -> Self {
+        // A restart clears `current`, but the conversation a lost terminal would pick up is
+        // still what its tab holds: without it a row of them all read 「zsh」.
+        let mut lost: FxHashMap<&str, Vec<&str>> = FxHashMap::default();
+        for (terminal, session) in &w.lost_agents {
+            if let Some(session) = session {
+                lost.entry(session).or_default().push(terminal);
+            }
+        }
         let mut by: FxHashMap<&str, Vec<(usize, &AgentSession)>> = FxHashMap::default();
         for (i, s) in w.agent_sessions.iter().enumerate() {
-            if s.current
-                && let Some(terminal) = s.terminal.as_deref()
-            {
-                by.entry(terminal).or_default().push((i, s));
+            if s.current {
+                if let Some(terminal) = s.terminal.as_deref() {
+                    by.entry(terminal).or_default().push((i, s));
+                }
+            } else if !lost.is_empty() {
+                for terminal in lost.get(s.id.as_str()).into_iter().flatten() {
+                    by.entry(terminal).or_default().push((i, s));
+                }
             }
         }
         Self(by)
@@ -32,7 +45,7 @@ impl<'a> Current<'a> {
         found.dedup_by_key(|(i, _)| *i);
         found.into_iter().map(|(_, s)| s).collect()
     }
-    /// `Workspace::current_agent`.
+    /// `Workspace::current_agent`, or a lost terminal's recorded one.
     fn first(&self, terminal: &str) -> Option<&'a AgentSession> {
         self.0.get(terminal)?.first().map(|(_, s)| *s)
     }

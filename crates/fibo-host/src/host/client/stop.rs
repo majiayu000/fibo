@@ -137,7 +137,7 @@ pub(super) fn await_interrupt(
                     .ok_or_else(|| io::Error::other("terminal not found"))?;
                 let live = lock(terminal)?;
                 let tail = live.vt.tail_text(usize::from(live.rows))?;
-                if reports_running(&tail) {
+                if reports_running(&tail)? {
                     return Err(io::Error::other(if ended {
                         t!("回合已中断，Codex 仍有后台命令在运行。请打开终端查看")
                     } else {

@@ -139,6 +139,9 @@ fn summary(transcript: &Path) -> Option<Value> {
 }
 
 impl Adapter for Grok {
+    fn trust_screen(&self, lines: &[&str]) -> Option<crate::screen_ask::TrustScreen> {
+        super::trust::grok(lines)
+    }
     fn root(&self, home: &Path) -> PathBuf {
         grok_home(home).join("sessions")
     }

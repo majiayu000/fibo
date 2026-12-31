@@ -241,6 +241,7 @@ fn run_cli(
         .env("MOORING_TERMINAL", "pty-running")
         .env("FIBO_TERMINAL", "pty-running")
         .env_remove("CLAUDE_CODE_SESSION_KIND")
+        .env_remove("CLAUDE_JOB_DIR")
         .env("MOORING_LANG", "zh")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

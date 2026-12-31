@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     fs::File,
-    io::{Read, Seek, SeekFrom},
+    io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
 };
@@ -68,8 +68,8 @@ impl Adapter for Codex {
     fn interrupt_key(&self) -> &'static [u8] {
         b"\x1b"
     }
-    fn interrupt_background(&self) -> Option<fn(&str) -> bool> {
-        Some(super::codex_background::reports_running)
+    fn interrupt_background(&self) -> Option<fn(&str) -> io::Result<bool>> {
+        Some(super::codex_background::check_interrupt)
     }
     fn background_commands(&self) -> super::BackgroundCommands {
         super::BackgroundCommands::Screen(super::codex_background::left_running)
@@ -413,10 +413,46 @@ impl Adapter for Codex {
             Pending::Unbound { title_status: true }
         }
     }
-    fn title_status(&self, title: &str) -> Option<Hint> {
+    fn cloud_title<'a>(&self, title: &'a str) -> Option<&'a str> {
+        // The TUI sets "[spinner] ☁️ conversation | project". Only a leading cloud
+        // marker counts. A name or directory containing a cloud isn't evidence.
+        let title = codex_items::without_spinner(title.trim());
+        let rest = title.strip_prefix('☁')?.trim_start_matches('\u{fe0f}');
+        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let name = rest.rsplit_once(" | ").map_or(rest, |(name, _)| name);
+        Some(codex_items::without_spinner(name.trim()))
+    }
+    fn title_status(&self, title: &str, tail: &str) -> Option<Hint> {
         // The state stays the Chinese key inside (`title_busy` matches it); only the words
         // put on the terminal are said in the host's language.
         let state = codex_state(title).map(fibo_core::i18n::say);
+        if let Some(name) = self.cloud_title(title) {
+            let name = if name.is_empty() {
+                t!("Codex 云端对话")
+            } else {
+                name
+            };
+            let (state, why) = if codex_items::cloud_paused(tail) {
+                (
+                    t!("发送已暂停"),
+                    t!("Codex 暂时无法读取云端历史，已暂停发送。草稿保留在这个终端里。"),
+                )
+            } else {
+                (
+                    state?,
+                    t!("这是 Codex 云端对话。Fibo 能看到标题和状态，无法读取云端聊天记录。"),
+                )
+            };
+            return Some(Hint {
+                text: t!("Codex 云端对话 · {state}", state),
+                note: TerminalNote {
+                    note: t!("☁️ {name} · {state}", name, state),
+                    why: why.into(),
+                },
+            });
+        }
         let why =
             t!("这个窗格还没关联到对话，Fibo 暂时只看得到它忙不忙。在这里发下一句话后会自动关联。");
         Some(Hint {

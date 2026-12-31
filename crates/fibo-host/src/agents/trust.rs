@@ -1,6 +1,6 @@
 //! How each CLI asks to be trusted with a folder, to update itself, or to have hooks
 //! reviewed, before any conversation. Every part must be there. Claude Code numbers nothing and starts on 「No, exit」, so Enter alone would quit.
-//! Real screens: Claude Code 2.1.318 (2.1.337 inside a repository not yet trusted) and 2.1.358, Codex 0.166 and 0.169 (macOS); Codex's first-run and
+//! Real screens: Grok Build 1.0.116, Qoder CLI 1.1.12, Claude Code 2.1.318 (2.1.337 inside a repository not yet trusted) and 2.1.358, Codex 0.166 and 0.169 (macOS); Codex's first-run and
 //! Windows footers are from its 0.167 source (`tui/src/onboarding/trust_directory.rs`).
 use crate::screen_ask::{HooksScreen, TrustScreen, UpdateScreen};
 use fibo_core::model::Agent;
@@ -62,6 +62,7 @@ pub(super) fn claude(lines: &[&str]) -> Option<TrustScreen> {
         folder: folder(lines, "Accessing workspace:", "Quick safety check:")?,
         on_yes: cursor(yes),
         toward_yes: "down",
+        yes: b'\r',
     })
 }
 
@@ -90,6 +91,7 @@ fn claude_short(lines: &[&str]) -> Option<TrustScreen> {
         folder,
         on_yes: cursor(yes),
         toward_yes: "down",
+        yes: b'\r',
     })
 }
 
@@ -117,6 +119,91 @@ pub(super) fn codex(lines: &[&str]) -> Option<TrustScreen> {
         folder: folder(lines, "Folder access", "Trust this folder?")?,
         on_yes: cursor(yes),
         toward_yes: "up",
+        yes: b'\r',
+    })
+}
+
+/// Whether `short`, a path as Grok shortens it (`~/D/c/new-folder`: the first letter of each
+/// folder but the last ones), is all of `folder` and not of one that goes on past the cut.
+fn names(short: &str, folder: &str) -> bool {
+    let parts = |path: &str| -> Vec<String> {
+        (path.split(['/', '\\']).map(str::to_owned))
+            .filter(|p| !p.is_empty())
+            .collect()
+    };
+    let (mut short, folder) = (parts(short), parts(folder));
+    let home = short.first().is_some_and(|p| p == "~");
+    if home {
+        short.remove(0);
+    }
+    // Home itself is some folders deep, how many the screen does not say.
+    let deep = if home {
+        short.len() < folder.len()
+    } else {
+        short.len() == folder.len()
+    };
+    let whole = short.last().is_some_and(|last| Some(last) == folder.last());
+    let above = (short.iter().rev()).zip(folder.iter().rev());
+    deep && whole && above.skip(1).all(|(s, f)| f.starts_with(s.as_str()))
+}
+
+/// Grok Build 1.0.116 shows no cursor: `y` trusts, `n` and Esc quit. It centres everything and
+/// cuts a folder wider than the screen without a mark; the short form at the top left tells
+/// (`names`). Trusting what nobody can read in full is left to the computer.
+pub(super) fn grok(lines: &[&str]) -> Option<TrustScreen> {
+    const ASK: &str = "Do you trust the contents of this directory?";
+    if !lines.last()?.starts_with("Grok Build ") {
+        return None;
+    }
+    let at = lines.iter().rposition(|l| *l == ASK)?;
+    let folder = *lines.get(at + 1)?;
+    let whole = (lines[..at].iter()).any(|l| names(l.rsplit("  ").next().unwrap_or(l), folder));
+    let offers = |text: &str, key: &str| {
+        lines[at..]
+            .iter()
+            .any(|l| l.strip_prefix(text).map(str::trim) == Some(key))
+    };
+    if !whole || !offers("Yes, proceed", "y") || !offers("No, quit", "n") {
+        return None;
+    }
+    let risk = words(&lines[at..], "Grok Build may ", &["Yes, proceed"])?;
+    Some(TrustScreen {
+        agent: Agent::Grok,
+        question: format!("{ASK} {risk}"),
+        folder: folder.to_owned(),
+        on_yes: true,
+        toward_yes: "up",
+        yes: b'y',
+    })
+}
+
+/// Qoder CLI 1.1.12 at 100 and 25 columns, where the options and the footer wrap too.
+pub(super) fn qoder(lines: &[&str]) -> Option<TrustScreen> {
+    const OPTIONS: &str =
+        "1. Trust folder 2. Don't trust and exit ↑↓ navigate · Enter select · Esc back";
+    let at = (lines.iter()).rposition(|l| plain(l) == "1. Trust folder")?;
+    let options: Vec<&str> = lines[at..].iter().map(|l| plain(l)).collect();
+    if options.join(" ") != OPTIONS {
+        return None;
+    }
+    let ask = (lines[..at].iter()).rposition(|l| l.starts_with("Do you trust the files"))?;
+    let rule = ask + lines[ask..at].iter().position(|l| l.starts_with('─'))?;
+    let question = lines[ask..rule].join(" ");
+    let said = rule
+        + 1
+        + lines[rule + 1..at]
+            .iter()
+            .rposition(|l| l.ends_with(")."))?;
+    let folder = lines[said + 1..at].concat();
+    (question == "Do you trust the files in this folder?" && !folder.is_empty()).then(|| {
+        TrustScreen {
+            agent: Agent::Qoder,
+            question: format!("{question} {}", lines[rule + 1..=said].join(" ")),
+            folder,
+            on_yes: cursor(lines[at]),
+            toward_yes: "up",
+            yes: b'\r',
+        }
     })
 }
 
@@ -187,6 +274,94 @@ pub(super) fn codex_hooks_page(lines: &[&str]) -> bool {
 mod tests {
     use super::*;
     use crate::screen_ask::trust_screen;
+
+    fn real(cli: &str, name: &str) -> String {
+        let dir = env!("CARGO_MANIFEST_DIR");
+        std::fs::read_to_string(format!("{dir}/tests/fixtures/screens/{cli}/{name}.txt")).unwrap()
+    }
+
+    /// Both read as an Agent waiting with no way to answer it from the phone (12-23 walk).
+    #[test]
+    fn grok_and_qoder_ask_to_trust_a_folder_too() {
+        let grok = real("grok", "trust-real");
+        let t = trust_screen(&grok).unwrap();
+        assert_eq!(t.agent, Agent::Grok);
+        assert!(t.folder.ends_with("/another-parent/T/phone-walk-trust-a"));
+        assert!(
+            t.question.ends_with("posing security risks."),
+            "{}",
+            t.question
+        );
+        assert!(
+            t.on_yes && t.yes == b'y',
+            "Enter is not known to pick Yes there"
+        );
+
+        let qoder = real("qoder", "trust-real");
+        let t = trust_screen(&qoder).unwrap();
+        assert_eq!(
+            (t.agent, t.folder.as_str()),
+            (Agent::Qoder, "/Users/x/t/new-folder")
+        );
+        assert!(
+            t.question.contains("commands, hooks, MCP"),
+            "{}",
+            t.question
+        );
+        assert!(t.on_yes && t.yes == b'\r');
+        let moved = (qoder.replace("❯ 1. Trust", "  1. Trust")).replace("  2. Don't", "❯ 2. Don't");
+        assert!(
+            !trust_screen(&moved).unwrap().on_yes,
+            "Enter there would quit"
+        );
+        assert_eq!(
+            trust_screen(&real("qoder", "trust-narrow-real")).map(|t| t.folder),
+            Some("/Users/x/projects/one-long-parent-folder/another-parent/T/new-folder".into())
+        );
+
+        for broken in [
+            grok.replace("Yes, proceed", "Yes"),
+            grok.replace(
+                "No, quit                     n",
+                "No, quit                     q",
+            ),
+            format!("{grok}\n$ ls\n"),
+            qoder.replace("2. Don't trust and exit", "2. Trust the parent folder"),
+            qoder.replace("Esc back", "Esc trust"),
+            format!("{qoder}\n$ ls\n"),
+            "Do you trust the files in this folder? is what Qoder asks\n❯ hi\n".to_owned(),
+        ] {
+            assert_eq!(trust_screen(&broken), None, "{broken}");
+        }
+    }
+
+    /// At 60 columns Grok drew `…/T/ph` for `…/T/phone-walk-trust-a`, with nothing to say so.
+    #[test]
+    fn a_folder_grok_cut_is_not_offered_for_trust() {
+        let cut = real("grok", "trust-cut-real");
+        assert!(cut.contains("/another-parent/T/ph\n"));
+        assert_eq!(trust_screen(&cut), None);
+        for (short, folder, whole) in [
+            ("/U/x/p/T/walk", "/Users/x/projects/T/walk", true),
+            (
+                "~/D/c/2/walk/walk",
+                "/Users/x/Documents/claude/2026/walk/walk",
+                true,
+            ),
+            ("~/new-folder", "/Users/x/new-folder", true),
+            // Cut right after a folder named like the last one.
+            (
+                "~/D/c/2/walk/walk",
+                "/Users/x/Documents/claude/2026/walk",
+                false,
+            ),
+            ("/U/x/walk/walk", "/Users/x/walk", false),
+            ("~/D/walk", "/Users/x/Documents/wal", false),
+            ("", "/", false),
+        ] {
+            assert_eq!(names(short, folder), whole, "{short} for {folder}");
+        }
+    }
 
     /// Claude Code 2.1.358's shorter prompt: unread, an Agent handed work in a new folder
     /// showed no state at all, and `fibo key` could have trusted it.

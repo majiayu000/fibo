@@ -98,7 +98,19 @@ fn continues(above: &Row, row: &Row, room: usize) -> Option<&'static str> {
         && row.indent >= above.starts
         && wrapped;
     let cut = above.end + 2 > room && !above.text.contains(char::is_whitespace);
-    joins.then_some(if cut { "" } else { " " })
+    joins.then_some(if cut { "" } else { gap(above.text) })
+}
+
+/// What goes between a wrapped row and the next one. A CLI also breaks after a hyphen inside a
+/// word: a space put there would name another command than 「以后不再询问」 grants.
+pub(crate) fn gap(above: &str) -> &'static str {
+    let last = above.rsplit(char::is_whitespace).next().unwrap_or("");
+    let inside = last.ends_with('-') && last.contains(|c: char| c.is_alphanumeric());
+    if inside {
+        ""
+    } else {
+        " "
+    }
 }
 
 /// The non-empty lines of `tail`, frames trimmed, with wrapped rows joined by a space.
@@ -336,7 +348,21 @@ pub fn open_menu_at_bottom(tail: &str) -> Option<OpenMenu> {
 
 #[cfg(test)]
 mod tests {
-    use super::{logical, open_menu_at_bottom, OpenMenu};
+    use super::{gap, logical, open_menu_at_bottom, OpenMenu};
+
+    /// `rm -` and `git log --` end in a dash that is a word of its own.
+    #[test]
+    fn only_a_hyphen_inside_a_word_joins_without_a_space() {
+        assert_eq!(gap("with `touch phone-walk-"), "");
+        for apart in [
+            "for commands that start",
+            "with `rm -",
+            "with `git log --",
+            "",
+        ] {
+            assert_eq!(gap(apart), " ", "{apart}");
+        }
+    }
 
     #[test]
     fn a_narrow_codex_approval_reads_as_whole_lines() {
@@ -364,7 +390,7 @@ mod tests {
                 "• Running touch phone-walk-cod… + Show details",
                 "Would you like to run the following command?",
                 "› 1. Yes, proceed (y)",
-                "2. Yes, and don't ask again for commands that start with `touch phone-walk- codex.txt` (p)",
+                "2. Yes, and don't ask again for commands that start with `touch phone-walk-codex.txt` (p)",
                 "3. No, and tell Codex what to do differently (esc)",
                 "Press enter to confirm or esc to cancel",
             ]

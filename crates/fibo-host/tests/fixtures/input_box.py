@@ -1,5 +1,5 @@
 # A stand-in for an Agent's screen, drawn as measured on Claude Code 2.1.357 and Codex.
-# argv: `claude` | `codex` | `menu`, then the words already typed. All input goes to `got`.
+# argv: `claude` | `codex` | `codex-plain` | `menu`, then the words already typed. All input goes to `got`.
 import os, re, select, sys, time, tty
 
 kind, text = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else ''
@@ -30,6 +30,9 @@ def draw():
         page = [f'{mark} {s}' for s in sent] + ['', '⏺ READY', '']
         if kind == 'claude':
             page += [rule, box, rule]
+        elif kind == 'codex-plain':
+            # NO_COLOR with the editing cursor back on the first line.
+            page += [box[:2] + '\x1b7' + box[2:], '', '  GPT-6 · /tmp', '  ← for agents · ? for shortcuts\x1b8']
         else:
             # Codex keeps its cursor in the shaded box, above the unshaded footer.
             page += ['\x1b[48;5;235m' + box + '\x1b7\x1b[0m', '', '  GPT-6 · /tmp\x1b8']

@@ -21,7 +21,7 @@ fn open(h: &Host, kind: &str, typed: &str) {
         shell_quote(&script.to_string_lossy()),
         shell_quote(typed)
     );
-    if kind == "codex" {
+    if matches!(kind, "codex" | "codex-plain") {
         let start = json!({"type":"event_msg","timestamp":"2026-12-24T01:00:00Z","payload":{"type":"task_started","turn_id":"t1"}});
         h.codex(kind, &h.root, &[start], &body);
     } else {
@@ -131,17 +131,21 @@ fn a_numbered_draft_survives_a_reconnect_and_joins_a_picture_only_once() {
 
 #[test]
 fn blank_lines_inside_a_draft_are_not_the_footer() {
-    for kind in ["codex", "claude"] {
+    for kind in ["codex-plain", "codex", "claude"] {
         let h = Host::start();
         open(&h, kind, "\n\nfirst paragraph\n\nsecond paragraph");
         let mut phone = Remote::open(&h, None, &[]);
         let held = phone.ok(json!({"op":"send","terminal":kind,"text":"hi",
             "enter":true,"draft":"ask","request":"paragraphs"}));
         assert_eq!(
+            got(&h, kind),
+            "",
+            "{kind}: no paste or Enter may reach the PTY"
+        );
+        assert_eq!(
             held["draft"], "first paragraph\n\nsecond paragraph",
             "{kind}"
         );
-        assert_eq!(got(&h, kind), "");
     }
 }
 
@@ -247,7 +251,7 @@ fn send_now_must_not_submit_a_draft_alongside_the_queue() {
 fn an_empty_box_and_a_phone_that_never_asks_send_as_before() {
     let h = Host::start();
     let mut phone = Remote::open(&h, None, &[]);
-    for kind in ["claude", "codex"] {
+    for kind in ["claude", "codex", "codex-plain"] {
         open(&h, kind, "");
         // An outbox sends its rows back to back; the box still shows the first one.
         for text in ["one", "two"] {

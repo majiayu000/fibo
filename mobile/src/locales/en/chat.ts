@@ -236,6 +236,7 @@ export const chat: Record<string, Entry> = {
   '给当前任务补充消息…': 'Send a follow-up to this task…',
   '填写答案': 'Type an answer',
   '提交答案': 'Submit answer',
+  '正在读取电脑上的选项…': 'Reading the options from the computer…',
   '手机无法确认这次按键，请在电脑上处理': 'This phone cannot verify the key press. Use the computer instead.',
   '无法确认原来的 Agent 和轮次，请刷新后再操作': 'Cannot verify the original agent and turn. Refresh before trying again.',
   '无法确认这条提示，请在电脑上处理': 'This prompt could not be verified. Use the computer instead.',

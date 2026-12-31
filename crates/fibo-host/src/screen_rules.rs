@@ -358,8 +358,9 @@ pub struct Explained {
     pub rules: Arc<Rules>,
     /// The rule that matched, or why each rule did not, in rule order.
     pub found: Result<Hit, Vec<Miss>>,
-    /// The host may bind a reply to the command, diff or plan above the menu.
-    pub(crate) context: Option<[u8; 32]>,
+    /// The full reply scope, plus the complete one-line approval subject if known.
+    /// Only the latter can distinguish two reminders with the same question.
+    pub(crate) context: Option<([u8; 32], Option<[u8; 32]>)>,
     pub(crate) plan: Option<String>,
 }
 /// A menu's 「don't ask again」 option: the key that takes it and its words as written.
@@ -454,10 +455,10 @@ impl Explained {
                         && !lower.contains("enter to")
                 })
                 .map(|l| l.trim());
-            let text = std::iter::once(first)
-                .chain(rest)
-                .collect::<Vec<_>>()
-                .join(" ");
+            let text = rest.fold(first.to_owned(), |text, l| {
+                let gap = crate::screen_lines::gap(&text);
+                text + gap + l
+            });
             let letter = (text.strip_suffix(')'))
                 .and_then(|t| t.rsplit_once('('))
                 .map(|(_, k)| k)

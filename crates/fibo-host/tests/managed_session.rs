@@ -59,6 +59,8 @@ mod phone;
 mod phone_fixture;
 #[path = "managed_session/program_exits.rs"]
 mod program_exits;
+#[path = "managed_session/prompt_left.rs"]
+mod prompt_left;
 #[path = "managed_session/real_cli.rs"]
 mod real_cli;
 #[path = "managed_session/relay.rs"]
