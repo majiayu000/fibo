@@ -83,8 +83,8 @@ pub enum StreamBody {
 /// One change, as `fibo events --json` prints it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Event {
-    /// started, waiting, error, done, approval, approval_gone, terminal_started,
-    /// terminal_exited, session_switched (a terminal now shows another conversation:
+    /// started, waiting, error, done, approval, approval_gone, answerable (the question or
+    /// plan it waits on can now be answered: `cards` again), terminal_started, terminal_exited, session_switched (a terminal now shows another conversation:
     /// `session` is it, `detail` the one before), command_done, command_failed, or
     /// lagged (events were lost: `list` again).
     pub event: String,

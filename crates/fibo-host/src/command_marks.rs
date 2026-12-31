@@ -26,6 +26,8 @@ pub struct Finished {
     /// written by `shell::run_then_stay` with no start mark. `took` is zero; it is not one of
     /// the shell's commands and leaves a command the shell marked started alone.
     pub launch: bool,
+    /// Set by the screen reader at the launch mark. Never retain the diagnostic text.
+    pub server_shutting_down: bool,
     /// Where in the read it was reported: just past the end mark.
     pub end: usize,
 }
@@ -126,6 +128,7 @@ impl Marks {
                         exit,
                         took: Duration::ZERO,
                         launch: true,
+                        server_shutting_down: false,
                         end,
                     });
                 } else if let Some(started) = self.started.take() {
@@ -133,6 +136,7 @@ impl Marks {
                         exit,
                         took: at.saturating_duration_since(started),
                         launch: false,
+                        server_shutting_down: false,
                         end,
                     });
                 } else if self.awaiting_handoff_prompt {
@@ -164,6 +168,7 @@ mod tests {
                 exit: Some(2),
                 took: Duration::from_millis(1500),
                 launch: false,
+                server_shutting_down: false,
                 end: 16,
             }]
         );
@@ -272,6 +277,7 @@ mod tests {
                 exit: Some(130),
                 took: Duration::ZERO,
                 launch: true,
+                server_shutting_down: false,
                 end: 29,
             }]
         );

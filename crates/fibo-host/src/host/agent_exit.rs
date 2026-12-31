@@ -263,6 +263,7 @@ mod tests {
             exit: Some(exit),
             took: Duration::ZERO,
             launch,
+            server_shutting_down: false,
             end: 0,
         };
         for process_first in [true, false] {

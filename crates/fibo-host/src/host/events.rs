@@ -13,6 +13,8 @@ use std::sync::Condvar;
 pub(super) struct Tracker {
     states: crate::plugin_hooks::Hooks,
     approvals: HashMap<String, Approval>,
+    /// Session -> the action its question or plan now takes, to say when it gets one.
+    offers: HashMap<String, String>,
     running: HashSet<String>,
     /// Running terminal -> the conversation current in it, to say when it changes.
     sessions: HashMap<String, String>,
@@ -47,6 +49,19 @@ fn approvals(w: &Workspace) -> HashMap<String, Approval> {
                     },
                 )
             })
+        })
+        .collect()
+}
+/// A question or a plan waits from the moment its log or hook says so, but takes an answer
+/// only once its screen has been read, about a second later. A client that read the card in
+/// between has a question without its answers, so it must hear of the second step too.
+fn offers(w: &Workspace) -> HashMap<String, String> {
+    w.agent_sessions
+        .iter()
+        .filter(|s| s.current)
+        .filter_map(|s| {
+            let c = w.content.get(&s.id).filter(|c| c.approval.is_empty())?;
+            Some((s.id.clone(), c.wait_instance.clone()?))
         })
         .collect()
 }
@@ -101,6 +116,7 @@ impl Tracker {
         self.states = Default::default();
         self.states.changes(w);
         self.approvals = approvals(w);
+        self.offers = offers(w);
         self.running = running(w);
         self.sessions = sessions(w);
     }
@@ -166,6 +182,18 @@ impl Tracker {
                 .iter()
                 .map(|(id, q)| session_notice("approval", w, id, &q.question, at)),
         );
+        let now_offers = offers(w);
+        let mut answerable: Vec<_> = now_offers
+            .iter()
+            .filter(|(id, action)| self.offers.get(*id) != Some(*action))
+            .map(|(id, _)| id)
+            .collect();
+        answerable.sort();
+        out.extend(answerable.into_iter().map(|id| {
+            let question = w.content.get(id).map_or("", |c| c.waiting.as_str());
+            session_notice("answerable", w, id, question, at)
+        }));
+        self.offers = now_offers;
         // A terminal now on another conversation (`/new`, `/clear`, an Agent started in a
         // shell): a phone showing it follows (plan stage 4); `detail` is the one before.
         let now_sessions = sessions(w);
@@ -478,6 +506,39 @@ mod tests {
         assert!(update("first").is_empty());
         assert_eq!(update("new-scope"), ["approval_gone", "approval"]);
         assert!(update("new-scope").is_empty());
+    }
+
+    /// The phone reads its cards again only when an event comes. Without this one it showed
+    /// a question with no answers until its next heartbeat, up to 15 seconds later.
+    #[test]
+    fn a_question_that_can_now_be_answered_says_so_once() {
+        let mut w = fibo_core::sample::every_state();
+        let set = |w: &mut Workspace, action: Option<&str>| {
+            let c = Arc::make_mut(w.content.get_mut("running").unwrap());
+            c.turn = fibo_core::content::Turn::Waiting;
+            c.approval.clear();
+            c.waiting = "Which color?".into();
+            c.wait_instance = action.map(Into::into);
+        };
+        set(&mut w, None);
+        let mut tracker = Tracker::default();
+        tracker.seed(&w);
+        let mut update = |action: Option<&str>| {
+            set(&mut w, action);
+            tracker
+                .changes(&w)
+                .into_iter()
+                .filter(|n| n.session == "running")
+                .map(|n| (n.event, n.detail))
+                .collect::<Vec<_>>()
+        };
+        let told = [("answerable".to_owned(), "Which color?".to_owned())];
+        assert!(update(None).is_empty());
+        assert_eq!(update(Some("first")), told);
+        assert!(update(Some("first")).is_empty());
+        // The next question of the same wait: the answers shown before no longer count.
+        assert_eq!(update(Some("second")), told);
+        assert!(update(None).is_empty());
     }
 
     fn waiting(s: &EventSubscriber) -> (usize, bool) {

@@ -422,7 +422,7 @@ impl Host {
         // The command the terminal was opened for ended: kept on disk, not one of the
         // shell's commands for the pane, the plugins or `fibo events`.
         for f in finished.iter().filter(|f| f.launch) {
-            self.launch_exited(terminal, f.exit);
+            self.launch_exited(terminal, f);
         }
         finished.retain(|f| !f.launch);
         if finished.is_empty() {

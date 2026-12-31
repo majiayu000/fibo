@@ -199,3 +199,24 @@ fn only_the_final_resume_error_can_report_a_shutdown_even_when_wrapped() {
     assert!(!checks(&error.replace("reason", "detail")));
     assert!(!checks(&error.replace("Error: ", "Review this: ")));
 }
+
+#[test]
+fn the_shell_prompt_in_the_same_read_cannot_hide_or_supply_a_resume_error() {
+    use crate::command_marks::Marks;
+    use fibo_core::terminal::Vt;
+    let error = r#"Error: thread/resume failed: Server is draining (code -32600), data: {"reason":"serverShuttingDown"}"#;
+    for (before, after, expected) in [(error, "$ ", true), ("unrelated", error, false)] {
+        let mut vt = Vt::new(19, 8).unwrap();
+        let read = format!("{before}\r\n\x1b]133;D;1;fibo=launch\x07{after}");
+        let mut finished = Marks::default().scan(read.as_bytes(), std::time::Instant::now());
+        let out = crate::prompt_modes::feed(
+            &mut vt,
+            read.as_bytes(),
+            None,
+            &mut finished,
+            Codex.resume_shutdown_reader(),
+        );
+        assert_eq!(finished[0].server_shutting_down, expected);
+        assert_eq!(out.as_ref(), read.as_bytes());
+    }
+}

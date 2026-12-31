@@ -1,0 +1,12 @@
+ Do you trust the files in this folder?
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Please confirm this is your own project or from a trusted source. Once trusted, Qoder CLI can
+ read, modify, and execute files here, and will load local configurations (commands, hooks, MCP
+ servers, agents, skills, settings).
+
+ /Users/x/t/new-folder
+
+  ❯ 1. Trust folder
+    2. Don't trust and exit
+
+ ↑↓ navigate · Enter select · Esc back

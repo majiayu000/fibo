@@ -651,7 +651,7 @@ pub(in crate::host) fn answer_first(
                         })?;
                     match (trust, seen.on_yes) {
                         (false, _) => (vec![0x1b], true),
-                        (true, true) => (vec![b'\r'], true),
+                        (true, true) => (vec![seen.yes], true),
                         (true, false) => {
                             let cursor = live
                                 .vt

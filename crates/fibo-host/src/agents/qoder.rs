@@ -26,6 +26,9 @@ fn child_parent(path: &Path) -> Option<&Path> {
     child_dir(path.parent()?)
 }
 impl Adapter for Qoder {
+    fn trust_screen(&self, lines: &[&str]) -> Option<crate::screen_ask::TrustScreen> {
+        super::trust::qoder(lines)
+    }
     fn root(&self, home: &Path) -> PathBuf {
         home.join(".qoder").join("projects")
     }

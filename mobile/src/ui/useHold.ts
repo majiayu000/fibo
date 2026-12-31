@@ -67,3 +67,15 @@ export function useSettled(key: string) {
   }, [left, s]);
   return { ready: left <= 0, passes: () => settleLeft(settle.current ?? s, Date.now()) <= 0 };
 }
+
+/** Whether `key` has stayed the same for `ms`. A null key is never late. */
+export function useLate(key: string | null, ms: number) {
+  const [late, setLate] = useState<string | null>(null);
+  useEffect(() => {
+    setLate(null);
+    if (key === null) return;
+    const timer = setTimeout(() => setLate(key), ms);
+    return () => clearTimeout(timer);
+  }, [key, ms]);
+  return key !== null && late === key;
+}
