@@ -1,5 +1,6 @@
 //! Where `fibo remote` logs (docs/decisions/2026-12-16-logging.md).
 use fibo_platform::log_file::{init, Sink, Stderr};
+use std::io::Write;
 use std::path::Path;
 
 pub fn start(report: bool, socket: &Path) {
@@ -10,7 +11,7 @@ pub fn start(report: bool, socket: &Path) {
             path: &socket.with_file_name("host.log"),
             stderr: Stderr::Keep,
         }) {
-            eprintln!("fibo: host.log: {e}");
+            let _ = writeln!(std::io::stderr(), "fibo: host.log: {e}");
         }
         // The host's own choice, read the same way: it does not tell a running worker.
         fibo_core::verbose_log::apply(fibo_core::verbose_log::saved());

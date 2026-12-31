@@ -1,6 +1,8 @@
 #[macro_use]
 extern crate fibo_core;
 
+use std::io::Write;
+
 mod control;
 mod hook_errors;
 mod hooks_cmd;
@@ -24,13 +26,15 @@ fn main() {
     let code = match ran {
         Ok(()) => 0,
         Err(err) => {
+            // A relay worker can outlive the host reading its stderr during handoff.
             if fibo_core::delivery::host_absent(&err) {
-                eprintln!(
+                let _ = writeln!(
+                    std::io::stderr(),
                     "fibo: {}",
                     t!("Fibo 没在运行：先打开 Fibo 再试（{err}）", err)
                 );
             } else {
-                eprintln!("fibo: {err}");
+                let _ = writeln!(std::io::stderr(), "fibo: {err}");
             }
             1
         }

@@ -109,7 +109,9 @@ impl log::Log for Logger {
         }
         match &self.0 {
             Out::File(f) => f.write(record.level(), record.target(), &record.args().to_string()),
-            Out::Stderr => eprintln!("fibo: {}", record.args()),
+            Out::Stderr => {
+                let _ = writeln!(io::stderr(), "fibo: {}", record.args());
+            }
         }
     }
     fn flush(&self) {
