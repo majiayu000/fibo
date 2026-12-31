@@ -46,8 +46,8 @@ class MainActivity : ReactActivity() {
   expect(generated).toContain('super.onCreate(null)');
   expect(generated).toContain('super.onConfigurationChanged(newConfig)');
   expect(generated).toContain('resources.configuration.fontScale');
-  expect(generated).toContain('MeasureSpec.AT_MOST');
-  expect(generated).toContain('MeasureSpec.EXACTLY');
+  const widthModes = [...generated.matchAll(/root\.width, MeasureSpec\.(\w+)/g)].map(match => match[1]);
+  expect(widthModes).toEqual(['AT_MOST', 'EXACTLY']);
 });
 
 // Other changes like the display size or language can still rebuild the page.
