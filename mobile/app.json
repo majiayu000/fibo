@@ -44,6 +44,7 @@
     },
     "plugins": [
       "expo-router",
+      "./plugins/withAndroidFontScale",
       "expo-secure-store",
       [
         "expo-image-picker",
