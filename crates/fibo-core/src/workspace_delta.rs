@@ -195,19 +195,27 @@ pub fn apply(delta: Delta, base: Option<&Kept>) -> Result<Kept, String> {
     };
     let mut changed: FxHashMap<String, SharedRow<AgentSession>> =
         sessions.into_iter().map(|s| (s.id.clone(), s)).collect();
-    let old: FxHashMap<&str, &SharedRow<AgentSession>> = base
-        .agent_sessions
-        .iter()
-        .map(|s| (s.id.as_str(), s))
-        .collect();
-    let ids = order.unwrap_or_else(|| base.agent_sessions.iter().map(|s| s.id.clone()).collect());
-    w.agent_sessions = (ids.into_iter())
-        .map(|id| match changed.remove(&id) {
-            Some(s) => Ok(s),
-            None => (old.get(id.as_str()).map(|s| (*s).clone()))
-                .ok_or_else(|| format!("workspace delta names a session it lacks: {id}")),
-        })
-        .collect::<Result<_, _>>()?;
+    w.agent_sessions = if let Some(ids) = order {
+        let old: FxHashMap<&str, &SharedRow<AgentSession>> = base
+            .agent_sessions
+            .iter()
+            .map(|s| (s.id.as_str(), s))
+            .collect();
+        (ids.into_iter())
+            .map(|id| match changed.remove(&id) {
+                Some(s) => Ok(s),
+                None => (old.get(id.as_str()).map(|s| (*s).clone()))
+                    .ok_or_else(|| format!("workspace delta names a session it lacks: {id}")),
+            })
+            .collect::<Result<_, _>>()?
+    } else if changed.is_empty() {
+        base.agent_sessions.clone()
+    } else {
+        base.agent_sessions
+            .iter()
+            .map(|s| changed.remove(&s.id).unwrap_or_else(|| s.clone()))
+            .collect()
+    };
     w.content = base.content.clone();
     for id in &gone {
         w.content.remove(id);

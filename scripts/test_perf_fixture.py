@@ -180,6 +180,38 @@ class CleanupTests(unittest.TestCase):
         self.assertFalse((root / 'state.json').exists())
         fixture.stop(root)  # a caller's finally can repeat cleanup
 
+    def test_brief_all_refresh_with_subagents_sends_only_changed_fields(self):
+        root = self.root()
+        replies = []
+        receive = refresh.pf.receive
+
+        def record(stream):
+            reply = receive(stream)
+            if 'WorkspaceDelta' in reply:
+                replies.append(reply['WorkspaceDelta'])
+            return reply
+
+        with gate.wait_for_other_gates(), patch.dict(os.environ, OLD='0', SUB='2'):
+            # Only log appends should publish changes here, not terminals starting up.
+            with contextlib.redirect_stdout(io.StringIO()):
+                host = fixture.prepare(root, BINDIR, 8, 0)
+            self.children.append(host)
+            with patch.object(refresh.pf, 'receive', record):
+                refresh.measure(root, host, 2, method='BriefAll')
+
+        first, one, two = replies
+        parents = {s['cli_session_id']: first['content'][s['id']]['parent'] for s in first['sessions']
+                   if s['cli_session_id'].startswith('perf-sub-')}
+        self.assertEqual(parents, {'perf-sub-0': 'perf-0', 'perf-sub-1': 'perf-1'})
+        self.assertNotIn('fields', first)
+        self.assertIn('tabs', first['rest'])
+        revision = first['rest']['revision']
+        for delta in (one, two):
+            self.assertIs(delta.get('fields'), True)
+            self.assertEqual(delta['rest'].keys(), {'revision'})
+            self.assertGreater(delta['rest']['revision'], revision)
+            revision = delta['rest']['revision']
+
     def test_refresh_replaces_the_same_build_and_stop_reaps_both_generations(self):
         root = self.root()
         previous = self.prepare(root)
