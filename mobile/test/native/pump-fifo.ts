@@ -424,7 +424,7 @@ try {
     const next = { ...old, terminal: 't2' };
     const update = keepChatDraft.bind(null, old);
     machine.cards = [{ id: old.terminal, session: old.session }];
-    useWordsFollow(old, true); // the earlier screen can still be in the navigation stack
+    useWordsFollow(old, true, false); // the earlier screen can still be in the navigation stack
     update(() => original);
     const uploading = sendDraft(update, original, async () => {
       await sendOrKeep(machine as never, { ...old, ...original });
@@ -434,8 +434,8 @@ try {
     assert.equal(picture.text, '[upload]');
     machine.cards = [{ id: next.terminal, session: next.session }];
     const others = [{ ...next, device: 'other' }, { ...next, machine: 'elsewhere' }, { ...next, session: 'another' }];
-    for (const other of others) useWordsFollow(other, true);
-    useWordsFollow(next, true);
+    for (const other of others) useWordsFollow(other, true, true);
+    useWordsFollow(next, true, true);
     if (text) {
       keepChatDraft(next, () => ({ text, pictures: [] }));
       assert.equal(chatDraft(next).text, text, 'a mounted older screen must not pull ordinary typing back');
@@ -446,10 +446,49 @@ try {
     assert.deepEqual(chatDraft(next), text ? { text, pictures: [], saved: [original] } : original);
     for (const other of [old, ...others]) assert.deepEqual(chatDraft(other), { text: '', pictures: [] });
     for (const leave of leaveChat.splice(0)) leave();
-    useWordsFollow(next, false);
+    useWordsFollow(next, false, true);
     update(() => original);
     assert.deepEqual(chatDraft(old), original, 'a closed or inactive chat cannot take another draft');
   }
+
+  // T1 blurs but stays mounted. A failure in the focused T2 must leave both its
+  // recovered message and the newer typing there, not hand either back to T1.
+  const background = { ...item, session: 'two-visits' };
+  const foreground = { ...background, terminal: 't2' };
+  machine.cards = [background, foreground].map(({ terminal: id, session }) => ({ id, session }));
+  useWordsFollow(background, true, true);
+  for (const leave of leaveChat.splice(0)) leave();
+  useWordsFollow(background, true, false);
+  useWordsFollow(foreground, true, true);
+  const activeEdit = keepChatDraft.bind(null, foreground);
+  const bText = { text: 'B', pictures: [] };
+  const cText = { text: 'C', pictures: [] };
+  activeEdit(() => bText);
+  const sendingB = sendDraft(activeEdit, bText, async () => {
+    await sendOrKeep(machine as never, { ...foreground, ...bText });
+    return true;
+  });
+  activeEdit(() => cText);
+  calls.at(-1)!.reject(new Error('send failed'));
+  await assert.rejects(sendingB, /send failed/);
+  assert.deepEqual(chatDraft(foreground), { ...cText, saved: [bText] });
+  assert.equal(chatDraft(background).text, '');
+  for (const leave of leaveChat.splice(0)) leave();
+
+  // A live move updates the durable outbox even off screen. The draft waits
+  // for focus and is collected then, without another change to the live target.
+  const offscreen = { ...item, session: 'refocus' };
+  const resumed = { ...offscreen, terminal: 'resumed' };
+  await outbox.enqueue({ ...offscreen, text: 'queued' });
+  keepChatDraft(offscreen, () => cText);
+  useWordsFollow(resumed, true, false);
+  await outbox.reloadOutbox();
+  assert.equal(outbox.unsent()[0].terminal, resumed.terminal);
+  assert.equal(chatDraft(resumed).text, '');
+  useWordsFollow(resumed, true, true);
+  assert.deepEqual(chatDraft(resumed), cText);
+  assert.equal(chatDraft(offscreen).text, '');
+  for (const leave of leaveChat.splice(0)) leave();
 
   console.log(JSON.stringify({ ok: true }));
 } finally {

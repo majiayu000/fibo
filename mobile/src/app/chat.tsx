@@ -154,9 +154,9 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
     () => unsentItems.filter((u) => u.machine === machine && u.terminal === terminal && u.session === draftSession),
     [unsentItems, machine, terminal, draftSession],
   );
-  useWordsFollow(draftTarget, target.state === 'live' && !!card?.session && card.session === draftSession);
-  const pending = usePending(draftTarget);
   const focused = useIsFocused();
+  useWordsFollow(draftTarget, target.state === 'live' && !!card?.session && card.session === draftSession, focused);
+  const pending = usePending(draftTarget);
   useLayoutEffect(() => {
     if (focused) return retainOpenChatPending(draftTarget);
   }, [draftTarget, focused]);
