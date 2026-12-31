@@ -105,8 +105,12 @@ impl Host {
             // a new turn. Repeated observations of an old spinner keep its original time.
             use fibo_core::content::Turn;
             let ended = c.ended_turn();
+            let waiting = c.turn == Turn::Waiting;
+            // A title that kept spinning through the prompt cannot overrule a working
+            // line that came back after it. Check each cue before preferring the title.
             let since = |cue: Option<&BusyCue>| {
                 cue.filter(|cue| cue.session == s.id && cue.after(ended))
+                    .filter(|cue| !waiting || cue.since >= c.signal_at)
                     .map(|cue| cue.since)
             };
             let (since, cue, detail) = match (since(title), since(screen)) {
@@ -118,19 +122,18 @@ impl Host {
                 ),
                 (None, None) => continue,
             };
-            let working = matches!(c.turn, Turn::Running | Turn::Waiting)
+            let working = waiting
+                || c.turn == Turn::Running
                 || c.background.is_some_and(|b| b.keeps_working());
-            // A dialog answered on the screen: the prompt is gone and the turn is ticking
-            // again, started after the dialog was reported. No hook says so until the
-            // approved tool finishes, which can be minutes.
+            // An answer or a timeout can dismiss the prompt before the next hook arrives.
             let asking = s
                 .terminal
                 .as_ref()
                 .and_then(|t| self.screen_waits.get(t))
                 .is_some_and(|e| e.question().is_some());
-            let answered = c.turn == Turn::Waiting && !asking && since >= c.signal_at;
+            let resumed = waiting && !asking;
             // A turn already running is left as the host holds it, not copied.
-            if working && !answered {
+            if working && !resumed {
                 continue;
             }
             let c = std::sync::Arc::make_mut(c);
@@ -143,14 +146,14 @@ impl Host {
                 c.signal_at = since;
                 c.signal_detail = detail.into();
             }
-            if answered {
+            if resumed {
                 c.turn = Turn::Running;
                 c.end_wait(Turn::Waiting, since);
                 c.waiting.clear();
                 c.choices.clear();
                 c.signal = cue.into();
                 c.signal_at = since;
-                c.signal_detail = "确认框已答，画面上的计时行又出现了".into();
+                c.signal_detail = t!("提问框已消失，终端显示任务正在继续").into();
             }
         }
         for wait in self.waits.values() {

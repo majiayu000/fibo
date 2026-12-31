@@ -378,6 +378,12 @@ fn an_approved_dialog_runs_again_once_the_screen_ticks() {
     let live = &host.snapshot().content["live"];
     assert_eq!(live.turn, Turn::Running);
     assert!(live.waiting.is_empty());
+    // The title can already have been spinning before this prompt appeared.
+    host.title_busy
+        .insert("t".into(), BusyCue::new("live", 99, None));
+    let live = &host.snapshot().content["live"];
+    assert_eq!(live.turn, Turn::Running);
+    assert_eq!(live.signal_at, 101);
     // A timer from before the dialog proves nothing about it.
     host.screen_busy
         .insert("t".into(), BusyCue::new("live", 99, None));
