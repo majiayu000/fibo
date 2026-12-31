@@ -1,6 +1,83 @@
 use super::*;
 
 #[gpui::test]
+fn returning_home_reveals_the_local_session_in_a_single_machine_column(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    let local = bench(cx, "here", audit_active());
+    let far = bench(cx, "same-instance", audit_active());
+    far.update(cx, |w, _| {
+        w.hosts.embedded = true;
+        w.store.begin_busy(None);
+    });
+    local.update_in(cx, |w, window, cx| {
+        w.store.begin_busy(None);
+        w.machines.push(alias("far"));
+        w.hosts.views.push(("far".into(), far));
+        w.refresh_remote_waiting();
+        w.open_space_tab("space", cx);
+        for preset in ["machine-rail", "recent"] {
+            w.sidebar.apply_preset(preset);
+            w.set_machine_scope(Some("far".into()));
+            w.click_space_chip(SpaceFilter::new(Some("far"), "space"), cx);
+            assert!(w.shows_host(Some("far")) && w.local_hidden());
+            if preset == "recent" {
+                w.machines[0].view.lock().unwrap().link = Link::Offline("lost".into());
+            }
+            w.show_home(window, cx);
+            assert!(w.shows_host(None));
+            assert!(!w.local_hidden(), "{preset} still hides local rows");
+            assert!(w.sidebar.space_filter.is_none());
+            let rows = w.sidebar_rows(w.space_filter(), w.sidebar.preset().group);
+            assert_eq!(rows.open[0].0.id, "history");
+            assert_eq!(w.in_front(cx).as_deref(), Some("history"));
+        }
+        // A separate sidebar choice still belongs to the user.
+        w.draw_host("far".into(), cx);
+        w.sidebar.space_filter = Some(SpaceFilter::local("space".into()));
+        w.show_home(window, cx);
+        assert_eq!(w.space_filter(), Some("space"));
+        w.machines.push(alias("other"));
+        w.draw_host("far".into(), cx);
+        w.set_machine_scope(Some("other".into()));
+        w.show_home(window, cx);
+        assert_eq!(w.machine_scope(), Some(1));
+    });
+}
+
+#[gpui::test]
+fn returning_to_the_board_after_a_live_jump_keeps_the_original_route(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    let local = bench(cx, "here", fibo_core::sample::every_state());
+    let ssh = bench(cx, "same-instance", Workspace::default());
+    let relay = bench(cx, "same-instance", Workspace::default());
+    local.update_in(cx, |w, window, cx| {
+        w.store.begin_busy(None);
+        w.machines = vec![alias("ssh"), alias("relay")];
+        w.hosts.views = vec![("ssh".into(), ssh), ("relay".into(), relay)];
+        w.refresh_remote_waiting();
+        w.open_space_tab("space", cx);
+        for (notice, retired) in [(false, false), (true, false), (true, true)] {
+            w.draw_host("relay".into(), cx);
+            w.show_overview(cx);
+            assert_eq!(w.hosts.behind_board.as_deref(), Some("relay"));
+            if notice {
+                w.open_notice("error", window, cx);
+            } else {
+                w.next_waiting(window, cx);
+            }
+            assert!(!w.nav.overview() && w.nav.focused.is_some());
+            if retired {
+                w.nav.trail.retire_host("relay");
+            }
+            w.go_back(window, cx);
+            assert!(w.board_in_front());
+            w.leave_overview(cx);
+            assert_eq!(w.hosts.showing.as_deref(), (!retired).then_some("relay"));
+        }
+    });
+}
+
+#[gpui::test]
 fn audit_parity_disconnection_drops_only_its_session_editor(cx: &mut TestAppContext) {
     let cx = cx.add_empty_window();
     let local = bench(cx, "here", audit_active());

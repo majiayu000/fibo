@@ -13,6 +13,7 @@ impl Workbench {
         });
         Spot {
             host: self.hosts.showing.clone(),
+            behind_board: self.hosts.behind_board.clone(),
             hosted: self
                 .front_remote_history(cx)
                 .map(|(_, id)| HostedSpot::History(id))
@@ -183,6 +184,7 @@ impl Workbench {
         self.reveal_machine(None, Some(&space));
         if overview {
             self.leave_host(cx);
+            self.hosts.behind_board = to.behind_board;
             self.nav.space = space;
             // The tab under the board, too: leaving it shows the panes of nav.tab.
             if let Some(tab) = tab.filter(|t| self.workspace.tabs.iter().any(|w| w.id == *t)) {

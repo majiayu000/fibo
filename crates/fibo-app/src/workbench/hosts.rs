@@ -509,6 +509,10 @@ impl Workbench {
     /// 「← 本机」: this window's own workbench again.
     pub(super) fn show_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reveal_workbench(cx);
+        // Leave a separately chosen sidebar filter alone.
+        if self.sidebar.machine_scope == self.hosts.showing && self.machine_scope().is_some() {
+            self.set_machine_scope(None);
+        }
         if self.put_away(cx) {
             self.track_seen(cx);
         }
