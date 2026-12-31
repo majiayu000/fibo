@@ -382,6 +382,8 @@ impl Workbench {
                 .map(|s| s.id.clone());
             if let Some(id) = next {
                 self.select_space(&id);
+                let front = self.nav.tab.clone();
+                self.resuming.held = front.filter(|id| holds_lost(&self.workspace, id));
             }
         }
     }
