@@ -315,7 +315,7 @@ export default function Inbox() {
   // A layout event can arrive after the moved buttons have already painted.
   useLayoutEffect(() => {
     measureCards(cells, 0);
-  }, [cells, rows]);
+  }, [cells, rows, headerH]);
 
   const renderRow = useCallback(
     ({ item: row }: ListRenderItemInfo<HomeRow>) => {
