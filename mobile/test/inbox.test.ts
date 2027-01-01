@@ -2,7 +2,7 @@
 // And it reads 要你处理 off the host, so what the host brings back shows here too.
 import { describe, expect, test } from 'bun:test';
 import type { Card, Machine } from '../src/remote/hub';
-import { HOLD_NONE, RUNNING_PREVIEW, asksElsewhere, asksElsewhereLine, connectionLine, elsewhereLine, namesComputer, pulse, offlineRows, runningShown, searchCards, SCROLL_QUIET_MS, SETTLE_MS, TOUCH_LIMIT_MS, arrange, cardPlace, foldLabel, holdLeft, restLabel, revealX, settleLeft, settleNext, shelve, sort } from '../src/ui/inbox';
+import { HOLD_NONE, RUNNING_PREVIEW, asksElsewhere, asksElsewhereLine, connectionLine, elsewhereLine, namesComputer, pulse, offlineRows, runningShown, searchCards, SCROLL_QUIET_MS, SETTLE_MS, TOUCH_LIMIT_MS, arrange, cardPlace, measureWebCards, foldLabel, holdLeft, restLabel, revealX, settleLeft, settleNext, shelve, sort } from '../src/ui/inbox';
 import { spaceName } from '../src/ui/status';
 
 const card = (id: string, status: string, updated = 0, more: Partial<Card> = {}) =>
@@ -100,6 +100,22 @@ describe('a tap right after a change does nothing', () => {
     const first = settleNext(null, cardPlace(95, 1, '271/310/172'), 1000);
     const moved = settleNext(first, cardPlace(95, 1, '289/310/172'), 5000);
     expect(settleLeft(moved, 5000)).toBe(SETTLE_MS);
+  });
+  test('web reports a resize only for the first card, not the one it pushes down', () => {
+    const place = ['', ''];
+    const cells = new Map([0, 1].map((i) => [i, {
+      node: { offsetTop: 100 + i * 190, offsetWidth: 320, offsetHeight: 190 },
+      setLayout: (box: string) => { place[i] = box; },
+    }]));
+    measureWebCards(cells, 0);
+    const before = settleNext(null, cardPlace(96, 1, place[1]), 1000);
+    cells.get(0)!.node.offsetHeight += 22;
+    cells.get(1)!.node.offsetTop += 22;
+    measureWebCards(cells, 0);
+    const moved = settleNext(before, cardPlace(96, 1, place[1]), 5000);
+    expect(settleLeft(moved, 5000)).toBe(SETTLE_MS);
+    measureWebCards(cells, 0);
+    expect(settleNext(moved, cardPlace(96, 1, place[1]), 5400)).toBe(moved);
   });
   test('new content or a new place starts the wait again', () => {
     const s = settleNext(null, 'push|y:0', 1000);

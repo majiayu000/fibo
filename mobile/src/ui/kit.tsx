@@ -11,6 +11,7 @@ import {
   Text,
   type TextStyle,
   View,
+  type ViewProps,
   type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -117,6 +118,15 @@ export function Nav({
       {right}
     </View>
   );
+}
+
+// A tap in a disabled button group must not open the conversation beneath it.
+// Web dispatches click separately from the native responder negotiation.
+export function guardRowPress(disabled: boolean): Pick<ViewProps, 'onStartShouldSetResponder' | 'onClick'> {
+  return {
+    onStartShouldSetResponder: () => disabled,
+    onClick: disabled && Platform.OS === 'web' ? (e) => e.stopPropagation() : undefined,
+  };
 }
 
 /** A rounded button: outlined, or filled with ink when `primary`. */

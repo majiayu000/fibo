@@ -27,7 +27,7 @@ import { cardTitle } from '@/ui/format';
 import { sameHomeHub } from '@/ui/homeHub';
 import { type HomeRow, buildHomeRows, homeRowKey } from '@/ui/homeRows';
 import { SpaceMark } from '@/ui/icons';
-import { Btn, Group, Round, TITLE_WEIGHT, Wide, mono, useTop } from '@/ui/kit';
+import { Btn, Group, Round, TITLE_WEIGHT, Wide, guardRowPress, mono, useTop } from '@/ui/kit';
 import { QuietSpaces } from '@/ui/quietspaces';
 import { Row, rowStyles, spaceName } from '@/ui/row';
 import { SpaceChips } from '@/ui/spacechips';
@@ -35,7 +35,7 @@ import { StickyBelow, StickyOffset } from '@/ui/sticky';
 import { chipSpace } from '@/ui/spaces';
 import { FiboTitle } from '@/ui/fibomark';
 import { getDraft, setDraft } from '@/store/draft';
-import { type Arranged, type Item, arrange, cardPlace, connectionLine, foldLabel, namesComputer, pulse, restLabel, shelve } from '@/ui/inbox';
+import { type Arranged, type Item, type WebCardCells, arrange, cardPlace, connectionLine, foldLabel, measureWebCards, namesComputer, pulse, restLabel, shelve } from '@/ui/inbox';
 import { type Shown, chatParams } from '@/ui/others';
 import { TabBar } from '@/ui/tabs';
 import { statusColor } from '@/ui/status';
@@ -61,20 +61,30 @@ function run(p: Promise<unknown>) {
 const selectHomeHub = (state: HubState): HubState => state;
 
 const CardPlace = createContext('');
+const WebCards = createContext<WebCardCells | null>(null);
 type HomeCellProps = Pick<ViewProps, 'children' | 'onFocusCapture' | 'onLayout' | 'style'> & { item: HomeRow };
 
 function HomeCell({ item, style, children, onLayout, onFocusCapture }: HomeCellProps) {
   const offset = useContext(StickyOffset);
   const [layout, setLayout] = useState('');
+  const web = useContext(WebCards);
+  const index = item.kind === 'pinned' ? item.index : -1;
+  const attach = useCallback((node: ComponentRef<typeof View> | null) => {
+    if (node) web?.set(index, { node, setLayout });
+    else web?.delete(index);
+  }, [index, web]);
   // Measure the list cell. A sibling wrapping above moves it, but not the row inside it.
   if (item.kind === 'pinned') {
     const measure = (event: LayoutChangeEvent) => {
-      const { y, width, height } = event.nativeEvent.layout;
-      setLayout(`${y}/${width}/${height}`);
+      if (web) measureWebCards(web, item.index);
+      else {
+        const { y, width, height } = event.nativeEvent.layout;
+        setLayout(`${y}/${width}/${height}`);
+      }
       onLayout?.(event);
     };
     return (
-      <View onLayout={measure} onFocusCapture={onFocusCapture} style={style}>
+      <View ref={web ? attach : undefined} onLayout={measure} onFocusCapture={onFocusCapture} style={style}>
         <CardPlace value={cardPlace(offset, item.index, layout)}>{children}</CardPlace>
       </View>
     );
@@ -138,7 +148,7 @@ function ApprovalRow({ m, c, t, place, named }: Item & { t: Theme; place: string
         </Text>
       )}
       {/* While off, a tap here stops here: it does not fall through and open the conversation. */}
-      <View style={s.act} onStartShouldSetResponder={() => off}>
+      <View style={s.act} {...guardRowPress(off)}>
         {buttons.map((b) =>
           b === 'allow' ? (
             <Btn tall key={b} primary label={tr('允许')} disabled={off} onPress={() => answer(() => approve(m.id, c, ask))} />
@@ -149,6 +159,7 @@ function ApprovalRow({ m, c, t, place, named }: Item & { t: Theme; place: string
               tall
               key={b}
               primary={b === 'whole'}
+              disabled={can && !settled.ready}
               label={b === 'whole' ? tr('看全文') : tr('详情')}
               onPress={() => router.push({ pathname: '/approve', params: { machine: m.id, terminal: c.id } })}
             />
@@ -252,6 +263,7 @@ export default function Inbox() {
   const [allRunning, setAllRunning] = useState(false);
   // The header floats over the list; until it is measured, roughly its height on a phone.
   const [headerH, setHeaderH] = useState(top + 112);
+  const webCards = useMemo<WebCardCells | null>(() => Platform.OS === 'web' ? new Map() : null, []);
   const blurTarget = useRef<ComponentRef<typeof View> | null>(null);
   const [undo, setUndo] = useState<{ text: string; back: () => void } | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -461,25 +473,27 @@ export default function Inbox() {
       <View style={{ flex: 1 }} {...hold.touch}>
         <BlurTargetView ref={blurTarget} style={{ flex: 1, backgroundColor: t.bg }}>
           <StickyOffset value={headerH}>
-            <FlatList
-              data={rows}
-              keyExtractor={homeRowKey}
-              renderItem={renderRow}
-              // Android disables clipping for sticky headers. Keep it off while
-              // empty too, so the first group never swaps out detached rows.
-              removeClippedSubviews={Platform.OS === 'android' ? false : undefined}
-              contentContainerStyle={{ paddingTop: headerH + 4, paddingBottom: undo ? 72 : 16 }}
-              scrollIndicatorInsets={{ top: headerH }}
-              onScroll={hold.onScroll}
-              scrollEventThrottle={32}
-              keyboardShouldPersistTaps="handled"
-              stickyHeaderIndices={Platform.OS === 'web' ? undefined : stickyIndices}
-              StickyHeaderComponent={Platform.OS === 'web' ? undefined : (StickyBelow as never)}
-              CellRendererComponent={HomeCell}
-              initialNumToRender={16}
-              maxToRenderPerBatch={12}
-              windowSize={7}
-            />
+            <WebCards value={webCards}>
+              <FlatList
+                data={rows}
+                keyExtractor={homeRowKey}
+                renderItem={renderRow}
+                // Android disables clipping for sticky headers. Keep it off while
+                // empty too, so the first group never swaps out detached rows.
+                removeClippedSubviews={Platform.OS === 'android' ? false : undefined}
+                contentContainerStyle={{ paddingTop: headerH + 4, paddingBottom: undo ? 72 : 16 }}
+                scrollIndicatorInsets={{ top: headerH }}
+                onScroll={hold.onScroll}
+                scrollEventThrottle={32}
+                keyboardShouldPersistTaps="handled"
+                stickyHeaderIndices={Platform.OS === 'web' ? undefined : stickyIndices}
+                StickyHeaderComponent={Platform.OS === 'web' ? undefined : (StickyBelow as never)}
+                CellRendererComponent={HomeCell}
+                initialNumToRender={16}
+                maxToRenderPerBatch={12}
+                windowSize={7}
+              />
+            </WebCards>
           </StickyOffset>
         </BlurTargetView>
         {/* Over the list, after it: a blur drawn before the list it blurs does not update. */}

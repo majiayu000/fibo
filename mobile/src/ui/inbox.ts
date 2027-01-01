@@ -254,6 +254,18 @@ export const TOUCH_LIMIT_MS = 10_000;
 /** The header and index are known at render time. Native layout also catches a taller card above. */
 export const cardPlace = (header: number, nth: number, layout: string) => `${header}/${nth}/${layout}`;
 
+// React Native Web reports size changes, but a following cell can move without resizing.
+export type WebCardCells = Map<number, {
+  node: Pick<HTMLElement, 'offsetTop' | 'offsetWidth' | 'offsetHeight'>;
+  setLayout: (box: string) => void;
+}>;
+
+export function measureWebCards(cells: WebCardCells, from: number) {
+  for (const [i, { node, setLayout }] of cells) {
+    if (i >= from) setLayout(`${node.offsetTop}/${node.offsetWidth}/${node.offsetHeight}`);
+  }
+}
+
 /** What the content under a card's buttons was, and when it last changed. */
 export type Settle = { key: string; at: number };
 
