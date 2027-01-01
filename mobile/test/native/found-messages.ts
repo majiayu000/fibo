@@ -1,5 +1,6 @@
 // The real section, drawn once per state, with only what it reaches outside itself replaced.
 import { mock } from 'bun:test';
+import assert from 'node:assert/strict';
 import { rn } from '../rn';
 import '../lang';
 
@@ -16,17 +17,23 @@ const { FoundMessages } = await import('../../src/ui/foundMessages');
 
 type Node = { type?: unknown; props?: Record<string, unknown> };
 const all = (n: unknown): Node[] => Array.isArray(n) ? n.flatMap(all) : n && typeof n === 'object' ? [n as Node, ...all((n as Node).props?.children)] : [];
-const hit = (session: string, more = {}) => ({ session, title: session, space: 's', cwd: '/x', agent: 'claude', agent_name: 'Claude Code', at: 1, role: 'agent', text: 'x', ...more });
+const hit = (session: string, more = {}) => ({ session, title: session, space: 's', cwd: '/x', agent: 'claude', agent_name: 'Claude Code', at: 1, role: 'agent', text: 'Café 手机', ...more });
 const place = (more: object) => ({ status: 'done', hits: [], next: null, error: '', ...more });
 const draw = (p: unknown, m: object = {}, named = false, space: string | null = null) => all(FoundMessages({
   m: { id: 'mac', name: 'Mac', status: 'online', ops: ['search'], cards: [{ id: 't1', session: 'one' }], spaces: { s: 'fibo' }, ...m },
-  place: p, query: 'x', space, named, onMore: () => undefined,
+  place: p, query: 'Café 手机', space, named, onMore: () => undefined,
 } as never));
 const words = (nodes: Node[]) => nodes.flatMap((n) =>
   n.type === 'Btn' ? [`[${n.props!.label as string}]`] : n.type === 'Text' && typeof n.props?.children === 'string' ? [n.props.children] : []);
 
-const shown = draw(place({ hits: [hit('one', { terminal: 't1' }), hit('s2', { terminal: 'gone', title: 'two' })] }));
+const shown = draw(place({ hits: [
+  hit('one', { terminal: 't1', text: '🙂 Cafe\u0301 手机', highlights: [[3, 11]] }),
+  hit('s2', { terminal: 'gone', title: 'two' }),
+] }));
 const rows = shown.filter((n) => typeof n.type === 'function').map((n) => (n.type as (p: unknown) => Node)(n.props));
+// With or without offsets, show each passage in its original spelling.
+const bold = (r: Node) => words(all(r).filter((n) => (n.props?.style as { fontWeight?: string })?.fontWeight === '600'));
+assert.deepEqual(rows.map(bold), [['Cafe\u0301 手机'], ['Café 手机']]);
 for (const r of rows) (r.props!.onPress as () => void)();
 console.log(JSON.stringify({
   asked: words(draw(undefined)),

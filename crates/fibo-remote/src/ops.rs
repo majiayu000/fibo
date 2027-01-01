@@ -629,6 +629,9 @@ pub enum Op {
     /// to 20, at most 50.
     Search {
         query: String,
+        /// The phone's space chip (a display name, not an id). Older machines ignore it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        space_name: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         before: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

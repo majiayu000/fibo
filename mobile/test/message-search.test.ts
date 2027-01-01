@@ -106,4 +106,15 @@ describe('a found message', () => {
     expect(on('a[0].(b) and a[0]x(b)', 'a[0].(b)')).toEqual(['a[0].(b)']);
     expect(pieces('没有它', 'zz')).toEqual([{ text: '没有它', on: false }]);
   });
+
+  test('uses the host’s offsets in the original passage for both spellings', () => {
+    const text = '🙂 Cafe\u0301 手机 / Café 手机!';
+    for (const query of ['Café 手机', 'Cafe\u0301 手机']) {
+      const parts = pieces(text, query, [[3, 11], [14, 21]]);
+      expect(parts.map((p) => p.text).join('')).toBe(text);
+      expect(parts.filter((p) => p.on).map((p) => p.text)).toEqual(['Cafe\u0301 手机', 'Café 手机']);
+    }
+    expect(pieces('同同', '同', [[0, 1], [1, 2]])).toEqual([{ text: '同', on: true }, { text: '同', on: true }]);
+    expect(pieces('hidden', 'hidden', [])).toEqual([{ text: 'hidden', on: false }]);
+  });
 });

@@ -351,6 +351,7 @@ fn sample_found() -> Found {
             at: 1_765_000_000,
             role: Speaker::Agent,
             text: "…the contract tests pass…".into(),
+            highlights: vec![[5, 13]],
         }],
         next: Some("cursor".into()),
     }
@@ -645,6 +646,13 @@ fn dto_top_level_fields_and_samples_match_contract() {
     assert_eq!(handover, sample_handover());
     let found: Found = serde_json::from_value(vector["samples"]["found"].clone()).unwrap();
     assert_eq!(found, sample_found());
+    let mut old = vector["samples"]["found"].clone();
+    old["matches"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("highlights");
+    let old: Found = serde_json::from_value(old).unwrap();
+    assert!(old.matches[0].highlights.is_empty());
 
     for kind in vector["wait_kinds"].as_array().unwrap() {
         let decoded: WaitKind = serde_json::from_value(kind.clone()).unwrap();
