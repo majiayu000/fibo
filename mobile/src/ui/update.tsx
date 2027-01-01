@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { answerFirst, oops } from '../actions';
 import type { Card } from '../remote/hub';
-import { Btn, mono } from './kit';
+import { Btn, guardRowPress, mono } from './kit';
 import { updateWords } from './parse';
 import { agentName } from './status';
 import { useTheme } from './theme';
@@ -34,7 +34,7 @@ export function UpdateAsk({ machine, device, card, can, place = '' }: { machine:
       </Text>
       <Text style={{ color: t.dim, fontSize: 13, lineHeight: 19 }}>{words.means}</Text>
       {can && device && card.wait_instance ? (
-        <View style={{ flexDirection: 'row', gap: 8 }} onStartShouldSetResponder={() => !settled.ready}>
+        <View style={{ flexDirection: 'row', gap: 8 }} {...guardRowPress(busy || !settled.ready)}>
           <Btn primary label={tr('跳过这次')} disabled={busy || !settled.ready} onPress={() => answer(false)} />
           <Btn label={tr('现在更新')} disabled={busy || !settled.ready} onPress={() => answer(true)} />
         </View>

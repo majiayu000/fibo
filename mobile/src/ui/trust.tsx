@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { answerFirst, oops } from '../actions';
 import type { Card } from '../remote/hub';
-import { Btn, mono } from './kit';
+import { Btn, guardRowPress, mono } from './kit';
 import { trustWords } from './parse';
 import { agentName } from './status';
 import { useTheme } from './theme';
@@ -33,7 +33,7 @@ export function TrustAsk({ machine, device, card, can, place = '' }: { machine: 
       </Text>
       <Text style={{ color: t.dim, fontSize: 13, lineHeight: 19 }}>{words.means}</Text>
       {can && device && card.wait_instance ? (
-        <View style={{ flexDirection: 'row', gap: 8 }} onStartShouldSetResponder={() => !settled.ready}>
+        <View style={{ flexDirection: 'row', gap: 8 }} {...guardRowPress(busy || !settled.ready)}>
           <Btn primary label={tr('信任这个文件夹')} disabled={busy || !settled.ready} onPress={() => answer(true)} />
           <Btn label={tr('不信任')} disabled={busy || !settled.ready} onPress={() => answer(false)} />
         </View>

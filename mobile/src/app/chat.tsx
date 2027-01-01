@@ -709,11 +709,11 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
           <View style={{ flexDirection: 'row', gap: 8 }}>
             {answerButtons.map((b) =>
               b === 'allow' ? (
-                <Btn key={b} primary label={tr('允许')} disabled={!settled.ready} onPress={() => settled.passes() && approve(machine, card, ask).catch((e) => oops(e.message))} />
+                <Btn tall key={b} primary label={tr('允许')} disabled={!settled.ready} onPress={() => settled.passes() && approve(machine, card, ask).catch((e) => oops(e.message))} />
               ) : b === 'deny' ? (
-                <Btn key={b} label={tr('拒绝')} disabled={!settled.ready} onPress={() => settled.passes() && deny(machine, card, ask).catch((e) => oops(e.message))} />
+                <Btn tall key={b} label={tr('拒绝')} disabled={!settled.ready} onPress={() => settled.passes() && deny(machine, card, ask).catch((e) => oops(e.message))} />
               ) : (
-                <Btn key={b} primary={b === 'whole'} label={b === 'whole' ? tr('看全文') : tr('详情')} onPress={() => router.push({ pathname: '/approve', params: { machine, terminal } })} />
+                <Btn tall key={b} primary={b === 'whole'} label={b === 'whole' ? tr('看全文') : tr('详情')} onPress={() => router.push({ pathname: '/approve', params: { machine, terminal } })} />
               ),
             )}
           </View>

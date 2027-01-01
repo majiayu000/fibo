@@ -22,13 +22,13 @@ export function ChatNav({ m, c, live, named, right }: { m?: Machine; c?: Shown; 
       title={c ? cardTitle(c) : tr('对话')}
       sub={
         <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
-          <Text numberOfLines={1} style={{ fontSize: 12, color: t.dim, flexShrink: 1 }}>
+          <Text numberOfLines={1} style={{ fontSize: 12, color: t.dim, flexGrow: 1, flexShrink: 1 }}>
             {[m && c ? spaceName(m, c) : '', named ? m?.name : '', c?.branch].filter(Boolean).join(' · ')}
           </Text>
           {c && live && (
             <>
               <Text style={{ fontSize: 12, color: t.dim, flexShrink: 0, marginHorizontal: 3 }}>·</Text>
-              <RunningWord c={c} color={statusColor(c, t)} style={{ fontSize: 12, flexShrink: 0 }} />
+              <RunningWord c={c} color={statusColor(c, t)} style={{ fontSize: 12, flexGrow: 12, maxWidth: '72%' }} />
             </>
           )}
         </View>

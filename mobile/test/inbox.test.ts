@@ -2,7 +2,7 @@
 // And it reads 要你处理 off the host, so what the host brings back shows here too.
 import { describe, expect, test } from 'bun:test';
 import type { Card, Machine } from '../src/remote/hub';
-import { HOLD_NONE, RUNNING_PREVIEW, asksElsewhere, asksElsewhereLine, connectionLine, elsewhereLine, namesComputer, pulse, offlineRows, runningShown, searchCards, SCROLL_QUIET_MS, SETTLE_MS, TOUCH_LIMIT_MS, arrange, foldLabel, holdLeft, restLabel, revealX, settleLeft, settleNext, shelve, sort } from '../src/ui/inbox';
+import { HOLD_NONE, RUNNING_PREVIEW, asksElsewhere, asksElsewhereLine, connectionLine, elsewhereLine, namesComputer, pulse, offlineRows, runningShown, searchCards, SCROLL_QUIET_MS, SETTLE_MS, TOUCH_LIMIT_MS, arrange, cardPlace, measureCards, foldLabel, holdLeft, restLabel, revealX, settleLeft, settleNext, shelve, sort } from '../src/ui/inbox';
 import { spaceName } from '../src/ui/status';
 
 const card = (id: string, status: string, updated = 0, more: Partial<Card> = {}) =>
@@ -86,6 +86,38 @@ describe('a tap right after a change does nothing', () => {
   test('the same content does not start over, however often it redraws', () => {
     const s = settleNext(null, 'k', 1000);
     expect(settleNext(s, 'k', 5000)).toBe(s);
+  });
+  test('a wrapping summary moves an otherwise unchanged approval card', () => {
+    const at = (height: number) => cardPlace(height, 0, '99/310/172');
+    const original = settleNext(null, at(95), 1000);
+    expect(settleNext(original, at(95), 5000)).toBe(original);
+    const moved = settleNext(original, at(111), 5000);
+    expect(settleLeft(moved, 5000)).toBe(SETTLE_MS);
+    expect(settleLeft(moved, 5000 + SETTLE_MS - 1)).toBe(1);
+    expect(settleLeft(moved, 5000 + SETTLE_MS)).toBe(0);
+  });
+  test('another card growing above moves the second card without changing its index or height', () => {
+    const first = settleNext(null, cardPlace(95, 1, '271/310/172'), 1000);
+    const moved = settleNext(first, cardPlace(95, 1, '289/310/172'), 5000);
+    expect(settleLeft(moved, 5000)).toBe(SETTLE_MS);
+  });
+  test('measure a pushed card before the resize event, then keep the original deadline', () => {
+    const place = ['', ''];
+    const cells = new Map([0, 1].map((i) => [i, {
+      node: { offsetTop: 100 + i * 190, offsetWidth: 320, offsetHeight: 190 },
+      setLayout: (box: string) => { place[i] = box; },
+    }]));
+    measureCards(cells, 0);
+    const before = settleNext(null, cardPlace(96, 1, place[1]), 1000);
+    cells.get(0)!.node.offsetHeight += 22;
+    cells.get(1)!.node.offsetTop += 22;
+    measureCards(cells, 0);
+    const moved = settleNext(before, cardPlace(96, 1, place[1]), 5000);
+    expect(settleLeft(moved, 5000)).toBe(SETTLE_MS);
+    measureCards(cells, 0);
+    const notified = settleNext(moved, cardPlace(96, 1, place[1]), 5400);
+    expect(notified).toBe(moved);
+    expect(settleLeft(notified, 5000 + SETTLE_MS)).toBe(0);
   });
   test('new content or a new place starts the wait again', () => {
     const s = settleNext(null, 'push|y:0', 1000);

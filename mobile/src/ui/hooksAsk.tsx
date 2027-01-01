@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { answerFirst, oops } from '../actions';
 import type { Card } from '../remote/hub';
-import { Btn } from './kit';
+import { Btn, guardRowPress } from './kit';
 import { hooksWords } from './parse';
 import { agentName } from './status';
 import { useTheme } from './theme';
@@ -31,7 +31,7 @@ export function HooksAsk({ machine, device, card, can, place = '' }: { machine: 
       <Text style={{ color: t.text, fontSize: 14, lineHeight: 20 }}>{words.ask}</Text>
       <Text style={{ color: t.dim, fontSize: 13, lineHeight: 19 }}>{words.means}</Text>
       {can && device && card.wait_instance ? (
-        <View style={{ flexDirection: 'row', gap: 8 }} onStartShouldSetResponder={() => !settled.ready}>
+        <View style={{ flexDirection: 'row', gap: 8 }} {...guardRowPress(busy || !settled.ready)}>
           <Btn primary label={tr('先不用，继续')} disabled={busy || !settled.ready} onPress={skip} />
         </View>
       ) : (

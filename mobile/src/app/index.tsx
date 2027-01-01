@@ -4,8 +4,8 @@
 // wrote while a computer was away waits under 「未发送」. Chips under the title show one space
 // alone; spaces put aside on the computer are named at the foot, each can be taken back.
 import { router } from 'expo-router';
-import { type ComponentRef, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, type LayoutChangeEvent, type ListRenderItemInfo, Platform, Pressable, type StyleProp, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import { type ComponentRef, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, type LayoutChangeEvent, type ListRenderItemInfo, Platform, Pressable, StyleSheet, Text, View, type ViewProps } from 'react-native';
 import { BlurTargetView } from 'expo-blur';
 import { approve, canAnswer, canMarkDone, canSettle, deny, oops, settle } from '@/actions';
 import { tr } from '@/i18n';
@@ -27,7 +27,7 @@ import { cardTitle } from '@/ui/format';
 import { sameHomeHub } from '@/ui/homeHub';
 import { type HomeRow, buildHomeRows, homeRowKey } from '@/ui/homeRows';
 import { SpaceMark } from '@/ui/icons';
-import { Btn, Group, Round, TITLE_WEIGHT, Wide, mono, useTop } from '@/ui/kit';
+import { Btn, Group, Round, TITLE_WEIGHT, Wide, guardRowPress, mono, useTop } from '@/ui/kit';
 import { QuietSpaces } from '@/ui/quietspaces';
 import { Row, rowStyles, spaceName } from '@/ui/row';
 import { SpaceChips } from '@/ui/spacechips';
@@ -35,7 +35,7 @@ import { StickyBelow, StickyOffset } from '@/ui/sticky';
 import { chipSpace } from '@/ui/spaces';
 import { FiboTitle } from '@/ui/fibomark';
 import { getDraft, setDraft } from '@/store/draft';
-import { type Arranged, type Item, arrange, connectionLine, foldLabel, namesComputer, pulse, restLabel, shelve } from '@/ui/inbox';
+import { type Arranged, type Item, type CardCells, arrange, cardPlace, connectionLine, foldLabel, measureCards, namesComputer, pulse, restLabel, shelve } from '@/ui/inbox';
 import { type Shown, chatParams } from '@/ui/others';
 import { TabBar } from '@/ui/tabs';
 import { statusColor } from '@/ui/status';
@@ -60,24 +60,41 @@ function run(p: Promise<unknown>) {
 
 const selectHomeHub = (state: HubState): HubState => state;
 
-type WebStickyCellProps = Readonly<{
-  cellKey: string;
-  children?: ReactNode;
-  index: number;
-  item: HomeRow;
-  onLayout?: (event: LayoutChangeEvent) => void;
-  style?: StyleProp<ViewStyle>;
-}>;
+const CardPlace = createContext('');
+const PinnedCells = createContext<CardCells | null>(null);
+type HomeCellProps = Pick<ViewProps, 'children' | 'onFocusCapture' | 'onLayout' | 'style'> & { item: HomeRow };
 
-// On web, react-native-web ignores StickyHeaderComponent and fixes sticky headers at top: 0.
-// Applying CSS sticky directly on the cell wrapper sticks group headers below the floating header.
-function WebStickyCell({ item, style, children, onLayout }: WebStickyCellProps) {
+function HomeCell({ item, style, children, onLayout, onFocusCapture }: HomeCellProps) {
   const offset = useContext(StickyOffset);
-  const stickyStyle = item.kind === 'group'
+  const [layout, setLayout] = useState('');
+  const cells = useContext(PinnedCells);
+  const index = item.kind === 'pinned' ? item.index : -1;
+  const attach = useCallback((node: ComponentRef<typeof View> | null) => {
+    if (node) cells?.set(index, { node, setLayout });
+    else cells?.delete(index);
+  }, [index, cells]);
+  // Measure the list cell. A sibling wrapping above moves it, but not the row inside it.
+  if (item.kind === 'pinned') {
+    const measure = (event: LayoutChangeEvent) => {
+      if (Platform.OS === 'web' && cells) measureCards(cells, item.index);
+      else {
+        const { y, width, height } = event.nativeEvent.layout;
+        setLayout(`${Math.round(y)}/${Math.round(width)}/${Math.round(height)}`);
+      }
+      onLayout?.(event);
+    };
+    return (
+      <View ref={attach} onLayout={measure} onFocusCapture={onFocusCapture} style={style}>
+        <CardPlace value={cardPlace(offset, item.index, layout)}>{children}</CardPlace>
+      </View>
+    );
+  }
+  // Web ignores StickyHeaderComponent. Stick its group cells below the floating header.
+  const stickyStyle = Platform.OS === 'web' && item.kind === 'group'
     ? ({ position: 'sticky', top: offset, zIndex: 10 } as never)
     : undefined;
   return (
-    <View onLayout={onLayout} style={[style, stickyStyle]}>
+    <View onLayout={onLayout} onFocusCapture={onFocusCapture} style={[style, stickyStyle]}>
       {children}
     </View>
   );
@@ -131,16 +148,18 @@ function ApprovalRow({ m, c, t, place, named }: Item & { t: Theme; place: string
         </Text>
       )}
       {/* While off, a tap here stops here: it does not fall through and open the conversation. */}
-      <View style={s.act} onStartShouldSetResponder={() => off}>
+      <View style={s.act} {...guardRowPress(off)}>
         {buttons.map((b) =>
           b === 'allow' ? (
-            <Btn key={b} primary label={tr('允许')} disabled={off} onPress={() => answer(() => approve(m.id, c, ask))} />
+            <Btn tall key={b} primary label={tr('允许')} disabled={off} onPress={() => answer(() => approve(m.id, c, ask))} />
           ) : b === 'deny' ? (
-            <Btn key={b} label={tr('拒绝')} disabled={off} onPress={() => answer(() => deny(m.id, c, ask))} />
+            <Btn tall key={b} label={tr('拒绝')} disabled={off} onPress={() => answer(() => deny(m.id, c, ask))} />
           ) : (
             <Btn
+              tall
               key={b}
               primary={b === 'whole'}
+              disabled={can && !settled.ready}
               label={b === 'whole' ? tr('看全文') : tr('详情')}
               onPress={() => router.push({ pathname: '/approve', params: { machine: m.id, terminal: c.id } })}
             />
@@ -162,14 +181,10 @@ function completion({ m, c }: Item, onSettle: Settler) {
   );
 }
 
-function Swiped({ m, c, t, last, nth, named, boxed, onSettle }: Item & { t: Theme; last?: boolean; nth?: string; named: boolean; boxed?: boolean; onSettle: Settler }) {
+function Swiped({ m, c, t, last, named, boxed, onSettle }: Item & { t: Theme; last?: boolean; named: boolean; boxed?: boolean; onSettle: Settler }) {
   const can = canMarkDone(m, c);
   const online = m.status === 'online';
-  const buttons = online && Boolean(c.trust || c.update || c.hooks || c.approval);
-  // Which card it is, where it sits and how tall: its buttons are somewhere else if any changes.
-  // The count is known at once; the layout comes a moment later, and only native reports a move.
-  const [laid, setLaid] = useState('');
-  const place = `${nth}/${laid}`;
+  const place = useContext(CardPlace);
   const body = c.trust && online ? (
     <Row m={m} c={c} named={named} boxed onPress={() => open(m, c)}>
       <TrustAsk machine={m.id} device={m.link.device} card={c} can={supports(m, 'trust')} place={place} />
@@ -185,25 +200,15 @@ function Swiped({ m, c, t, last, nth, named, boxed, onSettle }: Item & { t: Them
   ) : c.approval && online ? <ApprovalRow m={m} c={c} t={t} place={place} named={named} /> : (
     <Row m={m} c={c} last={last} named={named} boxed={boxed} onPress={() => open(m, c)} action={completion({ m, c }, onSettle)} />
   );
+  if (!can) return body;
   return (
-    <View
-      onLayout={(e) => {
-        const { y, height } = e.nativeEvent.layout;
-        if (buttons) setLaid(`${y}/${height}`);
-      }}
+    <Swipe
+      left={{ label: tr('标记完成'), color: t.okBg, fg: t.ok, run: () => onSettle(m, c, 'done') }}
+      // An ended one does not come back in an hour: nothing would put it before you again.
+      right={c.other === 'ended' ? undefined : { label: tr('稍后提醒'), color: t.waitBg, fg: t.wait, run: () => onSettle(m, c, 'deferred') }}
     >
-      {can ? (
-        <Swipe
-          left={{ label: tr('标记完成'), color: t.okBg, fg: t.ok, run: () => onSettle(m, c, 'done') }}
-          // An ended one does not come back in an hour: nothing would put it before you again.
-          right={c.other === 'ended' ? undefined : { label: tr('稍后提醒'), color: t.waitBg, fg: t.wait, run: () => onSettle(m, c, 'deferred') }}
-        >
-          {body}
-        </Swipe>
-      ) : (
-        body
-      )}
-    </View>
+      {body}
+    </Swipe>
   );
 }
 
@@ -258,6 +263,7 @@ export default function Inbox() {
   const [allRunning, setAllRunning] = useState(false);
   // The header floats over the list; until it is measured, roughly its height on a phone.
   const [headerH, setHeaderH] = useState(top + 112);
+  const cells = useMemo<CardCells>(() => new Map(), []);
   const blurTarget = useRef<ComponentRef<typeof View> | null>(null);
   const [undo, setUndo] = useState<{ text: string; back: () => void } | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -306,6 +312,11 @@ export default function Inbox() {
     [loaded, machines, shelf, unsent, view.review, runningOpen, allRunning, showLater, showDone, showEnded, showExternal],
   );
 
+  // A layout event can arrive after the moved buttons have already painted.
+  useLayoutEffect(() => {
+    measureCards(cells, 0);
+  }, [cells, rows, headerH]);
+
   const renderRow = useCallback(
     ({ item: row }: ListRenderItemInfo<HomeRow>) => {
       switch (row.kind) {
@@ -320,7 +331,7 @@ export default function Inbox() {
             </View>
           );
         case 'pinned':
-          return <Swiped m={row.item.m} c={row.item.c} t={t} nth={String(row.index)} named={named} boxed onSettle={onSettle} />;
+          return <Swiped m={row.item.m} c={row.item.c} t={t} named={named} boxed onSettle={onSettle} />;
         case 'offline':
           return <Offline m={row.machine} t={t} />;
         case 'warning':
@@ -399,7 +410,7 @@ export default function Inbox() {
               onPress={() => setAllRunning(true)}
               style={({ pressed }) => [s.more, { borderColor: t.sep }, pressed && { backgroundColor: t.well }]}
             >
-              <Text style={{ fontSize: 14, color: t.dim }}>{tr('看全部 {n} 个', { n: row.count })}</Text>
+              <Text style={{ fontSize: 14, color: t.dim, textAlign: 'center' }}>{tr('看全部 {n} 个', { n: row.count })}</Text>
             </Pressable>
           );
         case 'more-ended':
@@ -425,10 +436,12 @@ export default function Inbox() {
               >
                 <View style={rowStyles.l1}>
                   <SpaceMark name={space || '?'} id={c?.space || space || u.machine} />
-                  <Text numberOfLines={1} style={[rowStyles.where, { color: t.dim }]}>
-                    {[space, m?.name].filter(Boolean).join(' · ') || tr('电脑')}
-                  </Text>
-                  <Text style={[rowStyles.state, { color: u.error ? t.err : t.dim }]}>{u.error ? tr('没发出去') : tr('重连后发送')}</Text>
+                  <View style={rowStyles.fields}>
+                    <Text numberOfLines={1} style={[rowStyles.where, { color: t.dim }]}>
+                      {[space, m?.name].filter(Boolean).join(' · ') || tr('电脑')}
+                    </Text>
+                    <Text style={[rowStyles.state, { color: u.error ? t.err : t.dim }]}>{u.error ? tr('没发出去') : tr('重连后发送')}</Text>
+                  </View>
                 </View>
                 <Text numberOfLines={2} style={[rowStyles.title, { color: t.dim }]}>
                   {u.text}
@@ -465,25 +478,27 @@ export default function Inbox() {
       <View style={{ flex: 1 }} {...hold.touch}>
         <BlurTargetView ref={blurTarget} style={{ flex: 1, backgroundColor: t.bg }}>
           <StickyOffset value={headerH}>
-            <FlatList
-              data={rows}
-              keyExtractor={homeRowKey}
-              renderItem={renderRow}
-              // Android disables clipping for sticky headers. Keep it off while
-              // empty too, so the first group never swaps out detached rows.
-              removeClippedSubviews={Platform.OS === 'android' ? false : undefined}
-              contentContainerStyle={{ paddingTop: headerH + 4, paddingBottom: undo ? 72 : 16 }}
-              scrollIndicatorInsets={{ top: headerH }}
-              onScroll={hold.onScroll}
-              scrollEventThrottle={32}
-              keyboardShouldPersistTaps="handled"
-              stickyHeaderIndices={Platform.OS === 'web' ? undefined : stickyIndices}
-              StickyHeaderComponent={Platform.OS === 'web' ? undefined : (StickyBelow as never)}
-              CellRendererComponent={Platform.OS === 'web' ? WebStickyCell : undefined}
-              initialNumToRender={16}
-              maxToRenderPerBatch={12}
-              windowSize={7}
-            />
+            <PinnedCells value={cells}>
+              <FlatList
+                data={rows}
+                keyExtractor={homeRowKey}
+                renderItem={renderRow}
+                // Android disables clipping for sticky headers. Keep it off while
+                // empty too, so the first group never swaps out detached rows.
+                removeClippedSubviews={Platform.OS === 'android' ? false : undefined}
+                contentContainerStyle={{ paddingTop: headerH + 4, paddingBottom: undo ? 72 : 16 }}
+                scrollIndicatorInsets={{ top: headerH }}
+                onScroll={hold.onScroll}
+                scrollEventThrottle={32}
+                keyboardShouldPersistTaps="handled"
+                stickyHeaderIndices={Platform.OS === 'web' ? undefined : stickyIndices}
+                StickyHeaderComponent={Platform.OS === 'web' ? undefined : (StickyBelow as never)}
+                CellRendererComponent={HomeCell}
+                initialNumToRender={16}
+                maxToRenderPerBatch={12}
+                windowSize={7}
+              />
+            </PinnedCells>
           </StickyOffset>
         </BlurTargetView>
         {/* Over the list, after it: a blur drawn before the list it blurs does not update. */}
@@ -496,14 +511,14 @@ export default function Inbox() {
               {machines.length > 0 && (line.alert || machines.some((m) => m.status !== 'online')) ? (
                 <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push('/me')} style={s.line}>
                   <View style={[s.dotSmall, { backgroundColor: machines.some((m) => m.status === 'online') ? t.ok : t.dim }]} />
-                  <Text numberOfLines={1} style={{ fontSize: 13, color: line.alert ? t.err : t.dim, flexShrink: 1 }}>
+                  <Text numberOfLines={2} style={{ fontSize: 13, color: line.alert ? t.err : t.dim, flex: 1 }}>
                     {line.text}
                   </Text>
                 </Pressable>
               ) : machines.length > 0 ? (
                 <View style={s.line}>
                   <View style={[s.dotSmall, { backgroundColor: now.urgent ? t.wait : t.ok }]} />
-                  <Text numberOfLines={1} style={{ fontSize: 13, color: now.urgent ? t.wait : t.dim, flexShrink: 1 }}>
+                  <Text style={{ fontSize: 13, color: now.urgent ? t.wait : t.dim, flex: 1 }}>
                     {now.text}
                   </Text>
                 </View>
@@ -555,7 +570,7 @@ const s = StyleSheet.create({
   hd: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 18, paddingBottom: 10, gap: 8 },
   elsewhere: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingHorizontal: 18, borderBottomWidth: 1 },
   line: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 },
-  more: { minHeight: 44, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 1 },
+  more: { minHeight: 44, justifyContent: 'center', borderBottomWidth: 1 },
   undo: { position: 'absolute', left: 12, right: 12, bottom: 8, minHeight: 48, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingLeft: 14, paddingRight: 4 },
   undoGo: { minHeight: 44, minWidth: 64, alignItems: 'center', justifyContent: 'center' },
   cmd: { fontFamily: mono, fontSize: 13, borderRadius: 10, paddingVertical: 9, paddingHorizontal: 11, marginTop: 6, overflow: 'hidden' },
