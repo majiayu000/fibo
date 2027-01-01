@@ -150,13 +150,13 @@ export function Btn({
       style={({ pressed }) => [
         s.btn,
         { borderColor: primary ? t.act : t.line, backgroundColor: primary ? t.act : t.card },
-        tall && { minHeight: 44, flex: 1, justifyContent: 'center' },
+        tall && { minHeight: 44, minWidth: 44, flexGrow: 1, flexShrink: 1, paddingHorizontal: 3, justifyContent: 'center' },
         style,
         (pressed || disabled) && { opacity: disabled ? 0.4 : 0.7 },
       ]}
     >
       {icon && <Icon name={icon} size={16} width={2} color={fg} />}
-      <Text style={[s.btnText, { color: fg }]}>{label}</Text>
+      <Text style={[s.btnText, { color: fg }, tall && !icon && s.centerLabel]}>{label}</Text>
     </Pressable>
   );
 }
@@ -206,7 +206,7 @@ export function Wide({
       ]}
     >
       {icon && <Icon name={icon} size={18} width={2} color={look.fg} />}
-      <Text style={[s.wideText, { color: look.fg }, textStyle, wrap && { flexShrink: 1, textAlign: 'center' }]} numberOfLines={wrap ? undefined : 1} ellipsizeMode={cut}>
+      <Text style={[s.wideText, { color: look.fg }, !icon && s.centerLabel, textStyle, icon && wrap && { flexShrink: 1, textAlign: 'center' }]} numberOfLines={wrap ? undefined : 1} ellipsizeMode={cut}>
         {label}
       </Text>
     </Pressable>
@@ -294,6 +294,9 @@ const s = StyleSheet.create({
     gap: 6,
   },
   btnText: { fontSize: 14, fontWeight: '500' },
+  // Use the width the button already has. Android may reuse a narrower
+  // measurement for the label after the user turns on bold text.
+  centerLabel: { flexGrow: 1, flexShrink: 1, textAlign: 'center' },
   wide: {
     borderRadius: 14,
     borderWidth: 1,
@@ -305,8 +308,8 @@ const s = StyleSheet.create({
   },
   wideText: { fontSize: 16, fontWeight: '600' },
   group: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 14, paddingBottom: 6, paddingHorizontal: 18 },
-  groupText: { fontSize: 13 },
-  groupRule: { flex: 1, height: 1 },
+  groupText: { fontSize: 13, flexShrink: 1, flexGrow: 1 },
+  groupRule: { flex: 12, height: 1 },
   label: { fontSize: 12, fontWeight: '600', letterSpacing: 0.4 },
   sheet: { borderWidth: 1, borderRadius: 20, overflow: 'hidden' },
   sw: { width: 51, height: 31, borderRadius: 16 },

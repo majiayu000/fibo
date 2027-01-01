@@ -18,13 +18,13 @@ const APPEARANCE = { system: tk('跟随系统'), light: tk('浅色'), dark: tk('
 function Line({ t, title, value, onPress, last }: { t: Theme; title: string; value?: string; onPress: () => void; last?: boolean }) {
   return (
     <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [s.line, { borderColor: t.sep }, last && { borderBottomWidth: 0 }, pressed && { backgroundColor: t.well }]}>
-      <Text numberOfLines={1} style={{ fontSize: 15, color: t.text, flexShrink: 1 }}>
-        {title}
-      </Text>
-      <View style={s.lineEnd}>
-        {!!value && <Text style={{ fontSize: 13, color: t.dim }}>{value}</Text>}
-        <Icon name="right" size={14} width={2} color={t.dim} />
+      <View style={s.fields}>
+        <Text style={{ fontSize: 15, color: t.text, flexGrow: 1, flexShrink: 1 }}>
+          {title}
+        </Text>
+        {!!value && <Text style={{ fontSize: 13, color: t.dim, flexGrow: 1, flexShrink: 1, textAlign: 'right' }}>{value}</Text>}
       </View>
+      <Icon name="right" size={14} width={2} color={t.dim} />
     </Pressable>
   );
 }
@@ -35,10 +35,12 @@ function OnlineCard({ m, t }: { m: Machine; t: Theme }) {
     <View style={[s.card, { backgroundColor: t.card, borderColor: t.line }]}>
       <Pressable accessibilityRole="button" onPress={() => router.push('/machines')} style={s.cardHead}>
         <View style={[s.dot, { backgroundColor: t.ok }]} />
-        <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: '600', color: t.text, flexShrink: 1 }}>
-          {m.name || tr('电脑')}
-        </Text>
-        <Text style={{ marginLeft: 'auto', fontSize: 13, color: t.dim }}>{relayPlace(relayFor(m)).lan ? tr('局域网') : tr('中继')}</Text>
+        <View style={s.fields}>
+          <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: '600', color: t.text, flexGrow: 1, flexShrink: 1 }}>
+            {m.name || tr('电脑')}
+          </Text>
+          <Text style={{ flexGrow: 1, textAlign: 'right', fontSize: 13, color: t.dim }}>{relayPlace(relayFor(m)).lan ? tr('局域网') : tr('中继')}</Text>
+        </View>
       </Pressable>
       {tight.length > 0 && (
         <Pressable accessibilityRole="button" accessibilityLabel={tr('看全部额度')} onPress={() => router.push('/quota')} style={{ gap: 10 }}>
@@ -69,9 +71,9 @@ export default function Me() {
       <Nav big tab title={tr('我的')} />
       <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 8, paddingBottom: 24, gap: 10 }}>
         <View style={s.head}>
-          <Label>{tr('电脑#list')}</Label>
-          <Pressable accessibilityRole="button" hitSlop={10} onPress={() => router.push('/pair')}>
-            <Text style={{ fontSize: 14, color: t.link }}>{tr('配对新电脑')}</Text>
+          <Label style={{ flexGrow: 1, flexShrink: 1 }}>{tr('电脑#list')}</Label>
+          <Pressable accessibilityRole="button" hitSlop={10} style={{ flexGrow: 1, flexShrink: 1 }} onPress={() => router.push('/pair')}>
+            <Text style={{ fontSize: 14, color: t.link, textAlign: 'right' }}>{tr('配对新电脑')}</Text>
           </Pressable>
         </View>
         {machines.length === 0 && <Text style={{ fontSize: 14, color: t.dim }}>{tr('还没有配对电脑')}</Text>}
@@ -96,11 +98,11 @@ export default function Me() {
 }
 
 const s = StyleSheet.create({
-  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  head: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 8 },
+  fields: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', columnGap: 8, alignItems: 'center' },
   card: { borderWidth: 1, borderRadius: 16, padding: 14, gap: 12 },
   cardHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   sheet: { borderWidth: 1, borderRadius: 16, overflow: 'hidden' },
-  line: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, minHeight: 50, paddingHorizontal: 14, borderBottomWidth: 1 },
-  lineEnd: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  line: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 50, paddingVertical: 6, paddingHorizontal: 14, borderBottomWidth: 1 },
 });

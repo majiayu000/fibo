@@ -251,6 +251,9 @@ export const SCROLL_QUIET_MS = 150;
 /** A finger that long down is a lost touch-end: a frozen inbox would hide what needs you. */
 export const TOUCH_LIMIT_MS = 10_000;
 
+/** The header and index are known at render time. Native layout also catches a taller card above. */
+export const cardPlace = (header: number, nth: number, layout: string) => `${header}/${nth}/${layout}`;
+
 /** What the content under a card's buttons was, and when it last changed. */
 export type Settle = { key: string; at: number };
 

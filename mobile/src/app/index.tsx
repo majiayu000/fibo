@@ -4,8 +4,8 @@
 // wrote while a computer was away waits under 「未发送」. Chips under the title show one space
 // alone; spaces put aside on the computer are named at the foot, each can be taken back.
 import { router } from 'expo-router';
-import { type ComponentRef, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, type LayoutChangeEvent, type ListRenderItemInfo, Platform, Pressable, type StyleProp, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import { type ComponentRef, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, type LayoutChangeEvent, type ListRenderItemInfo, Platform, Pressable, StyleSheet, Text, View, type ViewProps } from 'react-native';
 import { BlurTargetView } from 'expo-blur';
 import { approve, canAnswer, canMarkDone, canSettle, deny, oops, settle } from '@/actions';
 import { tr } from '@/i18n';
@@ -35,7 +35,7 @@ import { StickyBelow, StickyOffset } from '@/ui/sticky';
 import { chipSpace } from '@/ui/spaces';
 import { FiboTitle } from '@/ui/fibomark';
 import { getDraft, setDraft } from '@/store/draft';
-import { type Arranged, type Item, arrange, connectionLine, foldLabel, namesComputer, pulse, restLabel, shelve } from '@/ui/inbox';
+import { type Arranged, type Item, arrange, cardPlace, connectionLine, foldLabel, namesComputer, pulse, restLabel, shelve } from '@/ui/inbox';
 import { type Shown, chatParams } from '@/ui/others';
 import { TabBar } from '@/ui/tabs';
 import { statusColor } from '@/ui/status';
@@ -60,24 +60,31 @@ function run(p: Promise<unknown>) {
 
 const selectHomeHub = (state: HubState): HubState => state;
 
-type WebStickyCellProps = Readonly<{
-  cellKey: string;
-  children?: ReactNode;
-  index: number;
-  item: HomeRow;
-  onLayout?: (event: LayoutChangeEvent) => void;
-  style?: StyleProp<ViewStyle>;
-}>;
+const CardPlace = createContext('');
+type HomeCellProps = Pick<ViewProps, 'children' | 'onFocusCapture' | 'onLayout' | 'style'> & { item: HomeRow };
 
-// On web, react-native-web ignores StickyHeaderComponent and fixes sticky headers at top: 0.
-// Applying CSS sticky directly on the cell wrapper sticks group headers below the floating header.
-function WebStickyCell({ item, style, children, onLayout }: WebStickyCellProps) {
+function HomeCell({ item, style, children, onLayout, onFocusCapture }: HomeCellProps) {
   const offset = useContext(StickyOffset);
-  const stickyStyle = item.kind === 'group'
+  const [layout, setLayout] = useState('');
+  // Measure the list cell. A sibling wrapping above moves it, but not the row inside it.
+  if (item.kind === 'pinned') {
+    const measure = (event: LayoutChangeEvent) => {
+      const { y, width, height } = event.nativeEvent.layout;
+      setLayout(`${y}/${width}/${height}`);
+      onLayout?.(event);
+    };
+    return (
+      <View onLayout={measure} onFocusCapture={onFocusCapture} style={style}>
+        <CardPlace value={cardPlace(offset, item.index, layout)}>{children}</CardPlace>
+      </View>
+    );
+  }
+  // Web ignores StickyHeaderComponent. Stick its group cells below the floating header.
+  const stickyStyle = Platform.OS === 'web' && item.kind === 'group'
     ? ({ position: 'sticky', top: offset, zIndex: 10 } as never)
     : undefined;
   return (
-    <View onLayout={onLayout} style={[style, stickyStyle]}>
+    <View onLayout={onLayout} onFocusCapture={onFocusCapture} style={[style, stickyStyle]}>
       {children}
     </View>
   );
@@ -134,11 +141,12 @@ function ApprovalRow({ m, c, t, place, named }: Item & { t: Theme; place: string
       <View style={s.act} onStartShouldSetResponder={() => off}>
         {buttons.map((b) =>
           b === 'allow' ? (
-            <Btn key={b} primary label={tr('允许')} disabled={off} onPress={() => answer(() => approve(m.id, c, ask))} />
+            <Btn tall key={b} primary label={tr('允许')} disabled={off} onPress={() => answer(() => approve(m.id, c, ask))} />
           ) : b === 'deny' ? (
-            <Btn key={b} label={tr('拒绝')} disabled={off} onPress={() => answer(() => deny(m.id, c, ask))} />
+            <Btn tall key={b} label={tr('拒绝')} disabled={off} onPress={() => answer(() => deny(m.id, c, ask))} />
           ) : (
             <Btn
+              tall
               key={b}
               primary={b === 'whole'}
               label={b === 'whole' ? tr('看全文') : tr('详情')}
@@ -162,14 +170,10 @@ function completion({ m, c }: Item, onSettle: Settler) {
   );
 }
 
-function Swiped({ m, c, t, last, nth, named, boxed, onSettle }: Item & { t: Theme; last?: boolean; nth?: string; named: boolean; boxed?: boolean; onSettle: Settler }) {
+function Swiped({ m, c, t, last, named, boxed, onSettle }: Item & { t: Theme; last?: boolean; named: boolean; boxed?: boolean; onSettle: Settler }) {
   const can = canMarkDone(m, c);
   const online = m.status === 'online';
-  const buttons = online && Boolean(c.trust || c.update || c.hooks || c.approval);
-  // Which card it is, where it sits and how tall: its buttons are somewhere else if any changes.
-  // The count is known at once; the layout comes a moment later, and only native reports a move.
-  const [laid, setLaid] = useState('');
-  const place = `${nth}/${laid}`;
+  const place = useContext(CardPlace);
   const body = c.trust && online ? (
     <Row m={m} c={c} named={named} boxed onPress={() => open(m, c)}>
       <TrustAsk machine={m.id} device={m.link.device} card={c} can={supports(m, 'trust')} place={place} />
@@ -185,25 +189,15 @@ function Swiped({ m, c, t, last, nth, named, boxed, onSettle }: Item & { t: Them
   ) : c.approval && online ? <ApprovalRow m={m} c={c} t={t} place={place} named={named} /> : (
     <Row m={m} c={c} last={last} named={named} boxed={boxed} onPress={() => open(m, c)} action={completion({ m, c }, onSettle)} />
   );
+  if (!can) return body;
   return (
-    <View
-      onLayout={(e) => {
-        const { y, height } = e.nativeEvent.layout;
-        if (buttons) setLaid(`${y}/${height}`);
-      }}
+    <Swipe
+      left={{ label: tr('标记完成'), color: t.okBg, fg: t.ok, run: () => onSettle(m, c, 'done') }}
+      // An ended one does not come back in an hour: nothing would put it before you again.
+      right={c.other === 'ended' ? undefined : { label: tr('稍后提醒'), color: t.waitBg, fg: t.wait, run: () => onSettle(m, c, 'deferred') }}
     >
-      {can ? (
-        <Swipe
-          left={{ label: tr('标记完成'), color: t.okBg, fg: t.ok, run: () => onSettle(m, c, 'done') }}
-          // An ended one does not come back in an hour: nothing would put it before you again.
-          right={c.other === 'ended' ? undefined : { label: tr('稍后提醒'), color: t.waitBg, fg: t.wait, run: () => onSettle(m, c, 'deferred') }}
-        >
-          {body}
-        </Swipe>
-      ) : (
-        body
-      )}
-    </View>
+      {body}
+    </Swipe>
   );
 }
 
@@ -320,7 +314,7 @@ export default function Inbox() {
             </View>
           );
         case 'pinned':
-          return <Swiped m={row.item.m} c={row.item.c} t={t} nth={String(row.index)} named={named} boxed onSettle={onSettle} />;
+          return <Swiped m={row.item.m} c={row.item.c} t={t} named={named} boxed onSettle={onSettle} />;
         case 'offline':
           return <Offline m={row.machine} t={t} />;
         case 'warning':
@@ -399,7 +393,7 @@ export default function Inbox() {
               onPress={() => setAllRunning(true)}
               style={({ pressed }) => [s.more, { borderColor: t.sep }, pressed && { backgroundColor: t.well }]}
             >
-              <Text style={{ fontSize: 14, color: t.dim }}>{tr('看全部 {n} 个', { n: row.count })}</Text>
+              <Text style={{ fontSize: 14, color: t.dim, textAlign: 'center' }}>{tr('看全部 {n} 个', { n: row.count })}</Text>
             </Pressable>
           );
         case 'more-ended':
@@ -425,10 +419,12 @@ export default function Inbox() {
               >
                 <View style={rowStyles.l1}>
                   <SpaceMark name={space || '?'} id={c?.space || space || u.machine} />
-                  <Text numberOfLines={1} style={[rowStyles.where, { color: t.dim }]}>
-                    {[space, m?.name].filter(Boolean).join(' · ') || tr('电脑')}
-                  </Text>
-                  <Text style={[rowStyles.state, { color: u.error ? t.err : t.dim }]}>{u.error ? tr('没发出去') : tr('重连后发送')}</Text>
+                  <View style={rowStyles.fields}>
+                    <Text numberOfLines={1} style={[rowStyles.where, { color: t.dim }]}>
+                      {[space, m?.name].filter(Boolean).join(' · ') || tr('电脑')}
+                    </Text>
+                    <Text style={[rowStyles.state, { color: u.error ? t.err : t.dim }]}>{u.error ? tr('没发出去') : tr('重连后发送')}</Text>
+                  </View>
                 </View>
                 <Text numberOfLines={2} style={[rowStyles.title, { color: t.dim }]}>
                   {u.text}
@@ -479,7 +475,7 @@ export default function Inbox() {
               keyboardShouldPersistTaps="handled"
               stickyHeaderIndices={Platform.OS === 'web' ? undefined : stickyIndices}
               StickyHeaderComponent={Platform.OS === 'web' ? undefined : (StickyBelow as never)}
-              CellRendererComponent={Platform.OS === 'web' ? WebStickyCell : undefined}
+              CellRendererComponent={HomeCell}
               initialNumToRender={16}
               maxToRenderPerBatch={12}
               windowSize={7}
@@ -496,14 +492,14 @@ export default function Inbox() {
               {machines.length > 0 && (line.alert || machines.some((m) => m.status !== 'online')) ? (
                 <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push('/me')} style={s.line}>
                   <View style={[s.dotSmall, { backgroundColor: machines.some((m) => m.status === 'online') ? t.ok : t.dim }]} />
-                  <Text numberOfLines={1} style={{ fontSize: 13, color: line.alert ? t.err : t.dim, flexShrink: 1 }}>
+                  <Text numberOfLines={2} style={{ fontSize: 13, color: line.alert ? t.err : t.dim, flex: 1 }}>
                     {line.text}
                   </Text>
                 </Pressable>
               ) : machines.length > 0 ? (
                 <View style={s.line}>
                   <View style={[s.dotSmall, { backgroundColor: now.urgent ? t.wait : t.ok }]} />
-                  <Text numberOfLines={1} style={{ fontSize: 13, color: now.urgent ? t.wait : t.dim, flexShrink: 1 }}>
+                  <Text style={{ fontSize: 13, color: now.urgent ? t.wait : t.dim, flex: 1 }}>
                     {now.text}
                   </Text>
                 </View>
@@ -555,7 +551,7 @@ const s = StyleSheet.create({
   hd: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 18, paddingBottom: 10, gap: 8 },
   elsewhere: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingHorizontal: 18, borderBottomWidth: 1 },
   line: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 },
-  more: { minHeight: 44, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 1 },
+  more: { minHeight: 44, justifyContent: 'center', borderBottomWidth: 1 },
   undo: { position: 'absolute', left: 12, right: 12, bottom: 8, minHeight: 48, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingLeft: 14, paddingRight: 4 },
   undoGo: { minHeight: 44, minWidth: 64, alignItems: 'center', justifyContent: 'center' },
   cmd: { fontFamily: mono, fontSize: 13, borderRadius: 10, paddingVertical: 9, paddingHorizontal: 11, marginTop: 6, overflow: 'hidden' },

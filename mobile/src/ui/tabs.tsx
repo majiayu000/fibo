@@ -53,6 +53,6 @@ export function TabBar({ on }: { on: Tab }) {
 
 const s = StyleSheet.create({
   bar: { flexDirection: 'row', borderTopWidth: 1 },
-  tab: { flex: 1, height: TAB_HEIGHT, alignItems: 'center', justifyContent: 'center', gap: 2 },
-  label: { fontSize: 11 },
+  tab: { flex: 1, minHeight: TAB_HEIGHT, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  label: { fontSize: 11, alignSelf: 'stretch', textAlign: 'center' },
 });

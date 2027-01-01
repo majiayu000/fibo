@@ -86,10 +86,12 @@ export function Row({
     >
       <View style={[s.l1, (stale || dim) && { opacity: 0.6 }]}>
         <SpaceMark name={space} id={c.space || space} />
-        <Text numberOfLines={1} style={[s.where, { color: t.dim }]}>
-          {named || stale ? `${space} · ${m.name || tr('电脑')}` : space}
-        </Text>
-        {!right && !stale && c.running_since ? <RunningWord c={c} color={color} style={s.state} /> : <Text style={[s.state, { color }, !!action && s.reviewState]}>{word}</Text>}
+        <View style={s.fields}>
+          <Text numberOfLines={1} style={[s.where, { color: t.dim }]}>
+            {named || stale ? `${space} · ${m.name || tr('电脑')}` : space}
+          </Text>
+          {!right && !stale && c.running_since ? <RunningWord c={c} color={color} style={s.state} /> : <Text style={[s.state, { color }]}>{word}</Text>}
+        </View>
       </View>
       {action ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -108,16 +110,16 @@ export function Row({
 }
 
 export const rowStyles = StyleSheet.create({
-  l1: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  where: { fontSize: 13, flexShrink: 1 },
-  state: { marginLeft: 'auto', fontSize: 13, paddingLeft: 8 },
+  l1: { flexDirection: 'row', alignItems: 'flex-start', gap: 7 },
+  fields: { flex: 1, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 8 },
+  where: { fontSize: 13, flexGrow: 1, flexShrink: 1 },
+  state: { flexGrow: 1, flexShrink: 1, textAlign: 'right', fontSize: 13 },
   title: { fontSize: 16, fontWeight: TITLE_WEIGHT, lineHeight: 22 },
 });
 
 const s = StyleSheet.create({
   row: { gap: 3, paddingVertical: 12, paddingHorizontal: 18, borderBottomWidth: 1 },
   ...rowStyles,
-  reviewState: { flexShrink: 0, maxWidth: '72%' },
   boxed: { borderWidth: 1, borderRadius: 16, marginHorizontal: 12, marginBottom: 10, paddingHorizontal: 14 },
   l3: { fontFamily: mono, fontSize: 12 },
 });

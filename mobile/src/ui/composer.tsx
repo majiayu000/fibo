@@ -325,11 +325,11 @@ export function Composer({
             accessibilityLabel={tr('模型：{m}', { m: (model ? modelName(model) : agent) + (level ? ` · ${level}` : '') })}
             style={({ pressed }) => [s.model, !!level && s.levelled, { backgroundColor: t.well }, pressed && { opacity: 0.6 }]}
           >
-            <Text numberOfLines={1} style={{ color: t.text, fontSize: 13, flexShrink: 1 }}>
+            <Text numberOfLines={1} style={{ color: t.text, fontSize: 13, flexShrink: 1, flexGrow: 1, textAlign: level ? 'left' : 'center' }}>
               {model ? modelName(model) : agent}
             </Text>
-            {/* Never cut: on a 360 dp phone the model's name gives way first. */}
-            {!!level && <Text numberOfLines={1} style={{ color: t.dim, fontSize: 12, flexShrink: 0, marginLeft: 4 }}>{`· ${level}`}</Text>}
+            {/* On narrow screens the effort gets its own line before it can be clipped. */}
+            {!!level && <Text style={{ color: t.dim, fontSize: 12, flexGrow: 1, flexShrink: 1, textAlign: 'center' }}>{level}</Text>}
           </Pressable>
         )}
         <View style={s.space} />
@@ -412,8 +412,8 @@ const s = StyleSheet.create({
   input: { fontSize: 15, minHeight: 24, maxHeight: 140, paddingHorizontal: 4, paddingVertical: 2 },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   round: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  model: { height: 36, borderRadius: 18, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexShrink: 1 },
-  levelled: { paddingHorizontal: 10 },
+  model: { minHeight: 36, borderRadius: 18, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', flexGrow: 1, flexShrink: 1 },
+  levelled: { paddingHorizontal: 8, flexWrap: 'wrap', columnGap: 8 },
   // Takes back the row's gap on one side: with nothing to spare it is no wider than one gap.
   space: { flex: 1, marginLeft: -8 },
   pictures: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 4, paddingRight: 4 },
