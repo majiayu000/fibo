@@ -255,12 +255,12 @@ export const TOUCH_LIMIT_MS = 10_000;
 export const cardPlace = (header: number, nth: number, layout: string) => `${header}/${nth}/${layout}`;
 
 // React Native Web reports size changes, but a following cell can move without resizing.
-export type WebCardCells = Map<number, {
+export type CardCells = Map<number, {
   node: Pick<HTMLElement, 'offsetTop' | 'offsetWidth' | 'offsetHeight'>;
   setLayout: (box: string) => void;
 }>;
 
-export function measureWebCards(cells: WebCardCells, from: number) {
+export function measureCards(cells: CardCells, from: number) {
   for (const [i, { node, setLayout }] of cells) {
     if (i >= from) setLayout(`${node.offsetTop}/${node.offsetWidth}/${node.offsetHeight}`);
   }

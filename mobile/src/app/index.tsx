@@ -4,7 +4,7 @@
 // wrote while a computer was away waits under 「未发送」. Chips under the title show one space
 // alone; spaces put aside on the computer are named at the foot, each can be taken back.
 import { router } from 'expo-router';
-import { type ComponentRef, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentRef, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, type LayoutChangeEvent, type ListRenderItemInfo, Platform, Pressable, StyleSheet, Text, View, type ViewProps } from 'react-native';
 import { BlurTargetView } from 'expo-blur';
 import { approve, canAnswer, canMarkDone, canSettle, deny, oops, settle } from '@/actions';
@@ -35,7 +35,7 @@ import { StickyBelow, StickyOffset } from '@/ui/sticky';
 import { chipSpace } from '@/ui/spaces';
 import { FiboTitle } from '@/ui/fibomark';
 import { getDraft, setDraft } from '@/store/draft';
-import { type Arranged, type Item, type WebCardCells, arrange, cardPlace, connectionLine, foldLabel, measureWebCards, namesComputer, pulse, restLabel, shelve } from '@/ui/inbox';
+import { type Arranged, type Item, type CardCells, arrange, cardPlace, connectionLine, foldLabel, measureCards, namesComputer, pulse, restLabel, shelve } from '@/ui/inbox';
 import { type Shown, chatParams } from '@/ui/others';
 import { TabBar } from '@/ui/tabs';
 import { statusColor } from '@/ui/status';
@@ -61,30 +61,30 @@ function run(p: Promise<unknown>) {
 const selectHomeHub = (state: HubState): HubState => state;
 
 const CardPlace = createContext('');
-const WebCards = createContext<WebCardCells | null>(null);
+const PinnedCells = createContext<CardCells | null>(null);
 type HomeCellProps = Pick<ViewProps, 'children' | 'onFocusCapture' | 'onLayout' | 'style'> & { item: HomeRow };
 
 function HomeCell({ item, style, children, onLayout, onFocusCapture }: HomeCellProps) {
   const offset = useContext(StickyOffset);
   const [layout, setLayout] = useState('');
-  const web = useContext(WebCards);
+  const cells = useContext(PinnedCells);
   const index = item.kind === 'pinned' ? item.index : -1;
   const attach = useCallback((node: ComponentRef<typeof View> | null) => {
-    if (node) web?.set(index, { node, setLayout });
-    else web?.delete(index);
-  }, [index, web]);
+    if (node) cells?.set(index, { node, setLayout });
+    else cells?.delete(index);
+  }, [index, cells]);
   // Measure the list cell. A sibling wrapping above moves it, but not the row inside it.
   if (item.kind === 'pinned') {
     const measure = (event: LayoutChangeEvent) => {
-      if (web) measureWebCards(web, item.index);
+      if (Platform.OS === 'web' && cells) measureCards(cells, item.index);
       else {
         const { y, width, height } = event.nativeEvent.layout;
-        setLayout(`${y}/${width}/${height}`);
+        setLayout(`${Math.round(y)}/${Math.round(width)}/${Math.round(height)}`);
       }
       onLayout?.(event);
     };
     return (
-      <View ref={web ? attach : undefined} onLayout={measure} onFocusCapture={onFocusCapture} style={style}>
+      <View ref={attach} onLayout={measure} onFocusCapture={onFocusCapture} style={style}>
         <CardPlace value={cardPlace(offset, item.index, layout)}>{children}</CardPlace>
       </View>
     );
@@ -263,7 +263,7 @@ export default function Inbox() {
   const [allRunning, setAllRunning] = useState(false);
   // The header floats over the list; until it is measured, roughly its height on a phone.
   const [headerH, setHeaderH] = useState(top + 112);
-  const webCards = useMemo<WebCardCells | null>(() => Platform.OS === 'web' ? new Map() : null, []);
+  const cells = useMemo<CardCells>(() => new Map(), []);
   const blurTarget = useRef<ComponentRef<typeof View> | null>(null);
   const [undo, setUndo] = useState<{ text: string; back: () => void } | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -311,6 +311,11 @@ export default function Inbox() {
       }),
     [loaded, machines, shelf, unsent, view.review, runningOpen, allRunning, showLater, showDone, showEnded, showExternal],
   );
+
+  // A layout event can arrive after the moved buttons have already painted.
+  useLayoutEffect(() => {
+    measureCards(cells, 0);
+  }, [cells, rows]);
 
   const renderRow = useCallback(
     ({ item: row }: ListRenderItemInfo<HomeRow>) => {
@@ -473,7 +478,7 @@ export default function Inbox() {
       <View style={{ flex: 1 }} {...hold.touch}>
         <BlurTargetView ref={blurTarget} style={{ flex: 1, backgroundColor: t.bg }}>
           <StickyOffset value={headerH}>
-            <WebCards value={webCards}>
+            <PinnedCells value={cells}>
               <FlatList
                 data={rows}
                 keyExtractor={homeRowKey}
@@ -493,7 +498,7 @@ export default function Inbox() {
                 maxToRenderPerBatch={12}
                 windowSize={7}
               />
-            </WebCards>
+            </PinnedCells>
           </StickyOffset>
         </BlurTargetView>
         {/* Over the list, after it: a blur drawn before the list it blurs does not update. */}
