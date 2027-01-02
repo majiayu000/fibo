@@ -53,9 +53,14 @@ pub(in crate::workbench) struct ManagerPage {
     whole: HashSet<Stand>,
     /// What is waited to be allowed, by terminal.
     approvals: HashMap<String, approve::Approving>,
-    /// The conversation opened from here last and the steps it left open, until the user
-    /// is back.
-    went_to: Option<(String, Option<String>)>,
+    went_to: Option<WentTo>,
+}
+
+/// The conversation opened from here last and what it left open, until the user is back.
+struct WentTo {
+    session: String,
+    open: Option<String>,
+    step: Option<String>,
 }
 
 impl ManagerPage {
@@ -280,7 +285,11 @@ impl Workbench {
         let session = self.workspace.agent_sessions.iter().find(|s| s.id == id);
         if let Some(session) = session.cloned() {
             let page = &mut self.overview.manager;
-            page.went_to = Some((session.id.clone(), page.open.clone()));
+            page.went_to = Some(WentTo {
+                session: session.id.clone(),
+                open: page.open.clone(),
+                step: page.step.clone(),
+            });
             self.open_session(&session, window, cx);
         }
     }
@@ -290,8 +299,8 @@ impl Workbench {
         session: Option<&AgentSession>,
         cx: &Context<Self>,
     ) -> Option<gpui::Stateful<gpui::Div>> {
-        let (from, _) = self.overview.manager.went_to.as_ref()?;
-        if session.is_none_or(|s| s.id != *from) {
+        let from = self.overview.manager.went_to.as_ref()?;
+        if session.is_none_or(|s| s.id != from.session) {
             return None;
         }
         let key = crate::keymap::current(cx)

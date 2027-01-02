@@ -615,11 +615,31 @@ fn a_conversation_opened_from_here_leads_back(cx: &mut TestAppContext) {
     open_its_conversation(&view, cx);
     assert!(leads_back(&view, cx, "ws") && !leads_back(&view, cx, "history"));
     click(cx, "back-to-manager");
-    // The todo it was opened from is open again, and the box is there to be written to.
+    // The todo it was opened from is open again, with the words of the step, and the box is
+    // there to be written to.
     assert!(view.read_with(cx, |w, _| w.manager_open()));
-    assert_eq!(open(&view, cx).0.as_deref(), Some("a"));
-    assert!(seen(cx, "manager-item") && typing(&view, cx));
+    assert_eq!(open(&view, cx), (Some("a".into()), Some("测".into())));
+    assert!(seen(cx, "manager-item") && seen(cx, "manager-step-who") && typing(&view, cx));
     assert!(!leads_back(&view, cx, "ws"));
+    // Put away by the user, it stays so the next time.
+    click(cx, "manager-step-a-测");
+    assert_eq!(open(&view, cx), (Some("a".into()), None));
+}
+/// Marked done from the conversation, the todo is on the list no more: nothing of it is
+/// left open to stand where a question goes.
+#[gpui::test]
+fn a_todo_finished_meanwhile_is_not_open_on_the_way_back(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, at_work());
+    open_its_conversation(&view, cx);
+    view.update(cx, |w, cx| {
+        let done = fibo_core::model::Outcome::Completed;
+        w.workspace.task_outcomes.insert("a".into(), done);
+        cx.notify();
+    });
+    click(cx, "back-to-manager");
+    assert!(view.read_with(cx, |w, _| w.manager_open()));
+    assert_eq!(open(&view, cx), (None, None));
+    assert!(typing(&view, cx));
 }
 
 /// Its key left the other computer altogether, not only the conversation.

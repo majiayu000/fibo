@@ -75,10 +75,15 @@ impl Workbench {
         self.overview.card_menu = None;
         self.overview.show_closed = false;
         self.overview.show_hidden = false;
+        // As it was left, unless the todo was marked done or taken away meanwhile.
+        let left = (self.overview.manager.went_to.take()).filter(|left| {
+            let flows = self.manager_flows(now());
+            (left.open.as_ref()).is_some_and(|id| flows.iter().any(|f| f.task.id == *id))
+        });
         let page = &mut self.overview.manager;
         page.on = true;
-        let left_open = page.went_to.take().and_then(|(_, steps)| steps);
-        (page.open, page.step, page.peek, page.compose.menu) = (left_open, None, false, None);
+        (page.open, page.step) = left.map_or((None, None), |left| (left.open, left.step));
+        (page.peek, page.compose.menu) = (false, None);
         (page.talk.terminal, page.talk.opened, page.talk.again) = (false, true, None);
         self.open_overview(cx);
     }
