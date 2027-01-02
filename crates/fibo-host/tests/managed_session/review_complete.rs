@@ -609,11 +609,7 @@ fn an_exec_can_replace_the_agent_without_changing_pid_or_birth() {
 fn a_previous_done_report_cannot_hide_the_next_running_turn_from_review() {
     let h = fixture();
     report(&h, "done");
-    wait_for(&h, "completion report", |w| {
-        w.content
-            .get(&w.current_agent("first").unwrap().id)
-            .is_some_and(|c| c.signal_detail.contains("done"))
-    });
+    wait_for_done_report(&h);
     append_turn(&h, "two", false);
     wait_for_turn(&h, "first", "two", Status::Review);
     let w = h.workspace();
@@ -633,11 +629,7 @@ fn root_done_does_not_discard_a_childs_request_for_input() {
     let h = fixture();
     let request = completion(&h.workspace(), "first");
     report(&h, "child");
-    wait_for(&h, "root completion report", |w| {
-        w.content
-            .get(&w.current_agent("first").unwrap().id)
-            .is_some_and(|c| c.signal_detail.contains("done"))
-    });
+    wait_for_done_report(&h);
     let w = h.workspace();
     let s = w.current_agent("first").unwrap();
     assert_eq!(of(&w, s, now()), Status::Review);

@@ -252,6 +252,14 @@ pub(crate) fn wait_for(h: &Host, what: &str, ok: impl Fn(&Workspace) -> bool) {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+/// What the program said, not the log: its finished turn quotes an answer that is "done" too.
+pub(crate) fn wait_for_done_report(h: &Host) {
+    wait_for(h, "the program's completion report", |w| {
+        w.content
+            .get(&w.current_agent("first").unwrap().id)
+            .is_some_and(|c| c.signal == "程序上报" && c.signal_detail.contains("done"))
+    });
+}
 pub(crate) fn current_is(w: &Workspace, pane: &str, thread: &str) -> bool {
     w.current_agent(pane)
         .is_some_and(|s| s.cli_session_id == thread)
