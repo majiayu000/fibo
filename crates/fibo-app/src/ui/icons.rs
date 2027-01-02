@@ -28,6 +28,38 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../../assets/icons/chevron-down.svg"),
     ),
     (
+        "icons/arrow-up.svg",
+        include_bytes!("../../assets/icons/arrow-up.svg"),
+    ),
+    (
+        "icons/chevron-left.svg",
+        include_bytes!("../../assets/icons/chevron-left.svg"),
+    ),
+    (
+        "icons/close.svg",
+        include_bytes!("../../assets/icons/close.svg"),
+    ),
+    (
+        "icons/more.svg",
+        include_bytes!("../../assets/icons/more.svg"),
+    ),
+    (
+        "icons/stop.svg",
+        include_bytes!("../../assets/icons/stop.svg"),
+    ),
+    (
+        "icons/arc-thin.svg",
+        include_bytes!("../../assets/icons/arc-thin.svg"),
+    ),
+    (
+        "icons/disc-check.svg",
+        include_bytes!("../../assets/icons/disc-check.svg"),
+    ),
+    (
+        "icons/side-right.svg",
+        include_bytes!("../../assets/icons/side-right.svg"),
+    ),
+    (
         "icons/chevron-right.svg",
         include_bytes!("../../assets/icons/chevron-right.svg"),
     ),

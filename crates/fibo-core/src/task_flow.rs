@@ -101,7 +101,7 @@ impl FlowStep<'_> {
             _ => self.state.label().into(),
         }
     }
-    /// The first thing it waits for, for a line with no wire beside it to show it.
+    /// The first thing it waits for.
     pub fn behind<'s>(&'s self, w: &Workspace) -> Option<&'s StepRef> {
         (self.state == StepState::Behind)
             .then(|| self.at.after.iter().find(|on| !met(w, on)))
@@ -114,22 +114,24 @@ impl FlowStep<'_> {
     }
 }
 
-/// One box of a flow: a step, or something in another todo a step waits for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FlowBox {
-    /// Its place in `Flow::steps`.
-    Step(usize),
-    Elsewhere(StepRef),
+/// Where a whole todo stands for whoever watches the work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Stand {
+    /// A step cannot go on without the user.
+    NeedsYou,
+    /// Somebody is at work on a step.
+    Moving,
+    /// Nobody is, though steps are left: they wait on somebody, or nobody has them.
+    Stopped,
+    /// Every step is done; whether the todo is, is the user's to say.
+    Finished,
 }
 pub struct Flow<'a> {
     pub task: &'a Task,
+    /// As they were written down.
     pub steps: Vec<FlowStep<'a>>,
-    /// Boxes in the order they can be done: every one waits only for ones in columns before.
-    pub columns: Vec<Vec<FlowBox>>,
-    /// What each step (its place in `steps`) waits for directly.
-    pub wires: Vec<(FlowBox, usize)>,
 }
-impl Flow<'_> {
+impl<'a> Flow<'a> {
     pub fn done(&self) -> usize {
         (self.steps.iter())
             .filter(|s| s.state == StepState::Done)
@@ -143,16 +145,44 @@ impl Flow<'_> {
         self.steps.iter().any(|s| s.state.needs_you())
     }
     /// What to show when there is room for one line.
-    pub fn now(&self) -> Option<&FlowStep<'_>> {
+    pub fn now(&self) -> Option<&FlowStep<'a>> {
         most_pressing(self.steps.iter())
     }
-    /// Its place on the page: what needs the user, what is under way, what is finished.
-    fn order(&self) -> u8 {
-        match (self.needs_you(), self.finished()) {
-            (true, _) => 0,
-            (_, false) => 1,
-            (_, true) => 2,
+    pub fn stand(&self) -> Stand {
+        let moving = |s: &FlowStep| matches!(s.state, StepState::Session(s) if s.moving());
+        if self.needs_you() {
+            Stand::NeedsYou
+        } else if self.steps.iter().any(moving) {
+            Stand::Moving
+        } else if self.finished() {
+            Stand::Finished
+        } else {
+            Stand::Stopped
         }
+    }
+    /// The steps in the order they can be done: each after everything it waits for here, and
+    /// otherwise as they were written down.
+    pub fn in_order(&self) -> Vec<&FlowStep<'a>> {
+        let place: FxHashMap<&str, usize> = (self.steps.iter().enumerate())
+            .map(|(i, s)| (s.at.name.as_str(), i))
+            .collect();
+        let before = |i: usize| {
+            (self.steps[i].at.after.iter())
+                .filter(|on| on.task == self.task.id)
+                .filter_map(|on| place.get(on.step.as_str()).copied())
+        };
+        // No step waits for itself (`Workspace::checked_after`), so each pass settles one
+        // more at least.
+        let (mut order, mut placed) = (vec![], vec![false; self.steps.len()]);
+        while order.len() < self.steps.len() {
+            let next = (0..self.steps.len())
+                .find(|i| !placed[*i] && before(*i).all(|j| placed[j]))
+                .or_else(|| placed.iter().position(|p| !p));
+            let Some(next) = next else { break };
+            placed[next] = true;
+            order.push(&self.steps[next]);
+        }
+        order
     }
 }
 
@@ -229,119 +259,7 @@ fn flow_with<'a>(
             }
         })
         .collect();
-    let (columns, wires) = arrange(&task.id, w.steps(&task.id));
-    (!steps.is_empty()).then_some(Flow {
-        task,
-        steps,
-        columns,
-        wires,
-    })
-}
-
-/// Where the boxes stand and which wait for which.
-fn arrange(task: &str, steps: &[TaskStep]) -> (Vec<Vec<FlowBox>>, Vec<(FlowBox, usize)>) {
-    let place: FxHashMap<&str, usize> = (steps.iter().enumerate())
-        .map(|(i, s)| (s.name.as_str(), i))
-        .collect();
-    // What each step waits for. A step here that is not there (one a newer build wrote)
-    // has no box; the step's state says it waits.
-    let before: Vec<Vec<FlowBox>> = (steps.iter())
-        .map(|step| {
-            (step.after.iter())
-                .filter_map(|on| match on.task == task {
-                    true => (place.get(on.step.as_str())).map(|i| FlowBox::Step(*i)),
-                    false => Some(FlowBox::Elsewhere(on.clone())),
-                })
-                .collect()
-        })
-        .collect();
-    let inside = |i: usize| {
-        before[i].iter().filter_map(|b| match b {
-            FlowBox::Step(j) => Some(*j),
-            FlowBox::Elsewhere(_) => None,
-        })
-    };
-    // One column after the last it waits for. No step waits for itself
-    // (`Workspace::checked_after`), so this settles within one pass a step.
-    let mut column = vec![0; steps.len()];
-    for _ in 0..steps.len() {
-        for i in 0..steps.len() {
-            let least = (before[i].iter())
-                .map(|b| match b {
-                    FlowBox::Step(j) => column[*j] + 1,
-                    FlowBox::Elsewhere(_) => 1,
-                })
-                .max();
-            column[i] = column[i].max(least.unwrap_or(0));
-        }
-    }
-    // Then as late as what waits for it allows, so its wire is short.
-    for _ in 0..steps.len() {
-        for i in 0..steps.len() {
-            let next = (0..steps.len())
-                .filter(|j| inside(*j).any(|b| b == i))
-                .map(|j| column[j] - 1)
-                .min();
-            column[i] = next.unwrap_or(column[i]);
-        }
-    }
-    let mut columns = vec![vec![]; column.iter().max().map_or(0, |last| last + 1)];
-    for (i, at) in column.iter().enumerate() {
-        columns[*at].push(FlowBox::Step(i));
-    }
-    let mut elsewhere: Vec<(&FlowBox, usize)> = vec![];
-    for (i, before) in before.iter().enumerate() {
-        for on in (before.iter()).filter(|b| matches!(b, FlowBox::Elsewhere(_))) {
-            match elsewhere.iter_mut().find(|(seen, _)| *seen == on) {
-                Some((_, first)) => *first = (*first).min(column[i] - 1),
-                None => elsewhere.push((on, column[i] - 1)),
-            }
-        }
-    }
-    for (on, at) in elsewhere {
-        columns[at].push(on.clone());
-    }
-    // Beside what it waits for, so wires cross as little as they can.
-    for at in 1..columns.len() {
-        let (left, right) = columns.split_at_mut(at);
-        let row = |b: &FlowBox| left[at - 1].iter().position(|seen| seen == b);
-        right[0].sort_by_key(|b| {
-            let rows: Vec<usize> = match b {
-                FlowBox::Step(i) => before[*i].iter().filter_map(row).collect(),
-                FlowBox::Elsewhere(_) => vec![],
-            };
-            match rows.is_empty() {
-                true => usize::MAX,
-                false => rows.iter().sum::<usize>() * 16 / rows.len(),
-            }
-        });
-    }
-    // A wire to something already waited for further back says nothing new.
-    let reaches = |from: usize, to: usize| {
-        let (mut seen, mut left) = (vec![false; steps.len()], vec![from]);
-        while let Some(i) = left.pop() {
-            if i == to {
-                return true;
-            }
-            if !std::mem::replace(&mut seen[i], true) {
-                left.extend(inside(i));
-            }
-        }
-        false
-    };
-    let mut wires = vec![];
-    for (i, waits) in before.iter().enumerate() {
-        for on in waits {
-            let again = match on {
-                FlowBox::Step(j) => inside(i).any(|k| k != *j && reaches(k, *j)),
-                FlowBox::Elsewhere(_) => false,
-            };
-            if !again {
-                wires.push((on.clone(), i));
-            }
-        }
-    }
-    (columns, wires)
+    (!steps.is_empty()).then_some(Flow { task, steps })
 }
 
 /// One todo's flow; None when it has no steps.
@@ -352,8 +270,8 @@ pub fn flow<'a>(w: &'a Workspace, task: &'a Task, now: u64) -> Option<Flow<'a>> 
     flow_with(w, task, &Sessions::of(w), now)
 }
 
-/// Every open todo with steps: what needs the user first, then work under way, then what is
-/// ready to be marked done; the newest first within each.
+/// Every open todo with steps: what needs the user first, then work under way, what stopped,
+/// and what is ready to be marked done; the newest first within each.
 pub fn flows(w: &Workspace, now: u64) -> Vec<Flow<'_>> {
     if w.task_steps.as_ref().is_none_or(|all| all.is_empty()) {
         return vec![];
@@ -362,7 +280,7 @@ pub fn flows(w: &Workspace, now: u64) -> Vec<Flow<'_>> {
     let mut flows: Vec<Flow> = (status::unfinished_todos(w, now).into_iter())
         .filter_map(|task| flow_with(w, task, &sessions, now))
         .collect();
-    flows.sort_by_key(Flow::order);
+    flows.sort_by_key(Flow::stand);
     flows
 }
 

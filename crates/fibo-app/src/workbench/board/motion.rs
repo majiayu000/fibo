@@ -89,7 +89,7 @@ impl Render for BoardBodyView {
         }
         self.marks.clear();
         self.workbench
-            .update(cx, |w, cx| w.overview_body(window, cx))
+            .update(cx, |w, cx| w.board_body_content(window, cx))
             .map(IntoElement::into_any_element)
             .unwrap_or_else(|_| gpui::Empty.into_any_element())
     }

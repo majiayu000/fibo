@@ -7,6 +7,7 @@ pub mod field;
 pub mod hook_hint;
 pub mod icons;
 pub mod language;
+pub mod markdown;
 pub mod palette;
 pub mod peek;
 pub mod pinned_ask;

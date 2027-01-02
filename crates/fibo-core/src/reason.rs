@@ -406,6 +406,21 @@ mod tests {
             ),
             "批准 改 chk.py"
         );
+        for (said, short) in [
+            (
+                "approve Read: /work/shop/cart.py（程序上报）",
+                "批准 读 cart.py",
+            ),
+            (
+                "approve Edit: /work/shop/cart.py（程序上报）",
+                "批准 改 cart.py",
+            ),
+            ("approve Bash: git push origin main（程序上报）", "批准 git"),
+            ("approve plan（程序上报）", "批准计划"),
+            ("approve WebSearch（程序上报）", "批准 WebSearch"),
+        ] {
+            assert_eq!(say(Kind::Waiting, said), short);
+        }
     }
     #[test]
     fn a_question_shows_its_short_title() {

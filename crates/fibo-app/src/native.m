@@ -468,6 +468,10 @@ void kl_mark_menus(size_t window, size_t help) {
     if((NSInteger)help<bar.numberOfItems) NSApp.helpMenu=[bar itemAtIndex:help].submenu;
 }
 // A terminal bell while Fibo is in the background: one Dock bounce, as in Terminal.app.
+// Later in the loop: the input method may call back into the window this was asked from.
+void kl_end_composition(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{ [NSTextInputContext.currentInputContext discardMarkedText]; });
+}
 void kl_request_attention(void) { [NSApp requestUserAttention:NSInformationalRequest]; }
 // The running app's Dock tile; the bundle's .icns still shows while it is not running.
 void kl_set_dock_icon(const unsigned char *png, size_t length) {

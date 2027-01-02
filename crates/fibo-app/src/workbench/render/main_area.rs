@@ -100,6 +100,8 @@ impl Workbench {
             main = main.child(self.form_panel(form, window, cx));
         } else if let Some(opening) = self.opening_here().filter(|o| o.beside.is_none()) {
             main = main.child(opening.placeholder().flex_1());
+        } else if self.manager_in_front() {
+            main = main.child(self.manager_page(window, cx));
         } else if let Some(page) = page {
             // Enter must target the same rendered card as the button, even if
             // the workspace changes before this listener runs.
@@ -109,7 +111,6 @@ impl Workbench {
                 .get(self.overview.cleanup_index)
                 .and_then(|id| self.workspace.agent_sessions.iter().find(|s| &s.id == id))
                 .map(|s| self.queue_completion(s));
-            // 总管's conversation stands beside it, outside: what is typed there is no page key.
             let page = div()
                 .id("overview-page")
                 .flex_1()
@@ -195,8 +196,9 @@ impl Workbench {
                         || this.overview.card_menu.take().is_some()
                         || this.dismiss_drawer(cx)
                         || this.nav.task_detail.take().is_some()
-                        || this.close_step()
                     {
+                        // A todo opened from 总管 leads back to its box.
+                        this.nav.pending_focus |= this.manager_in_front();
                     } else if !this.overview.cleanup.is_empty() {
                         this.go(Navigate::BackToBoard, cx);
                     } else {
@@ -206,7 +208,7 @@ impl Workbench {
                     cx.notify();
                 }))
                 .child(page);
-            main = main.child(self.beside_talk(page, window, cx));
+            main = main.child(page);
         } else if let Some(task) = self.open_task_detail() {
             main = main.child(self.task_detail_view(task, cx));
         } else {

@@ -5,6 +5,8 @@ use gpui::{
 };
 use std::ops::Range;
 
+mod composer;
+
 /// Single-line fields report Enter / Esc so their owner can save or cancel.
 pub enum FieldEvent {
     Submit,
@@ -40,6 +42,7 @@ pub struct Field {
     /// The last drawn text, so clicks map back to a position in it.
     drawn: Option<gpui::TextLayout>,
     undo: Vec<(String, Range<usize>)>,
+    composer: Option<composer::Composer>,
 }
 impl Focusable for Field {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -66,6 +69,7 @@ impl Field {
             scroll: px(0.),
             drawn: None,
             undo: Vec::new(),
+            composer: None,
         }
     }
     pub fn compact(mut self) -> Self {
@@ -112,6 +116,17 @@ impl Field {
         self.text = text.into();
         self.selection = self.text.len()..self.text.len();
         self.marked = None;
+    }
+    /// Hands over what is written and leaves the field empty. A word the input method has not
+    /// finished goes with it; left there, it would come back at the head of the next one.
+    pub fn take(&mut self, cx: &mut Context<Self>) -> String {
+        if self.composing() {
+            crate::desktop::end_composition();
+        }
+        let text = self.text.trim().to_owned();
+        self.set_text("");
+        cx.notify();
+        text
     }
     fn byte(&self, utf16: usize) -> usize {
         let mut count = 0;
@@ -365,7 +380,12 @@ impl Field {
                 self.replace(None, "");
             }
             // ⌘⏎ belongs to the owner: a form saves with it.
-            "enter" if cmd => return,
+            "enter" if cmd && self.composer.is_none() => return,
+            "enter" if self.composer.is_some() && !shift && !alt => cx.emit(FieldEvent::Submit),
+            "escape" if self.composer.is_some() => cx.emit(FieldEvent::Cancel),
+            "up" | "down" if self.composer.is_some() => {
+                self.step_line(event.keystroke.key == "down", shift);
+            }
             "enter" if !self.compact => {
                 self.replace(None, "\n");
             }
@@ -421,6 +441,58 @@ impl Field {
         cx.notify();
     }
 }
+impl Field {
+    /// `frame` with the keyboard, the mouse and the menu bar's editing items in it.
+    fn wired(
+        &self,
+        frame: gpui::Stateful<gpui::Div>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        frame
+            .track_focus(&self.focus)
+            .when(self.ends_on_click_out, |d| {
+                d.on_mouse_down_out(cx.listener(|this, _, _, _| this.pressed_out = true))
+                    .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(Self::released_out))
+                    .on_mouse_up_out(gpui::MouseButton::Right, cx.listener(Self::released_out))
+            })
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, _| this.dragging = false),
+            )
+            .on_key_down(
+                cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| this.key_down(event, cx)),
+            )
+            // The menu bar's 编辑 items act here while the field has input; the
+            // terminal behind it is left alone.
+            .on_action(cx.listener(|this, _: &crate::app_menu::Copy, _, cx| {
+                this.copy(false, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::app_menu::Cut, _, cx| {
+                if this.copy(true, cx) {
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::app_menu::Paste, _, cx| {
+                this.paste(cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &crate::app_menu::Undo, _, cx| {
+                if this.undo() {
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|this, a: &crate::app_menu::RunKey, _, cx| {
+                if a.0 == crate::keymap::Action::SelectAll {
+                    this.select_all();
+                    cx.notify();
+                } else {
+                    cx.propagate();
+                }
+            }))
+    }
+}
 impl Render for Field {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
@@ -441,7 +513,7 @@ impl Render for Field {
             highlights.push((
                 self.selection.clone(),
                 gpui::HighlightStyle {
-                    background_color: Some(T::color(T::selection())),
+                    background_color: Some(self.selection_color()),
                     ..Default::default()
                 },
             ));
@@ -464,6 +536,9 @@ impl Render for Field {
         // The caret only shows on an empty selection in the focused field.
         let caret = (self.focus.is_focused(window) && self.selection.is_empty())
             .then_some(if empty { 0 } else { self.selection.end });
+        if self.composer.is_some() {
+            return self.composer_view(text, caret, cx);
+        }
         let compact = self.compact;
         let pad = if self.inline { 0. } else { T::S12 };
         div()
@@ -480,8 +555,7 @@ impl Render for Field {
                 )
             })
             .child(
-                div()
-                    .id("field")
+                self.wired(div().id("field"), cx)
                     .relative()
                     .min_h(px(if self.compact {
                         T::ROW
@@ -526,54 +600,6 @@ impl Render for Field {
                             .bg(gpui::transparent_black())
                     })
                     .rounded(px(T::CONTROL_RADIUS))
-                    .track_focus(&self.focus)
-                    .when(self.ends_on_click_out, |d| {
-                        d.on_mouse_down_out(cx.listener(|this, _, _, _| this.pressed_out = true))
-                            .on_mouse_up_out(
-                                gpui::MouseButton::Left,
-                                cx.listener(Self::released_out),
-                            )
-                            .on_mouse_up_out(
-                                gpui::MouseButton::Right,
-                                cx.listener(Self::released_out),
-                            )
-                    })
-                    .on_mouse_down(gpui::MouseButton::Left, cx.listener(Self::mouse_down))
-                    .on_mouse_move(cx.listener(Self::mouse_move))
-                    .on_mouse_up(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, _, _, _| this.dragging = false),
-                    )
-                    .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                        this.key_down(event, cx)
-                    }))
-                    // The menu bar's 编辑 items act here while the field has input; the
-                    // terminal behind it is left alone.
-                    .on_action(cx.listener(|this, _: &crate::app_menu::Copy, _, cx| {
-                        this.copy(false, cx);
-                    }))
-                    .on_action(cx.listener(|this, _: &crate::app_menu::Cut, _, cx| {
-                        if this.copy(true, cx) {
-                            cx.notify();
-                        }
-                    }))
-                    .on_action(cx.listener(|this, _: &crate::app_menu::Paste, _, cx| {
-                        this.paste(cx);
-                        cx.notify();
-                    }))
-                    .on_action(cx.listener(|this, _: &crate::app_menu::Undo, _, cx| {
-                        if this.undo() {
-                            cx.notify();
-                        }
-                    }))
-                    .on_action(cx.listener(|this, a: &crate::app_menu::RunKey, _, cx| {
-                        if a.0 == crate::keymap::Action::SelectAll {
-                            this.select_all();
-                            cx.notify();
-                        } else {
-                            cx.propagate();
-                        }
-                    }))
                     // A one-line field slides its text left as the caret moves right.
                     .child(
                         div()
@@ -619,6 +645,7 @@ impl Render for Field {
                         .size_full(),
                     ),
             )
+            .into_any_element()
     }
 }
 impl EntityInputHandler for Field {

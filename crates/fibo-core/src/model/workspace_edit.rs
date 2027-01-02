@@ -525,7 +525,8 @@ impl Workspace {
                 step,
                 from,
                 changes,
-            } => self.set_task_step(task, &step, from, changes)?,
+                ways,
+            } => self.set_task_step(task, &step, from, changes, ways)?,
             Edit::RemoveTaskStep { task, step } => self.remove_task_step(task, step)?,
             edit @ (Edit::CreateTab { .. }
             | Edit::RenameTab { .. }

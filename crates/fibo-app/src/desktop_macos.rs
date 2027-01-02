@@ -22,6 +22,7 @@ unsafe extern "C" {
     fn kl_notifications_enable();
     fn kl_desktop_show();
     fn kl_request_attention();
+    fn kl_end_composition();
     fn kl_set_dock_icon(png: *const u8, length: usize);
     fn kl_desktop_notify(
         session: *const c_char,
@@ -56,6 +57,10 @@ pub fn route_applied(session: &str, terminal: &str, tab: &str) {
 }
 pub fn show() {
     unsafe { kl_desktop_show() }
+}
+/// The input method drops the word it is in the middle of.
+pub fn end_composition() {
+    unsafe { kl_end_composition() }
 }
 pub fn request_attention() {
     unsafe { kl_request_attention() }

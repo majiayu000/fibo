@@ -138,12 +138,7 @@ impl Workbench {
             // The sidebar with the space's todos unfolded above its sessions.
             "SidebarTodos" => self.tasks.todos_open = true,
             // MOORING_FIXTURE_STEPS: 总管, and the words of one of its steps.
-            "Manager" => self.visual_manager(None, cx),
-            "ManagerLight" => {
-                let _ = crate::ui::appearance::set_mode(crate::ui::appearance::Mode::Light, cx);
-                self.visual_manager(Some(("steps1", "节点尺寸")), cx);
-            }
-            "ManagerStep" => self.visual_manager(Some(("steps1", "节点尺寸")), cx),
+            scene if scene.starts_with("Manager") => self.visual_manager(scene, window, cx),
             // The board: a card's drawer, an accepted drop with 撤销, a refused one.
             "BoardDrawer" => {
                 use super::board::Column;

@@ -83,6 +83,30 @@ pub fn apply(c: &mut Content, r: &ProgramReport) {
     c.signal_detail = t!("终端里的程序报告 {state}（OSC 7501）", state = &r.state);
 }
 
+/// What the host ends a question with that it read off the screen.
+pub const FROM_SCREEN: &str = not_ui!("（画面上的提示）");
+
+/// What a conversation stands at, out of `Content::waiting`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Wait<'a> {
+    /// Its CLI asks to be let do this.
+    Approval(&'a str),
+    Question(&'a str),
+}
+/// Without how it became known and the word its CLI puts before it, which are not for a
+/// reader.
+pub fn wait(waiting: &str) -> Wait<'_> {
+    let mark = t!("{said}（程序上报）", said = "");
+    let marks = [mark.as_str(), not_ui!("（程序上报）"), FROM_SCREEN];
+    let said = (marks.iter())
+        .fold(waiting.trim(), |s, mark| s.strip_suffix(mark).unwrap_or(s))
+        .trim();
+    match said.strip_prefix("approve ") {
+        Some(what) => Wait::Approval(what),
+        None => Wait::Question(said.strip_prefix("answer: ").unwrap_or(said)),
+    }
+}
+
 pub fn pending(state: &str) -> bool {
     matches!(state, "working" | "blocked" | "error")
 }

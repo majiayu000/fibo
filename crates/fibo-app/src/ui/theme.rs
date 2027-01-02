@@ -402,7 +402,6 @@ impl Theme {
     pub const VIEW_GLYPH: f32 = 14.;
     pub const CARD_MIN: f32 = 300.;
     pub const OVERVIEW_X: f32 = 28.;
-    pub const MANAGER_QUESTION_MAX_HEIGHT: f32 = 128.;
     pub const SEARCH_HEIGHT: f32 = 260.;
     pub const MENU_WIDTH: f32 = 230.;
     pub const HERE_WIDTH: f32 = 340.;
@@ -630,6 +629,8 @@ impl Theme {
     /// The pane footer's text: cwd, branch and who owns input.
     pub const PANE_FOOTER_SIZE: f32 = 11.;
     // board (Keepline repo, specs/overview-kanban/kanban.html, not moved here)
+    /// Words on the washes below, which are light in either look.
+    pub const MESH_INK: u32 = 0x161514;
     /// Each space's avatar: three washes over a base, picked by the space id. No pure red
     /// or orange as a base; those belong to 出错 and 等你回答.
     pub const BOARD_MESHES: [[u32; 4]; 6] = [

@@ -1,17 +1,13 @@
-//! The conversation beside the steps: every state it can be in, and every way in and out.
+//! The conversation in the middle: every state it can be in, and every way in and out.
 use super::*;
 use fibo_core::content::{Content, Quote};
 use fibo_core::layout::Layout;
 use fibo_core::model::MANAGER_SPACE;
 
 const FOLDER: &str = "/r/manager";
-/// Too narrow for the steps and the conversation side by side.
-const NARROW: gpui::Size<gpui::Pixels> = gpui::size(px(NARROW_W), px(NARROW_H));
-const NARROW_W: f32 = 1000.;
-const NARROW_H: f32 = 700.;
 
 /// 总管's space with one terminal in `state`, and what was said in it when `said`.
-fn managed(state: ProcessState, exit: Option<i32>, said: bool) -> Workspace {
+pub(super) fn managed(state: ProcessState, exit: Option<i32>, said: bool) -> Workspace {
     let mut w = stepped(1);
     w.spaces.push(Space {
         id: MANAGER_SPACE.into(),
@@ -34,7 +30,8 @@ fn managed(state: ProcessState, exit: Option<i32>, said: bool) -> Workspace {
     if said {
         let mut s = AgentSession::clone(&w.agent_sessions[0]);
         (s.id, s.cli_session_id) = ("ms".into(), "ms".into());
-        (s.cwd, s.task) = (FOLDER.into(), None);
+        (s.cwd, s.task, s.runtime) = (FOLDER.into(), None, Agent::Claude);
+        s.outcome = Default::default();
         s.terminal = Some("m".into());
         s.current = state == ProcessState::Running;
         w.agent_sessions.push(s.into());
@@ -53,80 +50,138 @@ fn managed(state: ProcessState, exit: Option<i32>, said: bool) -> Workspace {
 fn starting(view: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
     view.read_with(cx, |w, _| w.overview.manager.talk.starting.is_some())
 }
-fn typing(view: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
+/// The keyboard is in the box.
+pub(super) fn typing(view: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
+    view.update_in(cx, |w, window, cx| {
+        let field = w.overview.manager.compose.field.as_ref();
+        field.is_some_and(|(f, _)| f.focus_handle(cx).is_focused(window))
+    })
+}
+fn in_terminal(view: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
     view.update_in(cx, |w, window, cx| {
         (w.layout.panes.get("m")).is_some_and(|p| p.focus_handle(cx).is_focused(window))
     })
 }
+fn bubbles(view: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(String, chat::Going)> {
+    view.read_with(cx, |w, cx| {
+        let chat = w.overview.manager.chat();
+        (chat.iter())
+            .flat_map(|c| c.read(cx).outgoing().iter())
+            .map(|o| (o.text.clone(), o.state.clone()))
+            .collect()
+    })
+}
 
 #[gpui::test]
-fn its_terminal_takes_the_keyboard_and_goes_with_its_page(cx: &mut TestAppContext) {
+fn the_box_takes_the_keyboard_and_its_key_leads_in_and_out(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, managed(ProcessState::Running, None, true));
-    view.update(cx, |w, cx| {
-        w.nav.pending_focus = true;
-        cx.notify();
-    });
-    cx.run_until_parked();
-    assert!(typing(&view, cx));
-    // What is typed there is no key of the page: `n` would open a new todo.
-    cx.simulate_keystrokes("n");
-    assert!(view.read_with(cx, |w, _| w.tasks.board_quick.is_none() && w.manager_open()));
-
-    // The key again leads back out, and in from the steps to the conversation.
     let toggle = |cx: &mut VisualTestContext| {
         view.update_in(cx, |w, window, cx| w.toggle_manager(window, cx));
         cx.run_until_parked();
     };
+    assert!(typing(&view, cx), "opened, it is there to be written to");
     view.update_in(cx, |w, window, cx| window.focus(&w.overview.focus, cx));
     toggle(cx);
-    assert!(typing(&view, cx));
+    assert!(typing(&view, cx), "from the page to its box");
+    // What is typed there is no key of the page: `n` would open a new todo.
+    cx.simulate_input("n");
+    assert!(view.read_with(cx, |w, _| w.tasks.board_quick.is_none() && w.manager_open()));
     toggle(cx);
     assert!(view.read_with(cx, |w, _| !w.nav.overview() && !w.manager_open()));
-    assert!(view.read_with(cx, |w, _| !w.layout.panes.contains_key("m")));
+    // What was written is there the next time.
+    toggle(cx);
+    assert!(typing(&view, cx));
+    view.read_with(cx, |w, cx| {
+        let (field, _) = w.overview.manager.compose.field.as_ref().unwrap();
+        assert_eq!(field.read(cx).text, "n");
+    });
 }
 
 #[gpui::test]
-fn put_away_it_lets_go_of_the_terminal_and_comes_back(cx: &mut TestAppContext) {
+fn its_terminal_is_held_only_while_it_is_shown(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, managed(ProcessState::Running, None, true));
-    let step = cx.debug_bounds("manager-step-a-部署").unwrap();
-    let talk = cx.debug_bounds("manager-talk").unwrap();
-    assert!(step.right() <= talk.left(), "side by side");
-    click(cx, "manager-hide");
-    assert!(cx.debug_bounds("manager-talk").is_none());
-    // Its notifications come while nobody looks at it.
-    assert!(view.read_with(cx, |w, _| !w.layout.panes.contains_key("m")));
-    click(cx, "manager-talk-again");
-    assert!(typing(&view, cx));
+    let held =
+        |cx: &mut VisualTestContext| view.read_with(cx, |w, _| w.layout.panes.contains_key("m"));
+    // Its notifications come while nobody looks at the terminal.
+    assert!(!held(cx));
+    click(cx, "manager-more");
+    click(cx, "manager-terminal");
+    assert!(held(cx) && in_terminal(&view, cx) && seen(cx, "manager-pane"));
+    assert!(
+        !seen(cx, "manager-box"),
+        "its own box is the one to write in"
+    );
+    // What stands over the box brings the conversation back with it.
+    click(cx, "manager-todo-a");
+    assert!(!held(cx) && seen(cx, "manager-item") && seen(cx, "manager-box"));
+    click(cx, "manager-item-close");
+    click(cx, "manager-more");
+    click(cx, "manager-terminal");
+    click(cx, "manager-more");
+    click(cx, "manager-terminal");
+    assert!(!held(cx) && typing(&view, cx));
+}
 
-    // No room for both: one at a time, and nothing is cut off.
-    cx.simulate_resize(NARROW);
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("manager-step-a-部署").is_none());
-    let talk = cx.debug_bounds("manager-talk").unwrap();
-    assert!(talk.right() <= NARROW.width);
-    click(cx, "manager-hide");
-    assert!(cx.debug_bounds("manager-step-a-部署").is_some());
+#[gpui::test]
+fn a_menu_closes_on_a_press_beside_it_and_on_escape(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, managed(ProcessState::Running, None, true));
+    click(cx, "manager-who");
+    assert!(seen(cx, "manager-with-claude"));
+    click(cx, "manager-chat");
+    assert!(!seen(cx, "manager-with-claude"));
+    click(cx, "manager-more");
+    assert!(seen(cx, "manager-again"));
+    cx.simulate_keystrokes("escape");
+    assert!(!seen(cx, "manager-again") && view.read_with(cx, |w, _| w.manager_open()));
 }
 
 #[gpui::test]
 fn a_new_conversation_is_asked_for_twice(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, managed(ProcessState::Running, None, true));
-    click(cx, "manager-again");
+    let ask = |cx: &mut VisualTestContext| {
+        click(cx, "manager-more");
+        click(cx, "manager-again");
+        assert!(seen(cx, "manager-confirm"));
+    };
+    ask(cx);
     assert!(!starting(&view, cx));
-    click(cx, "manager-again");
-    assert!(cx.debug_bounds("manager-with-claude").is_none(), "folded");
-    click(cx, "manager-again");
-    view.update(cx, |w, cx| {
-        w.start_manager(Some(Agent::Claude), Some("m".into()), cx)
-    });
-    assert!(starting(&view, cx));
+    click(cx, "manager-again-no");
+    assert!(!seen(cx, "manager-confirm"));
+    ask(cx);
+    cx.simulate_keystrokes("escape");
+    assert!(!seen(cx, "manager-confirm") && view.read_with(cx, |w, _| w.manager_open()));
+    ask(cx);
+    click(cx, "manager-again-yes");
     // No host answers here: it says so, and the one that runs is still there.
-    cx.run_until_parked();
     view.read_with(cx, |w, _| {
         let talk = &w.overview.manager.talk;
         assert!(talk.note.is_some() && talk.starting.is_none() && talk.again.is_none());
-        assert_eq!(w.talk_terminal(), Some("m"));
+        assert!(
+            matches!(w.workspace.manager(), Manager::Up { terminal, .. } if terminal.id == "m")
+        );
     });
+    assert!(seen(cx, "manager-retry"));
+}
+
+/// Another one answers from here on: the conversation is another one, so it is asked first.
+#[gpui::test]
+fn picking_who_answers_asks_first_while_one_is_there(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, managed(ProcessState::Running, None, true));
+    view.update(cx, |w, _| {
+        w.tasks.found = Some(["claude", "codex"].map(String::from).into());
+    });
+    click(cx, "manager-who");
+    click(cx, "manager-with-codex");
+    view.read_with(cx, |w, _| {
+        let again = w.overview.manager.talk.again.as_ref().unwrap();
+        assert_eq!((again.terminal.as_str(), again.agent), ("m", Agent::Codex));
+    });
+    assert!(seen(cx, "manager-confirm") && !starting(&view, cx));
+    // The one that answers already: nothing to ask.
+    click(cx, "manager-again-no");
+    click(cx, "manager-who");
+    click(cx, "manager-with-claude");
+    assert!(!seen(cx, "manager-confirm"));
 }
 
 #[gpui::test]
@@ -142,7 +197,9 @@ fn a_second_window_resumes_the_manager_started_by_the_first(cx: &mut TestAppCont
             cx,
         );
         assert!(w.overview.manager.talk.starting.is_none());
-        assert_eq!(w.talk_terminal(), Some("m"));
+        assert!(
+            matches!(w.workspace.manager(), Manager::Up { terminal, .. } if terminal.id == "m")
+        );
 
         w.apply_workspace(managed(ProcessState::Exited, Some(0), true), cx);
         assert!(w.overview.manager.talk.starting.is_none());
@@ -163,11 +220,11 @@ fn a_second_window_resumes_the_manager_started_by_the_first(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn never_started_it_says_what_it_is_for(cx: &mut TestAppContext) {
+fn never_started_it_says_what_it_is_for_and_starts_with_the_first_words(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, stepped(1));
     assert!(!starting(&view, cx), "who it is to be is the user's to say");
-    assert!(cx.debug_bounds("manager-start").is_some());
-    assert!(cx.debug_bounds("manager-resume").is_none());
+    assert!(seen(cx, "manager-first") && seen(cx, "manager-box"));
+    assert!(!seen(cx, "manager-resume") && !seen(cx, "manager-chat"));
 
     // The Agent of choice is not on this computer: one that is takes its place.
     let found = |names: &[&str], cx: &mut VisualTestContext| {
@@ -176,13 +233,91 @@ fn never_started_it_says_what_it_is_for(cx: &mut TestAppContext) {
             cx.notify();
         });
         cx.run_until_parked();
-        ["manager-start", "manager-with-claude", "manager-with-codex"]
-            .map(|at| cx.debug_bounds(at).is_some())
+        view.read_with(cx, |w, _| w.answering_agent())
     };
-    assert_eq!(found(&["claude"], cx), [true, false, false]);
-    assert_eq!(found(&["codex"], cx), [true, false, false]);
-    // None at all: nothing to start, and what could be installed.
-    assert_eq!(found(&[], cx), [false, true, true]);
+    assert_eq!(found(&["claude"], cx), Agent::Claude);
+    assert_eq!(found(&["codex"], cx), Agent::Codex);
+    found(&["claude", "codex"], cx);
+    click(cx, "manager-pick-claude");
+    assert_eq!(
+        view.read_with(cx, |w, _| w.picked_agent()),
+        Some(Agent::Claude)
+    );
+    assert!(!starting(&view, cx));
+
+    // The first words start it. No host answers here: they stay, with why, and can go again.
+    view.update_in(cx, |w, window, cx| {
+        assert!(w.focus_manager(window, cx));
+    });
+    cx.simulate_input("派个活");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let [(text, state)] = &bubbles(&view, cx)[..] else {
+        panic!("one thing was said");
+    };
+    assert_eq!(text, "派个活");
+    assert!(!matches!(state, chat::Going::Sent { .. }), "{state:?}");
+    assert!(seen(cx, "manager-chat") && seen(cx, "manager-retry"));
+}
+
+/// An input method left its word unfinished, and the button did nothing.
+#[gpui::test]
+fn the_button_sends_what_the_box_shows(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, managed(ProcessState::Running, None, true));
+    view.update_in(cx, |w, window, cx| {
+        assert!(w.focus_manager(window, cx));
+        let (field, _) = w.overview.manager.compose.field.as_ref().unwrap();
+        field.update(cx, |f, cx| {
+            gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                f,
+                None,
+                "派个活",
+                None,
+                window,
+                cx,
+            );
+            assert!(f.composing());
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click(cx, "manager-send");
+    assert_eq!(bubbles(&view, cx)[0].0, "派个活");
+    view.read_with(cx, |w, cx| {
+        let (field, _) = w.overview.manager.compose.field.as_ref().unwrap();
+        assert!(field.read(cx).text.is_empty() && !field.read(cx).composing());
+    });
+    // The keyboard is still in the box.
+    cx.simulate_input("再来一个");
+    view.read_with(cx, |w, cx| {
+        let (field, _) = w.overview.manager.compose.field.as_ref().unwrap();
+        assert_eq!(field.read(cx).text, "再来一个");
+    });
+}
+
+/// Said, and the page left before it was up to hear it.
+#[gpui::test]
+fn what_was_said_goes_once_it_is_there_wherever_the_user_is(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, stepped(1));
+    view.update(cx, |w, cx| {
+        w.manager_chat(cx)
+            .update(cx, |chat, cx| chat.send("派个活".into(), now(), cx));
+        w.overview.manager.talk.starting = Some("m".into());
+        w.overview.manager.compose.pick = Some(Agent::Codex);
+        w.flush_said(cx);
+        w.leave_overview(cx);
+    });
+    assert!(matches!(bubbles(&view, cx)[0].1, chat::Going::Waiting));
+    view.update(cx, |w, cx| {
+        w.apply_workspace(managed(ProcessState::Running, None, true), cx);
+        assert!(!w.manager_open());
+    });
+    cx.run_until_parked();
+    assert!(!matches!(bubbles(&view, cx)[0].1, chat::Going::Waiting));
+    // Who was picked is there now: the next time it just goes on.
+    view.read_with(cx, |w, _| {
+        assert!(w.overview.manager.compose.pick.is_none())
+    });
 }
 
 #[gpui::test]
@@ -191,7 +326,7 @@ fn it_goes_on_by_itself_when_opened_or_lost_but_not_after_it_was_ended(cx: &mut 
     let (view, cx) = window(cx, managed(ProcessState::Exited, Some(0), true));
     view.update(cx, |w, cx| w.sync_panes(cx));
     view.read_with(cx, |w, _| assert!(w.overview.manager.talk.note.is_none()));
-    assert!(cx.debug_bounds("manager-resume").is_some());
+    assert!(seen(cx, "manager-down") && seen(cx, "manager-resume"));
     // The next time it is opened, it goes on. (No host answers here.)
     let tried = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
@@ -239,7 +374,7 @@ fn a_host_from_before_it_says_so(cx: &mut TestAppContext) {
     let mut w = stepped(1);
     w.task_steps = None;
     let (view, cx) = window(cx, w);
-    assert!(cx.debug_bounds("manager-talk").is_none());
+    assert!(!seen(cx, "manager-box") && !seen(cx, "manager-list"));
     view.read_with(cx, |w, _| {
         assert!(w.manager_shown() && w.talk_terminal().is_none())
     });
@@ -269,8 +404,9 @@ fn deleting_the_selected_space_never_selects_the_manager(cx: &mut TestAppContext
 #[gpui::test]
 fn a_new_manager_dismisses_the_previous_terminals_confirmation(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, managed(ProcessState::Running, None, false));
+    click(cx, "manager-more");
     click(cx, "manager-again");
-    assert!(cx.debug_bounds("manager-with-claude").is_some());
+    assert!(seen(cx, "manager-confirm"));
     view.update(cx, |w, cx| {
         let mut next = managed(ProcessState::Running, None, false);
         next.terminals.last_mut().unwrap().id = "replacement".into();
@@ -279,17 +415,69 @@ fn a_new_manager_dismisses_the_previous_terminals_confirmation(cx: &mut TestAppC
         cx.notify();
     });
     cx.run_until_parked();
-    assert_eq!(
-        view.read_with(cx, |w, _| w.talk_terminal().map(str::to_owned))
-            .as_deref(),
-        Some("replacement")
-    );
-    assert!(cx.debug_bounds("manager-with-claude").is_none());
-    click(cx, "manager-again");
-    assert!(cx.debug_bounds("manager-with-claude").is_some());
+    assert!(!seen(cx, "manager-confirm"));
 }
 
-fn linked_window(
+/// A turn that ended on a used-up limit: who else can answer, and going on once it renews.
+#[gpui::test]
+fn a_used_up_limit_says_when_and_offers_another_one(cx: &mut TestAppContext) {
+    let mut w = managed(ProcessState::Running, None, true);
+    let content = std::sync::Arc::make_mut(w.content.get_mut("ms").unwrap());
+    content.error = "You've hit your session limit · resets 11:59pm".into();
+    content.turn = fibo_core::content::Turn::Error;
+    (content.turn_started, content.signal_at) = (now() - 60, now());
+    let (view, cx) = window(cx, w);
+    view.update(cx, |w, cx| {
+        w.tasks.found = Some(["claude", "codex"].map(String::from).into());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(seen(cx, "manager-stopped") && seen(cx, "manager-look"));
+    assert!(seen(cx, "manager-swap") && !seen(cx, "manager-go-on"));
+    // Nothing runs that it would cut off: it is not asked twice.
+    click(cx, "manager-swap");
+    view.read_with(cx, |w, _| {
+        let talk = &w.overview.manager.talk;
+        assert!(talk.again.is_none() && talk.note.is_some());
+    });
+}
+
+#[gpui::test]
+fn another_prompt_than_the_one_shown_is_not_answered(cx: &mut TestAppContext) {
+    let asking = |instance: &str| {
+        let mut w = managed(ProcessState::Running, None, true);
+        let content = std::sync::Arc::make_mut(w.content.get_mut("ms").unwrap());
+        content.turn = fibo_core::content::Turn::Waiting;
+        content.approval = "Do you want to proceed?".into();
+        content.wait_instance = Some(instance.into());
+        w
+    };
+    let (view, cx) = window(cx, asking("one"));
+    assert!(seen(cx, "manager-approval"));
+    // What it is about could not be read here: saying yes is left to its terminal.
+    assert!(!seen(cx, "manager-allow") && seen(cx, "manager-deny") && seen(cx, "manager-look"));
+    let details = fibo_remote::protocol::Ask {
+        question: "Do you want to proceed?".into(),
+        subject: "git push".into(),
+        ..Default::default()
+    };
+    view.update(cx, |w, cx| {
+        let approvals = &mut w.overview.manager.approvals;
+        approvals.get_mut("m").unwrap().about = Some(details.clone());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(seen(cx, "manager-allow"));
+    // The next one came: the words of the one before are not its own, nor is a yes to them.
+    view.update(cx, |w, cx| {
+        w.apply_workspace(asking("two"), cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(seen(cx, "manager-approval") && !seen(cx, "manager-allow"));
+}
+
+pub(super) fn linked_window(
     cx: &mut TestAppContext,
     workspace: Workspace,
 ) -> (Entity<Workbench>, Entity<Workbench>, &mut VisualTestContext) {
@@ -323,11 +511,12 @@ fn linked_manager_reuses_the_running_conversation_in_the_same_window(cx: &mut Te
             view.read_with(cx, |w, _| w.hosted_view()),
             Some(duty.clone())
         );
-        assert!(duty.read_with(cx, |w, _| w.manager_open()
-            && w.talk_terminal() == Some("m")));
-        assert!(cx.debug_bounds("manager-talk").is_some());
-        assert!(cx.debug_bounds("manager-step-a-部署").is_some());
-        assert!(cx.debug_bounds("manager-again").is_none());
+        assert!(duty.read_with(cx, |w, _| w.manager_open()));
+        assert!(seen(cx, "manager-talk") && seen(cx, "manager-todo-a"));
+        // Its own computer starts and ends it.
+        click(cx, "manager-more");
+        assert!(seen(cx, "manager-terminal") && !seen(cx, "manager-again"));
+        click(cx, "manager-more");
         assert!(!starting(&duty, cx));
         click(cx, "manager");
         assert!(view.read_with(cx, |w, _| w.hosted_view().is_none() && !w.manager_open()));
@@ -353,64 +542,14 @@ fn unavailable_link_does_not_offer_to_start_another_manager(cx: &mut TestAppCont
     assert!(view.read_with(cx, |w, _| w.error.is_some()
         && !w.manager_open()
         && w.hosted_view().is_none()));
-    assert!(cx.debug_bounds("manager-start").is_none());
-    assert!(!starting(&view, cx));
+    assert!(!seen(cx, "manager-first") && !starting(&view, cx));
     std::fs::remove_file(link).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
 
-fn waiting_for_me() -> Workspace {
-    let mut w = managed(ProcessState::Running, None, true);
-    let mut ask = step(
-        "定负责人",
-        &[],
-        StepMark::Asks("请负责人先检查日志可以吗？".into()),
-    );
-    ask.from = Some("ms".into());
-    w.task_steps.as_mut().unwrap().insert(
-        "a".into(),
-        vec![
-            ask,
-            step("查看日志", &[("a", "定负责人")], StepMark::Open),
-            step("回复工单", &[("a", "查看日志")], StepMark::Open),
-        ],
-    );
-    w
-}
-#[gpui::test]
-fn linked_progress_uses_the_width_left_after_the_sidebar(cx: &mut TestAppContext) {
-    let (_view, _duty, cx) = linked_window(cx, waiting_for_me());
-    click(cx, "manager");
-    let node = cx.debug_bounds("manager-step-a-定负责人").unwrap();
-    assert!(
-        node.size.width >= px(grid::COLUMN_MIN),
-        "visible step width = {:?}",
-        node.size.width
-    );
-    click(cx, "manager-step-a-定负责人");
-    assert!(cx.debug_bounds("manager-detail").is_some());
-    click(cx, "manager-question-a-定负责人");
-    assert!(cx.debug_bounds("manager-detail").is_none());
-}
-#[gpui::test]
-fn linked_answer_names_the_question_and_focuses_the_same_manager(cx: &mut TestAppContext) {
-    let (_view, duty, cx) = linked_window(cx, waiting_for_me());
-    click(cx, "manager");
-    click(cx, "manager-answer-a-定负责人");
-    assert!(duty.read_with(cx, |w, _| w.manager_open()
-        && w.talk_terminal() == Some("m")));
-    assert!(cx.debug_bounds("manager-reply-context").is_some());
-    assert!(typing(&duty, cx));
-    assert!(!starting(&duty, cx));
-    click(cx, "manager-hide");
-    click(cx, "manager-answer-a-定负责人");
-    assert!(cx.debug_bounds("manager-reply-context").is_some());
-    assert!(typing(&duty, cx));
-}
-
 #[gpui::test]
 fn remote_space_opens_the_same_duty_manager(cx: &mut TestAppContext) {
-    let (view, duty, cx) = linked_window(cx, waiting_for_me());
+    let (view, duty, cx) = linked_window(cx, managed(ProcessState::Running, None, true));
     let remote = view.update_in(cx, |w, window, cx| {
         let remote = cx.new(|cx| {
             let (tx, _) = futures::channel::mpsc::unbounded();
@@ -436,9 +575,66 @@ fn remote_space_opens_the_same_duty_manager(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |w, _| w.hosted_view() == Some(remote.clone())));
     click(cx, "manager");
     assert!(view.read_with(cx, |w, _| w.hosted_view() == Some(duty.clone())));
-    assert!(duty.read_with(cx, |w, _| w.manager_open()
-        && w.talk_terminal() == Some("m")));
-    assert!(cx.debug_bounds("manager-step-a-定负责人").is_some());
-    assert!(cx.debug_bounds("manager-again").is_none());
+    assert!(duty.read_with(cx, |w, _| w.manager_open()));
+    assert!(seen(cx, "manager-todo-a"));
     assert!(!starting(&remote, cx) && !starting(&duty, cx));
+}
+
+/// A conversation of 待办 a at work, in a tab with nothing to start again as it shows:
+/// there is no host to ask.
+fn at_work() -> Workspace {
+    let mut w = super::ask_tests::prompting("", None);
+    let content = std::sync::Arc::make_mut(w.content.get_mut("ws").unwrap());
+    content.turn = fibo_core::content::Turn::Running;
+    (w.terminals.iter_mut()).for_each(|t| t.state = ProcessState::Running);
+    w
+}
+fn open_its_conversation(view: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    for at in ["manager-todo-a", "manager-step-a-测", "manager-step-who"] {
+        click(cx, at);
+    }
+    assert!(view.read_with(cx, |w, _| {
+        !w.manager_open() && w.nav.focused.as_deref() == Some("t0")
+    }));
+    assert!(seen(cx, "back-to-manager"));
+}
+
+/// A conversation opened from the page said nothing of how to get back to it.
+#[gpui::test]
+fn a_conversation_opened_from_here_leads_back(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, at_work());
+    let leads_back = |view: &Entity<Workbench>, cx: &mut VisualTestContext, id: &str| {
+        view.update(cx, |w, cx| {
+            let sessions = &w.workspace.agent_sessions;
+            let s = sessions.iter().find(|s| s.id == id).unwrap().clone();
+            w.back_to_manager(Some(&s), cx).is_some()
+        })
+    };
+    // Opened from elsewhere, it has nothing to lead back to.
+    assert!(!leads_back(&view, cx, "ws"));
+    open_its_conversation(&view, cx);
+    assert!(leads_back(&view, cx, "ws") && !leads_back(&view, cx, "history"));
+    click(cx, "back-to-manager");
+    // The todo it was opened from is open again, and the box is there to be written to.
+    assert!(view.read_with(cx, |w, _| w.manager_open()));
+    assert_eq!(open(&view, cx).0.as_deref(), Some("a"));
+    assert!(seen(cx, "manager-item") && typing(&view, cx));
+    assert!(!leads_back(&view, cx, "ws"));
+}
+
+/// Its key left the other computer altogether, not only the conversation.
+#[gpui::test]
+fn the_key_leads_back_from_a_conversation_on_the_managers_computer(cx: &mut TestAppContext) {
+    let (view, duty, cx) = linked_window(cx, at_work());
+    click(cx, "manager");
+    open_its_conversation(&duty, cx);
+    duty.update_in(cx, |w, window, cx| w.toggle_manager(window, cx));
+    cx.run_until_parked();
+    assert!(duty.read_with(cx, |w, _| w.manager_open()));
+    assert_eq!(open(&duty, cx).0.as_deref(), Some("a"));
+    assert!(view.read_with(cx, |w, _| w.hosted_view() == Some(duty.clone())));
+    // On the page, it leads out.
+    duty.update_in(cx, |w, window, cx| w.toggle_manager(window, cx));
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |w, _| w.hosted_view().is_none()));
 }

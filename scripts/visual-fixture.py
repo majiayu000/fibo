@@ -49,7 +49,8 @@ show 让它修 there, and Main after them what the finished one's terminal got.
 MOORING_FIXTURE_STEPS=1 (with MOORING_FIXTURE_BOARD, for its running turn) cuts todos into
 steps with `fibo step`, for Manager and ManagerStep; =many adds enough to fold some.
 MOORING_FIXTURE_MANAGER=1 with it has 总管 started, by a `claude` that prints a recorded
-conversation; without it Manager shows how one is started. =ended has that `claude` exit.
+conversation; without it Manager shows how one is started. =ended has that `claude` exit,
+=limit ends its turn on a used-up limit, =allow has it ask to run a command.
 MOORING_FIXTURE_WORKTREES=1 gives the first two sessions long, nearly identical branches
 in linked worktrees. The third stays on the space's own branch.
 """
@@ -539,8 +540,7 @@ if sys.argv[1] == 'prepare':
         import visual_steps_fixture
         visual_steps_fixture.prepare(BIN / 'fibo', root, edit)
         if os.environ.get('MOORING_FIXTURE_MANAGER'):
-            r = rpc(root, {'StartManager': {'agent': 'Claude', 'terminal': 'manager'}})
-            assert 'Error' not in r, r
+            visual_steps_fixture.start_manager(root, home, rpc)
     state = {'root': str(root), 'home': str(home), 'host': host.pid}; STATE.write_text(json.dumps(state)); print(state)
 else:
     s = json.loads(STATE.read_text()); root = pathlib.Path(s['root']); home = pathlib.Path(s['home'])

@@ -12,9 +12,10 @@ use fibo_core::time;
 pub(super) const USAGE: &str = tk!("\
 fibo step list [--task <待办>] [--json]      每件事分成哪几步、谁在做、卡在哪；不写 --task 就是全部
 fibo step set <步骤> [--task <待办>] [--session <会话>|none] [--after <步骤,步骤>|none]
-              [--wait <等谁做什么> | --ask <要用户定什么> | --done <结果> [--left <没做到的>] | --open] [--json]
+              [--wait <等谁做什么> | --ask <要用户定什么> [--way <选项>]… | --done <结果> [--left <没做到的>] | --open] [--json]
                                            加一步，或改已有的一步；只改写了的那几项。--session 写终端编号、会话编号、
                                              会话名或 me（自己）；--after 写它要等哪几步，别的待办里的写成 <待办>/<步骤>；
+                                             --way 给 --ask 配一个能直接点的回答，一个选项写一次，最多四个；
                                              --open 去掉 --wait、--ask、--done。只记下来，不会启动或催任何会话
 fibo step remove <步骤> [--task <待办>]      去掉一步，等它的步骤不再等它");
 
@@ -158,6 +159,7 @@ fn set(a: Args) -> io::Result<()> {
         step: name.clone(),
         from: own_session(&before),
         changes,
+        ways: a.values("way"),
     };
     let w = match deliver_edit(&a, edit)? {
         Reply::Workspace(w) => w,
@@ -330,6 +332,7 @@ fn flow_json(w: &Workspace, flow: &Flow) -> serde_json::Value {
                 "state_label": s.state.label(),
                 "said": said,
                 "left": left,
+                "ways": s.at.ways,
                 "session": s.at.by.as_ref().map(|by| serde_json::json!({
                     "id": by.id,
                     "agent": by.agent.key(),

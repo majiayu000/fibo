@@ -27,6 +27,9 @@ pub struct TaskStep {
     pub after: Vec<StepRef>,
     #[serde(default)]
     pub mark: StepMark,
+    /// The answers its question offers, one click each (`crate::task_ask`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ways: Vec<String>,
     /// The conversation that last wrote it: where a question to the user is answered.
     #[serde(default)]
     pub from: Option<String>,
@@ -121,6 +124,7 @@ impl Workspace {
         step: &str,
         from: Option<String>,
         changes: Vec<StepChange>,
+        ways: Vec<String>,
     ) -> Result<(), String> {
         if !self.tasks.iter().any(|t| t.id == task) {
             return Err(t!("待办不存在").into());
@@ -143,6 +147,7 @@ impl Workspace {
                 by: None,
                 after: vec![],
                 mark: StepMark::Open,
+                ways: vec![],
                 from: None,
                 at: now,
             },
@@ -162,6 +167,8 @@ impl Workspace {
                 }
                 StepChange::After(after) => next.after = self.checked_after(&here, after)?,
                 StepChange::Mark(mark) => {
+                    // They answer the question they were written with, not the next one.
+                    next.ways = vec![];
                     next.mark = match mark {
                         StepMark::Open => StepMark::Open,
                         StepMark::Waits(text) => StepMark::Waits(words(text)?),
@@ -173,6 +180,9 @@ impl Workspace {
                     };
                 }
             }
+        }
+        if !ways.is_empty() {
+            next.ways = crate::task_ask::checked(ways, &next.mark)?;
         }
         next.at = now;
         if from.is_some() {

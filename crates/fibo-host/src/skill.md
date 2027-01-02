@@ -66,7 +66,7 @@ Fibo 以前叫 Mooring：旧的 `mooring` 命令还能用。新写的命令一�
 | 命令 | 做什么 |
 |---|---|
 | `fibo step list [--task <待办>] [--json]` | 每件事分成哪几步、谁在做、卡在哪；不写 `--task` 就是全部没收尾的 |
-| `fibo step set <步骤> [--task <待办>] [--session <会话>\|none] [--after <步骤,步骤>\|none] [--wait <等谁做什么> \| --ask <要用户定什么> \| --done <结果> [--left <没做到的>] \| --open] [--json]` | 加一步，或改同名的那一步，只改写了的那几项。`--open` 去掉 `--wait` `--ask` `--done`。写了 `--done` 会打印轮到谁。只记录，不启动也不催任何会话 |
+| `fibo step set <步骤> [--task <待办>] [--session <会话>\|none] [--after <步骤,步骤>\|none] [--wait <等谁做什么> \| --ask <要用户定什么> [--way <选项>]… \| --done <结果> [--left <没做到的>] \| --open] [--json]` | 加一步，或改同名的那一步，只改写了的那几项。`--open` 去掉 `--wait` `--ask` `--done`。`--way` 是用户一点就能回的答案，一个选项写一次，最多四个，每个不超过 16 个字。写了 `--done` 会打印轮到谁。只记录，不启动也不催任何会话 |
 | `fibo step remove <步骤> [--task <待办>]` | 去掉一步，等它的步骤不再等它 |
 
 ### 其他命令
