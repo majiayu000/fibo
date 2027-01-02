@@ -57,10 +57,12 @@ Each time an Agent you started stops, Fibo sends you its last words, opening wit
 | Done, with something not tested or not reached | `--done "two rounds passed" --left "portrait video not tried"` |
 | Wrong, or not finished | `fibo prompt` it with what is missing and let it go on; do not fix it yourself |
 | Waiting on others (approval, a colleague, a service) | `--wait "one more approval"` |
-| The user has to decide | `--ask "Trying it costs up to 30 credits. All right?"`: one clear question, with the cost |
+| The user has to decide | `--ask "Spend up to 30 credits on three questions? Nothing else tests the new wording." --way Yes --way No`, see below |
 | Answered, or the others did it | `--open` |
 | No longer needed | `fibo step remove <step> --task <todo>` |
 
+- The user sees a card: the question is its title, what follows is small print, each `--way` is a button. So open with the question, cost included, and make it read on its own; a draft to look over and your advice come after. List the answers with `--way` when you can, once for each, 16 characters at most; when you cannot, leave them out and the user types.
+- The answer reaches you as "My answer for “step” in “todo” is …". Act on it at once and rewrite that step (`--open`, `--done` or a new question); otherwise the card comes back to the user.
 - Stopping is not finishing. Check the evidence it gave and write `--done` only when it meets what was asked. If it says it is done and you did not check, say so in the result.
 - Running, stopped, failed, waiting for an answer: Fibo sees those itself. Do not write them down, least of all as results.
 - `fibo step set … --done` prints whose turn it is; hand those out.

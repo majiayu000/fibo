@@ -61,6 +61,8 @@
 "{task} · {agent} {n}" = "{task} · {agent} {n}"
 
 [time]
+"今天" = "Today"
+"昨天" = "Yesterday"
 "今天 {hm}" = "Today {hm}"
 "明天 {hm}" = "Tomorrow {hm}"
 "周日" = "Sun"
@@ -200,6 +202,10 @@
 "一个待办最多 {limit} 步，拆成几个待办" = "A todo takes at most {limit} steps; split it into several todos"
 "没有步骤「{step}」：先用 fibo step set 加上它" = "There is no step \"{step}\": add it with fibo step set first"
 "「{here}」和「{step}」会互相等，没有写入" = "\"{here}\" and \"{step}\" would wait for each other; nothing was written"
+"--way 要和 --ask 一起写" = "--way goes with --ask"
+"最多给 {limit} 个选项" = "At most {limit} answers"
+"选项要写成不超过 {limit} 个字的一句回答：{way}" = "An answer takes 1 to {limit} characters on one line: {way}"
+"选项重复了：{way}" = "The same answer twice: {way}"
 "没有步骤「{step}」" = "There is no step \"{step}\""
 "做好了" = "Done"
 "等前面" = "Waiting its turn"

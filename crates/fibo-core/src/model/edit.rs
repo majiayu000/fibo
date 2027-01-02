@@ -123,6 +123,10 @@ pub enum Edit {
         /// The conversation writing it, when it is one.
         from: Option<String>,
         changes: Vec<StepChange>,
+        /// The answers offered with the question in `changes`. An older host drops them, and
+        /// the window then offers only what the question itself names.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        ways: Vec<String>,
     },
     RemoveTaskStep {
         task: String,

@@ -1,7 +1,12 @@
-//! 总管 in a real window: what a click on each kind of box does, and every way back out.
+//! 总管's page in a real window: what each click on its list does, and every way back out.
 use super::*;
 use crate::workbench::tests::fixture;
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
+
+/// Too narrow for the conversation and the list side by side.
+const NARROW: gpui::Size<gpui::Pixels> = gpui::size(px(NARROW_W), px(NARROW_H));
+const NARROW_W: f32 = 1000.;
+const NARROW_H: f32 = 700.;
 
 fn step(name: &str, after: &[(&str, &str)], mark: StepMark) -> TaskStep {
     TaskStep {
@@ -14,6 +19,7 @@ fn step(name: &str, after: &[(&str, &str)], mark: StepMark) -> TaskStep {
             })
             .collect(),
         mark,
+        ways: vec![],
         from: None,
         at: now(),
     }
@@ -75,10 +81,14 @@ fn window(
         // Not `show_manager`: it asks the host, and there is none to wait for here.
         w.overview.manager.on = true;
         w.go(Navigate::Board, cx);
+        w.sync_panes(cx);
         window.focus(&w.overview.focus, cx);
     });
     cx.run_until_parked();
     (view, cx)
+}
+fn seen(cx: &mut VisualTestContext, place: &'static str) -> bool {
+    cx.debug_bounds(place).is_some()
 }
 fn click(cx: &mut VisualTestContext, place: &'static str) {
     let at = cx
@@ -88,40 +98,54 @@ fn click(cx: &mut VisualTestContext, place: &'static str) {
     cx.simulate_click(at, Modifiers::none());
     cx.run_until_parked();
 }
-fn chosen(view: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<(String, String)> {
-    view.read_with(cx, |w, _| w.overview.manager.selected.clone())
+/// The todo whose steps are open, and the step of it whose words are.
+fn open(view: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Option<String>, Option<String>) {
+    view.read_with(cx, |w, _| {
+        let page = &w.overview.manager;
+        (page.open.clone(), page.step.clone())
+    })
 }
 
 #[gpui::test]
-fn a_step_opens_its_words_and_escape_closes_them_before_the_page(cx: &mut TestAppContext) {
+fn a_todos_steps_open_over_the_box_and_escape_closes_them_before_the_page(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, stepped(2));
-    click(cx, "manager-step-a-部署");
-    assert_eq!(chosen(&view, cx), Some(("a".into(), "部署".into())));
-    // Again closes it, another step takes its place.
-    click(cx, "manager-step-a-部署");
-    assert_eq!(chosen(&view, cx), None);
-    click(cx, "manager-step-a-部署");
-    click(cx, "manager-step-a-实测");
-    assert_eq!(chosen(&view, cx), Some(("a".into(), "实测".into())));
+    assert!(!seen(cx, "manager-item"));
+    click(cx, "manager-todo-a");
+    assert_eq!(open(&view, cx), (Some("a".into()), None));
+    let item = cx.debug_bounds("manager-item").unwrap();
+    let field = cx.debug_bounds("manager-box").unwrap();
+    assert!(item.bottom() < field.top() && item.left() == field.left());
+    // In the order they can be done, whatever is open.
+    let [first, last] =
+        ["manager-step-a-改", "manager-step-a-实测"].map(|at| cx.debug_bounds(at).unwrap());
+    assert!(last.top() > first.bottom());
 
-    // A todo opened over the page closes before the step under it.
-    view.update(cx, |w, cx| {
-        w.nav.task_detail = Some("a".into());
-        cx.notify();
-    });
-    cx.run_until_parked();
+    click(cx, "manager-step-a-部署");
+    assert_eq!(open(&view, cx).1.as_deref(), Some("部署"));
+    assert!(seen(cx, "manager-step-words"));
+    click(cx, "manager-step-a-部署");
+    assert!(!seen(cx, "manager-step-words"));
+    // Another todo takes its place; the same one again puts it away.
+    click(cx, "manager-todo-b");
+    assert_eq!(open(&view, cx), (Some("b".into()), None));
+    click(cx, "manager-todo-b");
+    assert!(!seen(cx, "manager-item"));
+    click(cx, "manager-todo-a");
+    click(cx, "manager-item-close");
+    assert!(!seen(cx, "manager-item"));
+
+    // A todo's own page opened over this one closes before the steps under it.
+    click(cx, "manager-todo-a");
+    click(cx, "manager-item-title");
+    assert_eq!(
+        view.read_with(cx, |w, _| w.nav.task_detail.clone()),
+        Some("a".into())
+    );
     cx.simulate_keystrokes("escape");
     assert_eq!(view.read_with(cx, |w, _| w.nav.task_detail.clone()), None);
-    assert!(chosen(&view, cx).is_some());
-    // Nor does the list of ended ones, opened from the sidebar, let Esc reach under it.
-    view.update(cx, |w, _| {
-        w.overview.show_closed = true;
-        assert!(!w.close_step());
-        w.overview.show_closed = false;
-    });
-
+    assert_eq!(open(&view, cx).0.as_deref(), Some("a"));
     cx.simulate_keystrokes("escape");
-    assert_eq!(chosen(&view, cx), None);
+    assert_eq!(open(&view, cx), (None, None));
     assert!(view.read_with(cx, |w, _| w.nav.overview() && w.manager_shown()));
     cx.simulate_keystrokes("escape");
     assert!(!view.read_with(cx, |w, _| w.nav.overview()));
@@ -131,25 +155,64 @@ fn a_step_opens_its_words_and_escape_closes_them_before_the_page(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn finished_first_steps_fold_and_open_again(cx: &mut TestAppContext) {
-    let (_, cx) = window(cx, stepped(2));
-    assert!(cx.debug_bounds("manager-step-a-改").is_none());
-    click(cx, "manager-folded-a");
-    assert!(cx.debug_bounds("manager-folded-a").is_none());
-    let first = cx.debug_bounds("manager-step-a-改").unwrap();
-    let last = cx.debug_bounds("manager-step-a-实测").unwrap();
-    assert!(last.top() > first.bottom(), "the fifth goes on below");
-    assert_eq!(last.left(), first.left());
+fn a_long_group_shows_its_first_and_the_rest_when_asked(cx: &mut TestAppContext) {
+    const ALL: [&str; 6] = [
+        "manager-todo-a",
+        "manager-todo-b",
+        "manager-todo-c",
+        "manager-todo-d",
+        "manager-todo-e",
+        "manager-todo-f",
+    ];
+    let (_, cx) = window(cx, stepped(ALL.len()));
+    let shown = |cx: &mut VisualTestContext| ALL.iter().filter(|at| seen(cx, at)).count();
+    assert_eq!(shown(cx), 3);
+    click(cx, "manager-more-Stopped");
+    assert_eq!(shown(cx), ALL.len());
+    click(cx, "manager-more-Stopped");
+    assert_eq!(shown(cx), 3);
+}
+
+/// Every step is done; only the user says the todo is.
+#[gpui::test]
+fn a_finished_todo_is_marked_done_from_its_line(cx: &mut TestAppContext) {
+    let mut w = stepped(1);
+    w.task_steps = Some([("a".into(), vec![step("改", &[], done())])].into());
+    let (view, cx) = window(cx, w);
+    click(cx, "manager-complete-a");
+    // The button is not the line under it.
+    assert_eq!(open(&view, cx).0, None);
 }
 
 #[gpui::test]
-fn what_another_todo_has_leads_there(cx: &mut TestAppContext) {
-    let (view, cx) = window(cx, stepped(9));
-    assert!(cx.debug_bounds("manager-step-a-部署").is_none(), "one line");
-    click(cx, "manager-line-b");
-    click(cx, "manager-on-b-a-部署");
-    assert_eq!(chosen(&view, cx), Some(("a".into(), "部署".into())));
-    assert!(cx.debug_bounds("manager-step-a-部署").is_some());
+fn the_list_can_be_put_away_and_takes_the_page_when_there_is_no_room_for_both(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = window(cx, stepped(1));
+    let list = cx.debug_bounds("manager-list").unwrap();
+    let talk = cx.debug_bounds("manager-talk").unwrap();
+    assert!(
+        talk.right() <= list.left(),
+        "the conversation is the middle"
+    );
+    click(cx, "manager-progress");
+    assert!(!seen(cx, "manager-list"));
+    assert!(cx.debug_bounds("manager-talk").unwrap().right() > talk.right());
+    click(cx, "manager-progress");
+    assert!(seen(cx, "manager-list"));
+
+    cx.simulate_resize(NARROW);
+    cx.run_until_parked();
+    assert!(seen(cx, "manager-talk") && !seen(cx, "manager-list"));
+    click(cx, "manager-progress");
+    let list = cx.debug_bounds("manager-list").unwrap();
+    assert!(!seen(cx, "manager-talk") && list.right() <= NARROW.width);
+    // What is picked there is shown where there is room for it.
+    click(cx, "manager-todo-a");
+    assert!(seen(cx, "manager-item") && !seen(cx, "manager-list"));
+    click(cx, "manager-progress");
+    cx.simulate_keystrokes("escape");
+    assert!(seen(cx, "manager-talk") && view.read_with(cx, |w, _| w.manager_open()));
 }
 
 /// A todo is written on the board and a card's drawer belongs to it: neither may leave the
@@ -179,4 +242,5 @@ fn arrows_do_not_pick_a_card_out_of_sight(cx: &mut TestAppContext) {
     });
 }
 
+mod ask_tests;
 mod talk_tests;

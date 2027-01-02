@@ -40,4 +40,6 @@ cargo test -p fibo-app --features visual-test --bin fibo-app -- workbench::overv
 
 ## More Information
 
+2027-01-02：页面换了样子（[总管这一页](2027-01-02-manager-chat-page.md)），「去回答」和「带入题目」没有了，要你定的直接在输入框上面答，回答仍发给提问的那个会话。关联的规则不变。
+
 沿用[总管和待办步骤](2026-12-25-todo-steps.md)的任务模型。需要支持仅通过中继连接的桌面时，重新评估关联方式。

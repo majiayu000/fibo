@@ -54,7 +54,8 @@ mod native;
 #[cfg(feature = "visual-test")]
 pub use native::snapshot;
 pub use native::{
-    mark_menus, notifications_enable, request_attention, route_applied, set_dock_icon, show,
+    end_composition, mark_menus, notifications_enable, request_attention, route_applied,
+    set_dock_icon, show,
 };
 extern "C" fn route(value: *const c_char) {
     event(value, NativeEvent::Route);

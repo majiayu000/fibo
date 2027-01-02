@@ -175,7 +175,9 @@ fibo todo note [<文字|->] [--task <待办>] [--due <日期>|none] [--done]
     },
     Command {
         name: "step",
-        valued: &["task", "session", "after", "wait", "ask", "done", "left"],
+        valued: &[
+            "task", "session", "after", "wait", "ask", "way", "done", "left",
+        ],
         switches: &["open", "json"],
         usage: step::USAGE,
     },
@@ -694,6 +696,13 @@ impl Args {
             .iter()
             .find(|(n, _)| n == name)
             .and_then(|(_, v)| v.as_deref())
+    }
+    /// Every value of a flag written more than once, in order.
+    pub(crate) fn values(&self, name: &str) -> Vec<String> {
+        (self.flags.iter())
+            .filter(|(n, _)| n == name)
+            .filter_map(|(_, v)| v.clone())
+            .collect()
     }
     fn number(&self, name: &str, default: u64) -> io::Result<u64> {
         self.value(name)

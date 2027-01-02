@@ -7,6 +7,8 @@ use super::*;
 pub(in crate::workbench) struct SidebarPrefs {
     pub preset: String,
     pub collapsed: bool,
+    /// 总管's page without the list of what it keeps.
+    pub progress_folded: bool,
     /// Open (true) or closed, as you last left each group. A group you never touched
     /// follows its default, which may change with what is in it; one you touched stays
     /// as you left it (storing only "flipped" turned it over when the default moved).
@@ -46,6 +48,10 @@ impl SidebarPrefs {
     }
 
     fn path() -> Option<PathBuf> {
+        // A test that clicks a toggle must not turn it in the user's own window.
+        if cfg!(test) {
+            return None;
+        }
         crate::ui::status_colors::config_dir().map(|d| d.join("sidebar"))
     }
     pub fn load() -> Self {
@@ -62,6 +68,7 @@ impl SidebarPrefs {
         Self {
             preset,
             collapsed: rest.contains(&"collapsed"),
+            progress_folded: rest.contains(&"progress folded"),
             toggled: HashMap::new(),
             wasm: Default::default(),
             pinned: rest
@@ -98,6 +105,9 @@ impl SidebarPrefs {
     pub fn save_collapsed(&self) {
         Self::save_change(|prefs| prefs.collapsed = self.collapsed);
     }
+    pub fn save_progress(&self) {
+        Self::save_change(|prefs| prefs.progress_folded = self.progress_folded);
+    }
     pub fn save_pins(&self) {
         Self::save_change(|prefs| prefs.pinned.clone_from(&self.pinned));
     }
@@ -124,6 +134,9 @@ impl SidebarPrefs {
         let mut body = format!("{}\n", prefs.preset);
         if prefs.collapsed {
             body.push_str("collapsed\n");
+        }
+        if prefs.progress_folded {
+            body.push_str("progress folded\n");
         }
         for terminal in &prefs.pinned {
             body.push_str(&format!("pin {terminal}\n"));

@@ -92,6 +92,7 @@ mod tests {
                 step: step.into(),
                 from: None,
                 changes,
+                ways: vec![],
             }))
             .unwrap()
         };

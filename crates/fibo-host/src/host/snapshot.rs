@@ -199,7 +199,7 @@ impl Host {
                 Some(question) if c.turn != fibo_core::content::Turn::Waiting => {
                     c.turn = fibo_core::content::Turn::Waiting;
                     c.choice_notes = Default::default();
-                    c.waiting = format!("{question}（画面上的提示）");
+                    c.waiting = format!("{question}{}", fibo_core::program_state::FROM_SCREEN);
                     // The episode the log or a hook will record for this same dialog.
                     c.begin_wait();
                     c.signal = "画面".into();

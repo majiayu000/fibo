@@ -72,6 +72,15 @@ pub fn icon_button(
                 .text_color(T::color(T::secondary())),
         )
 }
+/// The ground of something large to read or write in. On a light theme a button's own gray is
+/// too heavy over that much of the page.
+pub fn soft() -> gpui::Hsla {
+    let gray = T::color(T::button());
+    match T::color(T::pane()).l > 0.5 {
+        true => gray.opacity(0.55),
+        false => gray,
+    }
+}
 pub fn label(text: impl Into<gpui::SharedString>) -> gpui::Div {
     div()
         .text_size(px(T::META))

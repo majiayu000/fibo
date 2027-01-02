@@ -10,6 +10,7 @@ pub fn route_applied(_session: &str, _terminal: &str, _tab: &str) {}
 pub fn show() {}
 pub fn mark_menus(_window: usize, _help: usize) {}
 pub fn request_attention() {}
+pub fn end_composition() {}
 pub fn install(_route: extern "C" fn(*const c_char), _approval: extern "C" fn(*const c_char)) {}
 pub fn update(_json: &str) {}
 pub fn notifications_enable() {}

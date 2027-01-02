@@ -419,7 +419,7 @@ impl Workbench {
                 };
                 (body, Some(motion_view.into_any_element()))
             }
-            None => (self.overview_body(window, cx).into_any_element(), None),
+            None => (self.board_body_content(window, cx).into_any_element(), None),
         };
         div()
             .id("overview-scroll")

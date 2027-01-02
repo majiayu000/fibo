@@ -12,6 +12,7 @@ fn set(w: &mut Workspace, step: &str, changes: Vec<StepChange>) -> Result<(), St
         step: step.into(),
         from: None,
         changes,
+        ways: vec![],
     })
     .map(|_| ())
 }
@@ -72,6 +73,7 @@ fn steps_never_wait_for_each_other_in_a_circle() {
         step: "三".into(),
         from: None,
         changes: vec![StepChange::After(vec![on("task", "二")])],
+        ways: vec![],
     })
     .unwrap();
     let before = w.task_steps.clone();
@@ -100,6 +102,7 @@ fn a_step_taken_off_is_waited_for_no_more_anywhere() {
         step: "二".into(),
         from: None,
         changes: vec![StepChange::After(vec![on("task", "一")])],
+        ways: vec![],
     })
     .unwrap();
     let gone = Edit::RemoveTaskStep {
@@ -161,4 +164,37 @@ fn other_builds_workspaces_still_read() {
         old.task_steps, None,
         "a host without steps is not one with none"
     );
+}
+
+#[test]
+fn answers_go_with_the_question_they_were_written_with() {
+    let mut w = two_todos();
+    let mut ask = |text: Option<&str>, ways: &[&str]| {
+        w.edit(Edit::SetTaskStep {
+            task: "task".into(),
+            step: "发".into(),
+            from: None,
+            changes: (text.iter())
+                .map(|t| StepChange::Mark(StepMark::Asks((*t).into())))
+                .collect(),
+            ways: ways.iter().map(|w| (*w).to_owned()).collect(),
+        })
+        .map(|_| w.steps("task")[0].ways.clone())
+    };
+    assert_eq!(
+        ask(Some("几点发？"), &["今晚", "周一"]).unwrap(),
+        ["今晚", "周一"]
+    );
+    // Answers alone are for the question already there.
+    assert_eq!(ask(None, &["明早"]).unwrap(), ["明早"]);
+    assert!(ask(Some("还发不发？"), &[]).unwrap().is_empty());
+}
+
+#[test]
+fn a_step_written_by_an_older_build_offers_no_written_answers() {
+    let step: TaskStep =
+        serde_json::from_str(r#"{"name":"发","mark":{"Asks":"几点发？"},"at":1}"#).unwrap();
+    assert!(step.ways.is_empty());
+    // And one without them is written as the older build wrote it.
+    assert!(!serde_json::to_string(&step).unwrap().contains("ways"));
 }

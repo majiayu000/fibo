@@ -156,3 +156,26 @@ fn working_starts_no_turn_its_log_has_not() {
     // Asking and failing still come from the program first.
     assert_eq!(bound(content(Turn::Completed), "blocked"), Status::Waiting);
 }
+
+/// As Claude Code writes them, found in the log of texts no rule knew.
+#[test]
+fn what_it_waits_for_is_told_without_the_marks_of_who_said_it() {
+    for (waiting, told) in [
+        (
+            "approve Read: /work/shop/cart.py（程序上报）",
+            Wait::Approval("Read: /work/shop/cart.py"),
+        ),
+        ("approve plan（程序上报）", Wait::Approval("plan")),
+        (
+            "answer: Pick one color? (red · green)（程序上报）",
+            Wait::Question("Pick one color? (red · green)"),
+        ),
+        (
+            "Do you want to proceed?（画面上的提示）",
+            Wait::Question("Do you want to proceed?"),
+        ),
+        ("几天内能退货？", Wait::Question("几天内能退货？")),
+    ] {
+        assert_eq!(wait(waiting), told);
+    }
+}

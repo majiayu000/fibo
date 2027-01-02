@@ -83,6 +83,7 @@ fn changed(w: &mut Workspace, name: &str, changes: Vec<StepChange>) -> Vec<Strin
         step: on.step.clone(),
         from: None,
         changes,
+        ways: vec![],
     })
     .unwrap();
     freed(&before, w, &on, time::now())
@@ -151,6 +152,7 @@ fn a_follower_in_another_todo_is_also_named_only_once() {
         changes: vec![StepChange::After(
             named_steps(&w, "other", "task/部署").unwrap(),
         )],
+        ways: vec![],
     })
     .unwrap();
     let mut next = changed(&mut w, "部署", vec![finish("就绪")]);

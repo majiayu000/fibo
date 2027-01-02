@@ -171,6 +171,7 @@ impl Workbench {
                 let line = gpui::SharedString::from(tip.join("\n"));
                 d.tooltip(move |_, cx| cx.new(|_| super::render::TextTip(line.clone())).into())
             });
+        let back = self.back_to_manager(session, cx);
         let menu_at = id.to_owned();
         let right = div()
             .flex_shrink_0()
@@ -422,6 +423,7 @@ impl Workbench {
                                     .w(px(T::BORDER_WIDTH)),
                             ))
                         })
+                        .children(back)
                         .child(left.flex_shrink_1().px(px(T::S6)).bg(split))
                         .child(div().flex_1())
                         .child(right.px(px(T::S6)).bg(split)),
@@ -463,6 +465,7 @@ impl Workbench {
                         // A pane that asks you something says so by its ring and its
                         // state chip; the title row keeps the card's own ground.
                         .bg(T::surface(T::header()))
+                        .children(back.map(|b| b.ml(px(-T::S6))))
                         // The title keeps its own width, so its hover pill hugs it.
                         .child(left)
                         .child(div().flex_1())

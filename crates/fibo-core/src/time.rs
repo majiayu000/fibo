@@ -41,6 +41,24 @@ pub fn upcoming(at: u64, now: u64) -> String {
         _ => crate::t!("{month}月{day}日", month = then.month, day = then.day),
     }
 }
+/// Which local day a moment is in: two moments of one day have the same number.
+pub fn day(at: u64) -> i64 {
+    (at as i64 + local(at).utc_offset) / DAY as i64
+}
+/// `09:05`, local.
+pub fn hour(at: u64) -> String {
+    let t = local(at);
+    format!("{:02}:{:02}", t.hour, t.minute)
+}
+/// The day of something already said: 今天, 昨天, or its date.
+pub fn day_label(at: u64, now: u64) -> String {
+    let t = local(at);
+    match day(now) - day(at) {
+        d if d <= 0 => crate::t!("今天").into(),
+        1 => crate::t!("昨天").into(),
+        _ => crate::t!("{month}月{day}日", month = t.month, day = t.day),
+    }
+}
 pub fn age(at: u64) -> String {
     age_at(at, now())
 }

@@ -1,6 +1,6 @@
 {
   "api": 1,
-  "version": "2026-12-17",
+  "version": "2027-01-02",
   "max_width": 24,
   "rules": [
     { "id": "subagent", "kind": "waiting", "match": "^子 Agent ?(?P<name>[^：]*)：(?P<rest>[\\s\\S]*)$", "say": "子 Agent {rest:phrase}", "note": "Codex 子 Agent 在等：说清是子 Agent，原因照常换成短语" },
@@ -10,6 +10,11 @@
     { "id": "claude-read-path", "kind": "waiting", "match": "requested permissions to read from (?P<path>[^,\\s]+)", "say": "批准 读 {path:base}" },
     { "id": "claude-write-path", "kind": "waiting", "match": "requested permissions to (?:write to|edit) (?P<path>[^,\\s]+)", "say": "批准 改 {path:base}" },
     { "id": "bash-part", "kind": "waiting", "match": "requires approval: ?(?P<cmd>\\S[\\s\\S]*)", "say": "批准 {cmd:word}" },
+    { "id": "program-read", "kind": "waiting", "match": "^approve (?:Read|Grep|Glob|LS): (?P<path>[^\\s（]+)", "say": "批准 读 {path:base}", "note": "Claude 用 OSC 7501 自己报的：approve 工具: 内容" },
+    { "id": "program-write", "kind": "waiting", "match": "^approve (?:Edit|MultiEdit|Write|NotebookEdit): (?P<path>[^\\s（]+)", "say": "批准 改 {path:base}" },
+    { "id": "program-bash", "kind": "waiting", "match": "^approve Bash: ?(?P<cmd>\\S[\\s\\S]*)", "say": "批准 {cmd:word}" },
+    { "id": "program-plan", "kind": "waiting", "match": "^approve plan", "say": "批准计划" },
+    { "id": "program-tool", "kind": "waiting", "match": "^approve (?P<tool>[\\w.:-]+)", "say": "批准 {tool}" },
     { "id": "command-approval", "kind": "waiting", "match": "(?i)this command requires approval|waiting for approval", "say": "批准命令" },
 
     { "id": "screen-edit", "kind": "waiting", "match": "(?i)do you want to (?:make this edit to|edit) (?P<path>[^?\\s]+)", "say": "批准 改 {path:base}" },

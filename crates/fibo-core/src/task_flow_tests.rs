@@ -24,6 +24,7 @@ fn step(name: &str, by: &str, after: &[&str], mark: StepMark) -> TaskStep {
         }),
         after: after.iter().map(|s| on("task", s)).collect(),
         mark,
+        ways: vec![],
         from: None,
         at: now(),
     }
@@ -98,68 +99,57 @@ fn a_step_behind_names_the_first_thing_not_done() {
 }
 
 #[test]
-fn boxes_stand_after_everything_they_wait_for() {
+fn steps_come_after_what_they_wait_for_and_else_as_written() {
     use StepMark::Open;
-    let mut w = with(vec![
-        step("实测", "", &["部署"], Open),
-        step("改一", "", &[], Open),
-        step("改二", "", &[], Open),
-        step("部署", "", &["改一", "改二"], Open),
-    ]);
-    let mut other = w.tasks[0].clone();
-    other.id = "other".into();
-    w.tasks.push(other);
-    let mut alone = step("第二单", "", &[], Open);
-    alone.after = vec![on("task", "部署")];
-    (w.task_steps.as_mut().unwrap()).insert("other".into(), vec![alone]);
-    use FlowBox::{Elsewhere, Step};
-    let columns = |i: usize| flow(&w, &w.tasks[i], now()).unwrap().columns;
+    let names = |steps| {
+        let w = with(steps);
+        let flow = flow(&w, &w.tasks[0], now()).unwrap();
+        let names: Vec<String> = (flow.in_order().iter().map(|s| s.at.name.clone())).collect();
+        names.join(" ")
+    };
     assert_eq!(
-        columns(0),
-        [vec![Step(1), Step(2)], vec![Step(3)], vec![Step(0)]]
+        names(vec![
+            step("实测", "", &["部署"], Open),
+            step("改一", "", &[], Open),
+            step("改二", "", &[], Open),
+            step("部署", "", &["改一", "改二"], Open),
+        ]),
+        "改一 改二 部署 实测"
     );
-    assert_eq!(
-        columns(1),
-        [vec![Elsewhere(on("task", "部署"))], vec![Step(0)]],
-        "what it waits for elsewhere stands before it"
-    );
+    // One that waits for a step a newer build wrote, and for another todo's, has its place.
+    let mut odd = step("一", "", &["没有这一步"], Open);
+    odd.after.push(on("other", "二"));
+    assert_eq!(names(vec![odd, step("二", "", &[], Open)]), "一 二");
 }
 
 #[test]
-fn wires_join_what_really_waits_and_only_once() {
-    use FlowBox::Step;
+fn a_todo_stands_where_its_most_pressing_step_does() {
     use StepMark::Open;
-    let w = with(vec![
-        step("查一", "", &[], Open),
-        step("查二", "", &[], Open),
-        step("修二", "", &["查二"], Open),
-        step("修一", "", &["查一"], Open),
-        step("写文案", "", &[], Open),
-        // Named again although 修一 already waits for it.
-        step("上线", "", &["修一", "修二", "查一", "写文案"], Open),
-    ]);
-    let flow = flow(&w, &w.tasks[0], now()).unwrap();
+    let stand = |steps| {
+        let w = with(steps);
+        flow(&w, &w.tasks[0], now()).unwrap().stand()
+    };
+    let asks = || step("问", "", &[], StepMark::Asks("用哪个？".into()));
+    let waits = || step("等", "", &[], StepMark::Waits("批准".into()));
+    let runs = || step("做", "running", &[], Open);
+    let did = || step("好", "", &[], done("好了"));
+    assert_eq!(stand(vec![did(), runs(), asks()]), Stand::NeedsYou);
+    assert_eq!(stand(vec![did(), waits(), runs()]), Stand::Moving);
+    assert_eq!(stand(vec![did(), waits()]), Stand::Stopped);
     assert_eq!(
-        flow.columns,
-        [
-            vec![Step(0), Step(1)],
-            // Beside what it is next to, and what only 上线 waits for right before it.
-            vec![Step(3), Step(2), Step(4)],
-            vec![Step(5)],
-        ]
+        stand(vec![did(), step("还没", "", &[], Open)]),
+        Stand::Stopped
     );
-    let mut wires = flow.wires.clone();
-    wires.sort_by_key(|(_, to)| *to);
+    // A turn that ended is nobody at work: whoever handed it out has to look.
     assert_eq!(
-        wires,
-        [
-            (Step(1), 2),
-            (Step(0), 3),
-            (Step(3), 5),
-            (Step(2), 5),
-            (Step(4), 5),
-        ]
+        stand(vec![step("交了", "review", &[], Open)]),
+        Stand::Stopped
     );
+    assert_eq!(
+        stand(vec![step("卡了", "waiting", &[], Open)]),
+        Stand::NeedsYou
+    );
+    assert_eq!(stand(vec![did()]), Stand::Finished);
 }
 
 /// The user closing a todo as done frees what waited for it, even when nobody wrote its
@@ -199,7 +189,7 @@ fn a_todo_stands_where_its_steps_do() {
 fn todos_that_need_the_user_come_first_and_finished_ones_last() {
     use StepMark::Open;
     let mut w = with(vec![step("一", "review", &[], done("好"))]);
-    for (id, by) in [("b", "running"), ("c", "waiting")] {
+    for (id, by) in [("a", "review"), ("b", "running"), ("c", "waiting")] {
         let mut task = w.tasks[0].clone();
         task.id = id.into();
         w.tasks.push(task);
@@ -208,5 +198,5 @@ fn todos_that_need_the_user_come_first_and_finished_ones_last() {
     let order: Vec<_> = (flows(&w, now()).iter())
         .map(|f| f.task.id.clone())
         .collect();
-    assert_eq!(order, ["c", "b", "task"]);
+    assert_eq!(order, ["c", "b", "a", "task"]);
 }

@@ -1,65 +1,41 @@
-//! Talking to 总管: its way in, its terminal beside what it keeps, and starting it, going on
-//! with its last conversation or beginning again. It is Fibo's own Agent, in a space no list
-//! shows (`Workspace::manager`): this page is where it is.
+//! Talking to 总管: its way in, and starting it, going on with its last conversation or
+//! beginning again. It is Fibo's own Agent, in a space no list shows
+//! (`Workspace::manager`): this page is where it is.
 use super::*;
-use fibo_core::model::Manager;
 
-/// The conversation takes this much of the page, within these widths.
-const SHARE: f32 = 0.5;
-const TALK_MIN: f32 = 440.;
-const TALK_MAX: f32 = 860.;
-/// Under this the page shows one of the two at a time.
-const BOTH: f32 = 900.;
+/// A new conversation, asked for and not confirmed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Again {
+    /// The one it would end, as it was when asked.
+    pub(super) terminal: String,
+    pub(super) agent: Agent,
+}
 
 #[derive(Default)]
 pub(in crate::workbench) struct Talk {
-    /// 收起: only the progress is shown.
-    pub(super) hidden: bool,
-    /// Which task and step the user is answering, without touching their draft.
-    pub(super) answering: Option<(String, String)>,
+    /// Its terminal is shown in place of the chat.
+    pub(super) terminal: bool,
     /// The terminal asked for, until it appears or the host answers.
     pub(super) starting: Option<String>,
     /// Why it did not start.
     pub(super) note: Option<String>,
-    /// The conversation shown when 新对话 was pressed, until confirmed or cancelled.
-    pub(super) again: Option<String>,
+    pub(super) again: Option<Again>,
+    /// Something was said to it from this window.
+    pub(super) spoken: bool,
+    /// Its terminal, and when this window first saw it without a conversation.
+    pub(super) up: Option<(String, Instant)>,
     /// The page was just opened: the last conversation goes on by itself, once.
     opened: bool,
+    /// What was last asked for: with whom, and in whose place.
+    pub(super) tried: Option<(Option<Agent>, Option<String>)>,
+    /// What waits to be sent is looked at again in a second.
+    pub(super) looks_again: bool,
 }
 
 impl Workbench {
-    /// 总管's page is what is in front, whatever it has to show.
-    pub(in crate::workbench) fn manager_open(&self) -> bool {
-        self.overview.manager.on
-            && self.nav.overview()
-            && self.tasks.form.is_none()
-            && self.overview.cleanup.is_empty()
-    }
-    /// How wide the conversation is: None while it is put away, all of the page when there is
-    /// no room for both.
-    pub(super) fn talk_width(&self, page: f32) -> Option<f32> {
-        if self.overview.manager.talk.hidden || !self.has_manager() {
-            return None;
-        }
-        Some(match page < BOTH {
-            true => page,
-            false => (page * SHARE).clamp(TALK_MIN, TALK_MAX),
-        })
-    }
-    /// The main column's width.
-    pub(super) fn page_width(&self, window: &Window) -> f32 {
-        let sidebar = if self.hosts.embedded {
-            self.hosts.beside.unwrap_or(0.)
-        } else if self.sidebar.collapsed {
-            0.
-        } else {
-            self.sidebar_width()
-        };
-        f32::from(window.viewport_size().width) - sidebar
-    }
-    /// 总管's terminal, while its conversation is in front.
+    /// 总管's terminal, while that is what its page shows.
     pub(in crate::workbench) fn talk_terminal(&self) -> Option<&str> {
-        if !self.manager_open() || self.overview.manager.talk.hidden {
+        if !self.manager_open() || !self.manager_shown() || !self.overview.manager.talk.terminal {
             return None;
         }
         match self.workspace.manager() {
@@ -75,11 +51,12 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         if self.hosts.embedded {
-            cx.emit(if self.linked_manager() {
-                hosts::HostEvent::Home
-            } else {
-                hosts::HostEvent::Overview(true)
-            });
+            // Over there, one of its conversations may be in front.
+            match self.linked_manager() {
+                true if !self.manager_open() => self.show_manager(cx),
+                true => cx.emit(hosts::HostEvent::Home),
+                false => cx.emit(hosts::HostEvent::Overview(true)),
+            }
             return;
         }
         if self.open_linked_manager(window, cx) {
@@ -87,10 +64,8 @@ impl Workbench {
         }
         if !self.manager_open() {
             self.show_manager(cx);
-        } else if self.typing_to_manager(window, cx) || self.talk_terminal().is_none() {
+        } else if self.typing_to_manager(window, cx) || !self.focus_manager(window, cx) {
             self.leave_overview(cx);
-        } else {
-            self.focus_manager(window, cx);
         }
     }
     pub(in crate::workbench) fn show_manager(&mut self, cx: &mut Context<Self>) {
@@ -100,11 +75,16 @@ impl Workbench {
         self.overview.card_menu = None;
         self.overview.show_closed = false;
         self.overview.show_hidden = false;
+        // As it was left, unless the todo was marked done or taken away meanwhile.
+        let left = (self.overview.manager.went_to.take()).filter(|left| {
+            let flows = self.manager_flows(now());
+            (left.open.as_ref()).is_some_and(|id| flows.iter().any(|f| f.task.id == *id))
+        });
         let page = &mut self.overview.manager;
         page.on = true;
-        page.selected = None;
-        page.talk.answering = None;
-        (page.talk.hidden, page.talk.opened, page.talk.again) = (false, true, None);
+        (page.open, page.step) = left.map_or((None, None), |left| (left.open, left.step));
+        (page.peek, page.compose.menu) = (false, None);
+        (page.talk.terminal, page.talk.opened, page.talk.again) = (false, true, None);
         self.open_overview(cx);
     }
     pub(in crate::workbench) fn show_board_or_manager(
@@ -117,11 +97,19 @@ impl Workbench {
             false => self.show_overview(cx),
         }
     }
+    /// Where the keyboard goes: its terminal while that is shown, else the box.
+    fn manager_focus(&self, cx: &gpui::App) -> Option<gpui::FocusHandle> {
+        if !self.manager_in_front() {
+            return None;
+        }
+        if let Some(id) = self.talk_terminal() {
+            return Some(self.layout.panes.get(id)?.focus_handle(cx));
+        }
+        let (field, _) = self.overview.manager.compose.field.as_ref()?;
+        self.has_manager().then(|| field.focus_handle(cx))
+    }
     fn typing_to_manager(&self, window: &Window, cx: &gpui::App) -> bool {
-        (self
-            .talk_terminal()
-            .and_then(|id| self.layout.panes.get(id)))
-        .is_some_and(|pane| pane.focus_handle(cx).is_focused(window))
+        (self.manager_focus(cx)).is_some_and(|handle| handle.is_focused(window))
     }
     /// Puts the keyboard in the conversation; false when none is in front.
     pub(in crate::workbench) fn focus_manager(
@@ -129,16 +117,15 @@ impl Workbench {
         window: &mut Window,
         cx: &mut gpui::App,
     ) -> bool {
-        let pane = self
-            .talk_terminal()
-            .and_then(|id| self.layout.panes.get(id));
-        if let Some(pane) = pane {
-            window.focus(&pane.focus_handle(cx), cx);
+        let handle = self.manager_focus(cx);
+        if let Some(handle) = &handle {
+            window.focus(handle, cx);
         }
-        pane.is_some()
+        handle.is_some()
     }
-    pub(super) fn hide_talk(&mut self, hidden: bool, cx: &mut Context<Self>) {
-        self.overview.manager.talk.hidden = hidden;
+    pub(super) fn show_talk_terminal(&mut self, shown: bool, cx: &mut Context<Self>) {
+        self.overview.manager.talk.terminal = shown;
+        self.overview.manager.peek = false;
         self.nav.pending_focus = true;
         self.sync_panes(cx);
         cx.notify();
@@ -152,13 +139,29 @@ impl Workbench {
             .is_some_and(|id| self.workspace.terminals.iter().any(|t| t.id == *id));
         if arrived {
             (talk.starting, talk.opened) = (None, false);
+            self.overview.manager.compose.pick = None;
         }
-        if self.linked_manager()
-            || !self.manager_open()
-            || !self.has_manager()
-            || self.overview.manager.talk.hidden
-        {
+        // It did start, or another is there now: what went wrong then is past.
+        if let Manager::Up { terminal, .. } = self.workspace.manager() {
+            let talk = &mut self.overview.manager.talk;
+            let stays = (talk.tried.as_ref())
+                .is_some_and(|(_, replaced)| replaced.as_ref() == Some(&terminal.id));
+            if !stays {
+                talk.note = None;
+            }
+        }
+        if !self.has_manager() {
             return;
+        }
+        if !self.manager_open() {
+            // Said, and left before it was there to hear it.
+            return self.flush_said(cx);
+        }
+        self.ready_to_write(cx);
+        self.keep_asks(cx);
+        self.sync_chat(cx);
+        if self.linked_manager() {
+            return self.flush_said(cx);
         }
         let talk = &self.overview.manager.talk;
         if let Manager::Down {
@@ -174,6 +177,7 @@ impl Workbench {
             self.start_manager(None, None, cx);
         }
         self.overview.manager.talk.opened = false;
+        self.flush_said(cx);
     }
     /// `agent`: a new conversation with it; None goes on with the last one.
     pub(super) fn start_manager(
@@ -195,7 +199,8 @@ impl Workbench {
         }
         let terminal = id();
         talk.starting = Some(terminal.clone());
-        (talk.note, talk.again) = (None, None);
+        talk.tried = Some((agent, replace_terminal.clone()));
+        (talk.note, talk.again, talk.up) = (None, None, None);
         let instance = self.store.instance().map(str::to_owned);
         let sent = cx.background_spawn(self.store.send(Request::StartManager {
             agent,
@@ -229,7 +234,10 @@ impl Workbench {
         }
         (talk.starting, talk.opened) = (None, false);
         match result {
-            Ok(Reply::Workspace(w)) => self.apply_host_workspace(instance, w, cx),
+            Ok(Reply::Workspace(w)) => {
+                self.overview.manager.compose.pick = None;
+                self.apply_host_workspace(instance, w, cx)
+            }
             Ok(_) => {}
             Err(error) => talk.note = Some(error.to_string()),
         }
@@ -309,5 +317,14 @@ impl Workbench {
                 }),
             )
             .into_any_element()
+    }
+
+    /// The Agents this computer has, `first` before the others. With none of them here it is
+    /// every one Fibo knows, each marked so: one just installed is found when picked.
+    pub(super) fn talk_choices(&self, first: Agent) -> Vec<Agent> {
+        let (here, missing): (Vec<Agent>, Vec<Agent>) = std::iter::once(first)
+            .chain(self.host.agents().into_iter().filter(|a| *a != first))
+            .partition(|a| !self.agent_missing(*a));
+        if here.is_empty() { missing } else { here }
     }
 }
